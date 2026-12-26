@@ -1,6 +1,6 @@
 """Tests for the retrieval helper spans.
 
-Pins the span names and attributes of ``vector_search``. Runs real spans
+Checks the span names and attributes of ``vector_search``. Runs real spans
 through an in-memory exporter; stores are mocks at the driver boundary.
 """
 
@@ -49,9 +49,13 @@ class TestVectorSearchSpan:
         hit_a = VectorHit(id=uuid4(), score=0.9, payload={})
         hit_b = VectorHit(id=uuid4(), score=0.4, payload={})
         gs = AsyncMock()
-        gs.vector_search.side_effect = [[hit_b], [hit_a]]
 
-        hits = await vector_search(
+        async def search_by_label(*, label: str, **kwargs: object) -> list[VectorHit]:
+            return {"Person": [hit_b], "Drug": [hit_a]}[label]
+
+        gs.vector_search.side_effect = search_by_label
+
+        await vector_search(
             "q",
             embedder=_FixedVectorEmbedder(),
             graph_store=gs,
@@ -74,5 +78,5 @@ class TestVectorSearchSpan:
             "properties": {},
         }
         assert attributes["agrag.hit_count"] == 2
-        assert list(attributes["agrag.hit_ids"]) == [str(hits[0].id), str(hits[1].id)]
+        assert list(attributes["agrag.hit_ids"]) == [str(hit_a.id), str(hit_b.id)]
         assert list(attributes["agrag.hit_scores"]) == [0.9, 0.4]

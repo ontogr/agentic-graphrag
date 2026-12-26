@@ -21,12 +21,12 @@ from agrag.ingestion.extract import (
 class TestFromOpenAICompatibleEnv:
     """from_openai_compatible_env reads LLM_* env vars into one generic client."""
 
-    def test_builds_generic_client_from_env(self, monkeypatch) -> None:
+    def test_builds_generic_client_from_env(self, monkeypatch, tmp_path) -> None:
         """The three LLM_* vars become one openai-generic client."""
         monkeypatch.setenv("LLM_BASE_URL", "http://localhost:4000/v1")
         monkeypatch.setenv("LLM_API_KEY", "key")
         monkeypatch.setenv("LLM_MODEL_NAME", "local-model")
-        monkeypatch.setattr("agrag.ingestion.extract.load_dotenv", lambda **kw: None)
+        monkeypatch.chdir(tmp_path)
         settings = ExtractionLLMSettings.from_openai_compatible_env()
         assert len(settings.clients) == 1
         client = settings.clients[0]
@@ -36,12 +36,12 @@ class TestFromOpenAICompatibleEnv:
         assert client.api_key is not None
         assert client.api_key.get_secret_value() == "key"
 
-    def test_raises_when_vars_absent(self, monkeypatch) -> None:
+    def test_raises_when_vars_absent(self, monkeypatch, tmp_path) -> None:
         """Missing LLM_BASE_URL/LLM_MODEL_NAME is a clear error, not a silent None."""
         monkeypatch.delenv("LLM_BASE_URL", raising=False)
         monkeypatch.delenv("LLM_API_KEY", raising=False)
         monkeypatch.delenv("LLM_MODEL_NAME", raising=False)
-        monkeypatch.setattr("agrag.ingestion.extract.load_dotenv", lambda **kw: None)
+        monkeypatch.chdir(tmp_path)
         with pytest.raises(RuntimeError):
             ExtractionLLMSettings.from_openai_compatible_env()
 

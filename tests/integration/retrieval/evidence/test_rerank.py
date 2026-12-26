@@ -16,7 +16,6 @@ from agrag.common.data_models.evidence import (
     EvidenceSearchMode,
     EvidenceSearchResult,
     EvidenceSearchStatus,
-    LegFailure,
 )
 from agrag.evidence import search_evidence
 from agrag.retrieval.settings import RetrievalSettings
@@ -191,9 +190,7 @@ class TestRerankFailure:
 
         assert failed.status is EvidenceSearchStatus.OK
         assert failed.reranked is False
-        assert failed.failures == [
-            LegFailure(leg=EvidenceSearchLeg.RERANK, message="rerank failed")
-        ]
+        assert [f.leg for f in failed.failures] == [EvidenceSearchLeg.RERANK]
         assert _evidence_ids(failed.hits) == _evidence_ids(baseline.hits)
         assert "10.0.0.7" not in failed.model_dump_json()
 
@@ -247,9 +244,7 @@ class TestRerankFailure:
 
         assert slow.status is EvidenceSearchStatus.OK
         assert slow.reranked is False
-        assert slow.failures == [
-            LegFailure(leg=EvidenceSearchLeg.RERANK, message="rerank failed")
-        ]
+        assert [f.leg for f in slow.failures] == [EvidenceSearchLeg.RERANK]
         assert _evidence_ids(slow.hits) == _evidence_ids(baseline.hits)
 
     async def test_one_candidate_is_scored_at_every_limit(

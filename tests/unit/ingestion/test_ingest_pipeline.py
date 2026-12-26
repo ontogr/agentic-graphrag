@@ -7,6 +7,7 @@ threading, and the chunk writes and embeddings that follow it.
 import asyncio
 import hashlib
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -52,7 +53,7 @@ from agrag.ingestion._storage import WriteOutcome
 from agrag.ingestion.extract import Extractor, LLMExtractor
 from agrag.ingestion.reports.escalation_report import EscalationReport
 from agrag.ingestion.settings import ExtractionSettings
-from agrag.ingestion.stats import IngestStats, MergeStats
+from agrag.ingestion.stats import IngestStats
 from agrag.loaders.types import ErrorPolicy
 from agrag.observability import get_tracer
 from tests.unit.ingestion._lease_fake import CutoverJobLeaseFake
@@ -146,14 +147,6 @@ class _ZeroEmbedder(Embedder):
         return [[0.0] * 4 for _ in texts]
 
 
-class _NoopExtractor(Extractor):
-    """Fake extractor returning no entities."""
-
-    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
-        """Return no entities or relations for any chunk."""
-        return ExtractionResult(entities=[], relations=[], extractor_name="noop")
-
-
 def _store() -> tuple[AsyncMock, dict[str, list[Any]]]:
     """Build a canned store and the calls it records."""
     calls: dict[str, list[Any]] = {"nodes": [], "relations": []}
@@ -209,128 +202,6 @@ def _store() -> tuple[AsyncMock, dict[str, list[Any]]]:
     return store, calls
 
 
-async def _ingest(
-    documents: list[Document],
-    chunks: list[Chunk],
-    store: AsyncMock,
-    *,
-    ingestion: IngestStats | None = None,
-) -> Any:
-    """Run extract_chunks + ingest_chunks over fixed input."""
-    extracted = await extract_chunks(
-        chunks,
-        start_index=0,
-        extractor=_NoopExtractor(),
-        schema=DEFAULT_SCHEMA,
-        error_policy=ErrorPolicy.RAISE,
-        settings=_SETTINGS,
-        llm_extractor=None,
-    )
-    batch = await ingest_chunks(
-        chunks,
-        documents,
-        extracted.entities,
-        extracted.relations,
-        extracted.failures,
-        placements=_placements(chunks),
-        graph_store=store,
-        embedder=_ZeroEmbedder(),
-        graph_schema=DEFAULT_SCHEMA,
-        error_policy=ErrorPolicy.RAISE,
-        ingestion=ingestion or IngestStats(documents=len(documents)),
-    )
-    return batch.add_result
-
-
-class TestIngestChunks:
-    """ingest_chunks() produces the AddResult shape add() produces."""
-
-    async def test_empty_chunks_writes_only_the_document_node(self) -> None:
-        """No chunks still writes the document node and counts no chunk work."""
-        store, _ = _store()
-        doc = _doc(key="a")
-
-        result = await _ingest([doc], [], store)
-
-        assert result.extraction.chunks_processed == 0
-        assert result.merge == MergeStats()
-        assert result.storage.nodes_written == 1
-        assert result.chunks == []
-
-    async def test_raise_policy_cancels_extractions_still_running(self) -> None:
-        """The first failure under RAISE stops the other chunks."""
-        finished: list[str] = []
-
-        class _Failing(Extractor):
-            async def extract(
-                self, chunk: Chunk, schema: GraphSchema
-            ) -> ExtractionResult:
-                if chunk.text == "bad":
-                    raise RuntimeError("boom")
-                await asyncio.sleep(0.5)
-                finished.append(chunk.text)
-                return ExtractionResult(entities=[], relations=[], extractor_name="f")
-
-        doc = _doc(key="a")
-        chunks = [_chunk(doc, text=t) for t in ("bad", "slow-1", "slow-2")]
-
-        with pytest.raises(RuntimeError, match="boom"):
-            await extract_chunks(
-                chunks,
-                start_index=0,
-                extractor=_Failing(),
-                schema=DEFAULT_SCHEMA,
-                error_policy=ErrorPolicy.RAISE,
-                settings=_SETTINGS,
-                llm_extractor=None,
-            )
-
-        await asyncio.sleep(0.6)
-        assert finished == []
-
-    async def test_a_failed_relation_remap_opens_its_own_span(self) -> None:
-        """Under a non-RAISE policy a bad relation is recorded, not raised."""
-        exporter = InMemorySpanExporter()
-        provider = TracerProvider()
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
-        doc = _doc(key="a")
-        chunk = _chunk(doc)
-
-        class _BadRelation(Extractor):
-            async def extract(
-                self, chunk: Chunk, schema: GraphSchema
-            ) -> ExtractionResult:
-                entity = ExtractedEntity(
-                    chunk_id=chunk.id,
-                    label="Person",
-                    text="Ada",
-                    char_start=0,
-                    char_end=3,
-                )
-                loop = ExtractedRelation.model_construct(
-                    chunk_id=chunk.id, label="KNOWS", source_index=0, target_index=0
-                )
-                return ExtractionResult.model_construct(
-                    entities=[entity], relations=[loop], extractor_name="bad"
-                )
-
-        extracted = await extract_chunks(
-            [chunk],
-            start_index=0,
-            extractor=_BadRelation(),
-            schema=_KNOWS_SCHEMA,
-            error_policy=ErrorPolicy.SKIP,
-            settings=_SETTINGS,
-            llm_extractor=None,
-            tracer=provider.get_tracer("test"),
-        )
-
-        names = [span.name for span in exporter.get_finished_spans()]
-        assert extracted.relations == []
-        assert [f.item_id for f in extracted.failures] == [str(chunk.id)]
-        assert "agrag.extraction.remap_relations" in names
-
-
 class TestHeadingContextEmbedding:
     """embed_heading_path decides whether the embedder sees the heading path."""
 
@@ -383,10 +254,13 @@ class TestHeadingContextEmbedding:
     async def test_flag_on_embeds_the_heading_path_with_the_text(self) -> None:
         """The embedder gets the contextual text; the guard keeps the raw text."""
         embedded, writes = await self._run(
-            self._chunk(["A", "B"]), embed_heading_path=True
+            self._chunk(["Guide", "Tides"]), embed_heading_path=True
         )
 
-        assert embedded == ["A > B\n\nbody text"]
+        (text,) = embedded
+        assert "Guide" in text
+        assert "Tides" in text
+        assert "body text" in text
         assert [w["expected_text"] for w in writes if "vector" in w] == ["body text"]
 
     @pytest.mark.parametrize(
@@ -408,34 +282,107 @@ class TestHeadingContextEmbedding:
 
 
 class TestExtractChunks:
-    """extract_chunks() remaps relation indices across batch calls."""
+    """extract_chunks() remaps relations and handles failed extractions."""
 
-    async def test_start_index_shifts_later_batches(self) -> None:
-        """A second batch call remaps as one continuous call would."""
+    async def test_raise_policy_cancels_extractions_still_running(self) -> None:
+        """The first failure under RAISE stops the other chunks."""
+        cancelled: list[str] = []
+
+        class _Failing(Extractor):
+            async def extract(
+                self, chunk: Chunk, schema: GraphSchema
+            ) -> ExtractionResult:
+                if chunk.text == "bad":
+                    raise RuntimeError("boom")
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.append(chunk.text)
+                    raise
+                return ExtractionResult(entities=[], relations=[], extractor_name="f")
+
+        doc = _doc(key="a")
+        chunks = [_chunk(doc, text=t) for t in ("bad", "slow-1", "slow-2")]
+
+        async with asyncio.timeout(5):
+            with pytest.raises(RuntimeError, match="boom"):
+                await extract_chunks(
+                    chunks,
+                    start_index=0,
+                    extractor=_Failing(),
+                    schema=DEFAULT_SCHEMA,
+                    error_policy=ErrorPolicy.RAISE,
+                    settings=_SETTINGS,
+                    llm_extractor=None,
+                )
+            await asyncio.sleep(0)
+
+        assert sorted(cancelled) == ["slow-1", "slow-2"]
+
+    async def test_a_failed_relation_remap_opens_its_own_span(self) -> None:
+        """Under a non-RAISE policy a bad relation is recorded, not raised."""
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        doc = _doc(key="a")
+        chunk = _chunk(doc)
+
+        class _BadRelation(Extractor):
+            async def extract(
+                self, chunk: Chunk, schema: GraphSchema
+            ) -> ExtractionResult:
+                entity = ExtractedEntity(
+                    chunk_id=chunk.id,
+                    label="Person",
+                    text="Ada",
+                    char_start=0,
+                    char_end=3,
+                )
+                loop = ExtractedRelation.model_construct(
+                    chunk_id=chunk.id, label="KNOWS", source_index=0, target_index=0
+                )
+                return ExtractionResult.model_construct(
+                    entities=[entity], relations=[loop], extractor_name="bad"
+                )
+
+        extracted = await extract_chunks(
+            [chunk],
+            start_index=0,
+            extractor=_BadRelation(),
+            schema=_KNOWS_SCHEMA,
+            error_policy=ErrorPolicy.SKIP,
+            settings=_SETTINGS,
+            llm_extractor=None,
+            tracer=provider.get_tracer("test"),
+        )
+
+        names = [span.name for span in exporter.get_finished_spans()]
+        assert extracted.relations == []
+        assert [f.item_id for f in extracted.failures] == [str(chunk.id)]
+        assert "agrag.extraction.remap_relations" in names
+
+    async def test_relation_indices_follow_their_own_chunk(self) -> None:
+        """Each chunk's relation points at that chunk's entities in the batch."""
 
         class _PairExtractor(Extractor):
             async def extract(
                 self, chunk: Chunk, schema: GraphSchema
             ) -> ExtractionResult:
-                first = ExtractedEntity(
-                    chunk_id=chunk.id or uuid4(),
-                    label="Person",
-                    text=f"person-{chunk.index}-a",
-                    char_start=0,
-                    char_end=1,
-                )
-                second = ExtractedEntity(
-                    chunk_id=first.chunk_id,
-                    label="Person",
-                    text=f"person-{chunk.index}-b",
-                    char_start=2,
-                    char_end=3,
-                )
+                entities = [
+                    ExtractedEntity(
+                        chunk_id=chunk.id,
+                        label="Person",
+                        text=f"person-{chunk.index}-{suffix}",
+                        char_start=start,
+                        char_end=start + 1,
+                    )
+                    for suffix, start in (("a", 0), ("b", 2))
+                ]
                 return ExtractionResult(
-                    entities=[first, second],
+                    entities=entities,
                     relations=[
                         ExtractedRelation(
-                            chunk_id=first.chunk_id,
+                            chunk_id=chunk.id,
                             label="KNOWS",
                             source_index=0,
                             target_index=1,
@@ -447,36 +394,23 @@ class TestExtractChunks:
                 )
 
         doc = _doc(key="offsets")
-        first = [_chunk(doc, index=0)]
-        second = [_chunk(doc, index=1)]
-        extractor = _PairExtractor()
 
-        first_batch = await extract_chunks(
-            first,
+        batch = await extract_chunks(
+            [_chunk(doc, index=0), _chunk(doc, index=1)],
             start_index=0,
-            extractor=extractor,
-            schema=_KNOWS_SCHEMA,
-            error_policy=ErrorPolicy.RAISE,
-            settings=_SETTINGS,
-            llm_extractor=None,
-        )
-        second_batch = await extract_chunks(
-            second,
-            start_index=len(first_batch.entities),
-            extractor=extractor,
+            extractor=_PairExtractor(),
             schema=_KNOWS_SCHEMA,
             error_policy=ErrorPolicy.RAISE,
             settings=_SETTINGS,
             llm_extractor=None,
         )
 
-        assert [rel.source_index for rel in first_batch.relations] == [0]
-        assert [rel.target_index for rel in first_batch.relations] == [1]
-        assert [rel.source_index for rel in second_batch.relations] == [2]
-        assert [rel.target_index for rel in second_batch.relations] == [3]
-        assert [rel.confidence for rel in second_batch.relations] == [0.6]
-        assert [rel.extractors for rel in second_batch.relations] == [["alpha"]]
-        assert len(first_batch.entities) + len(second_batch.entities) == 4
+        assert [(r.source_index, r.target_index) for r in batch.relations] == [
+            (0, 1),
+            (2, 3),
+        ]
+        assert [r.confidence for r in batch.relations] == [0.6, 0.6]
+        assert [r.extractors for r in batch.relations] == [["alpha"], ["alpha"]]
 
     async def test_label_outside_the_schema_is_dropped_not_raised(self) -> None:
         """An undeclared label is dropped and the batch still succeeds."""
@@ -1171,45 +1105,47 @@ class TestEmbedChunksStage:
 
         assert texts == ["landed"]
 
-    @staticmethod
-    def _context(store: AsyncMock, error_policy: ErrorPolicy) -> StageContext:
-        return StageContext(
-            graph_store=store,
-            embedder=_RecordingEmbedder(),
-            error_policy=error_policy,
-            tracer=get_tracer(None),
-            job_id=None,
-            deferred=None,
-        )
-
-    async def test_failed_chunk_lookup_skips_embedding_under_skip(self) -> None:
-        """A failed read records a failure and embeds nothing under SKIP."""
+    @pytest.mark.parametrize(
+        ("policy", "expectation", "failed"),
+        [
+            pytest.param(ErrorPolicy.SKIP, nullcontext(), ["chunk_lookup"], id="skip"),
+            pytest.param(
+                ErrorPolicy.RAISE,
+                pytest.raises(RuntimeError, match="read unavailable"),
+                [],
+                id="raise",
+            ),
+        ],
+    )
+    async def test_failed_chunk_lookup_embeds_nothing(
+        self,
+        policy: ErrorPolicy,
+        expectation: AbstractContextManager[Any],
+        failed: list[str],
+    ) -> None:
+        """A failed read is recorded under SKIP and propagates under RAISE."""
         chunk = _chunk(_doc(key="a"), text="unread")
         store = AsyncMock()
         store.execute_read.side_effect = RuntimeError("read unavailable")
+        embedder = _RecordingEmbedder()
+        failures: list[StageFailure] = []
 
-        result = await embed_chunks_stage(
-            [chunk],
-            {chunk.id},
-            WriteOutcome(wrote_any=False),
-            self._context(store, ErrorPolicy.SKIP),
-            embed_heading_path=False,
-        )
-
-        assert [failure.item_id for failure in result.failures] == ["chunk_lookup"]
-        store.execute_write.assert_not_called()
-
-    async def test_failed_chunk_lookup_raises_under_raise(self) -> None:
-        """A failed read propagates under RAISE instead of skipping the embed."""
-        chunk = _chunk(_doc(key="a"), text="unread")
-        store = AsyncMock()
-        store.execute_read.side_effect = RuntimeError("read unavailable")
-
-        with pytest.raises(RuntimeError, match="read unavailable"):
-            await embed_chunks_stage(
+        with expectation:
+            result = await embed_chunks_stage(
                 [chunk],
                 {chunk.id},
                 WriteOutcome(wrote_any=False),
-                self._context(store, ErrorPolicy.RAISE),
+                StageContext(
+                    graph_store=store,
+                    embedder=embedder,
+                    error_policy=policy,
+                    tracer=get_tracer(None),
+                    job_id=None,
+                    deferred=None,
+                ),
                 embed_heading_path=False,
             )
+            failures = result.failures
+
+        assert embedder.texts == []
+        assert [failure.item_id for failure in failures] == failed

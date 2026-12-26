@@ -1,17 +1,21 @@
-"""Tests for the OCR choice and the converter cache."""
+"""Tests for the OCR setting and the converter reuse of the docling loaders.
+
+Docling's ``DocumentConverter`` is replaced with a recording stand-in, so no model
+is loaded and nothing is converted.
+"""
 
 import io
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from agrag.loaders.docling._converters import (
-    clear_converters,
-    ocr_choice,
-    pdf_converter,
-    slim_converter,
-)
+from agrag.loaders.docling._converters import clear_converters
+from agrag.loaders.docling.loader import DoclingLoader, DoclingPdfLoader
+from agrag.loaders.types import ReadOptions, SourceRef
 
+
+pytest.importorskip("docling")
 
 TEXT_PDF = (Path(__file__).parent / "fixtures" / "with_text.pdf").read_bytes()
 
@@ -41,57 +45,67 @@ def _page_count(raw: bytes) -> int:
     return len(pdfium.PdfDocument(raw))
 
 
-class TestOcrChoice:
-    """The choice follows how many pages lack a text layer."""
+@pytest.fixture
+def converters(monkeypatch: pytest.MonkeyPatch):
+    """Record every converter that is built and the OCR setting of each conversion."""
+    from docling.datamodel.base_models import InputFormat  # noqa: PLC0415
+    from docling_core.types.doc import DoclingDocument  # noqa: PLC0415
 
-    @pytest.fixture(autouse=True)
-    def _needs_text_layer_reader(self) -> None:
-        pytest.importorskip("pypdfium2")
+    log = SimpleNamespace(built=0, ocr=[])
 
-    def test_text_on_every_page_needs_no_ocr(self) -> None:
-        """No page lacks text."""
-        assert ocr_choice(TEXT_PDF) == "off"
+    class RecordingConverter:
+        def __init__(self, format_options: dict | None = None) -> None:
+            log.built += 1
+            self._format_options = format_options
 
-    def test_no_text_on_any_page_means_full_page_ocr(self) -> None:
-        """A scan is OCRed whole."""
-        assert ocr_choice(_scanned_page()) == "full"
+        def convert(self, stream: object) -> SimpleNamespace:
+            if self._format_options is not None:
+                options = self._format_options[InputFormat.PDF].pipeline_options
+                mode = options.ocr_options.mode.value if options.do_ocr else "off"
+                log.ocr.append(mode)
+            return SimpleNamespace(document=DoclingDocument(name="t"))
 
-    def test_a_mix_means_ocr_of_the_regions_without_text(self) -> None:
-        """One page of three lacks text."""
-        mixed = _join(TEXT_PDF, _scanned_page())
-
-        assert ocr_choice(mixed) == "default"
-
-    def test_four_scanned_pages_for_each_text_page_means_full_page_ocr(self) -> None:
-        """The line is 80% of the pages without text."""
-        text_pages = _page_count(TEXT_PDF)
-        scanned = [_scanned_page()] * (4 * text_pages)
-
-        assert ocr_choice(_join(TEXT_PDF, *scanned)) == "full"
-
-    def test_just_under_the_line_means_ocr_of_the_regions_without_text(self) -> None:
-        """Three scanned pages for each text page is 75%."""
-        text_pages = _page_count(TEXT_PDF)
-        scanned = [_scanned_page()] * (3 * text_pages)
-
-        assert ocr_choice(_join(TEXT_PDF, *scanned)) == "default"
+    monkeypatch.setattr(
+        "docling.document_converter.DocumentConverter", RecordingConverter
+    )
+    clear_converters()
+    yield log
+    clear_converters()
 
 
-class TestConverterCache:
-    """Each converter is built once and reused."""
+def _load(loader: DoclingLoader, uri: str, raw: bytes) -> None:
+    source = SourceRef(uri=uri, extension=Path(uri).suffix)
+    list(loader.load(source, io.BytesIO(raw), ReadOptions()))
 
-    @pytest.fixture(autouse=True)
-    def _needs_docling(self) -> None:
-        pytest.importorskip("docling")
 
-    @pytest.fixture(autouse=True)
-    def _fresh_converters(self):
-        clear_converters()
-        yield
-        clear_converters()
+class TestOcrAndConverterReuse:
+    """OCR follows the pages without a text layer, and converters are reused."""
 
-    def test_each_choice_gets_one_reused_converter(self) -> None:
-        """Models load once per process, and each OCR setting has its own."""
-        assert slim_converter() is slim_converter()
-        assert pdf_converter("off") is pdf_converter("off")
-        assert pdf_converter("off") is not pdf_converter("full")
+    def test_pdf_ocr_follows_pages_without_text_and_converters_are_reused(
+        self, converters: SimpleNamespace
+    ) -> None:
+        """At 80% of pages without text a PDF gets full-page OCR."""
+        pages = _page_count(TEXT_PDF)
+        scan = _scanned_page()
+        pdfs = [
+            TEXT_PDF,
+            scan,
+            _join(TEXT_PDF, scan),
+            _join(TEXT_PDF, *[scan] * (4 * pages)),
+            _join(TEXT_PDF, *[scan] * (3 * pages)),
+        ]
+
+        for raw in pdfs:
+            _load(DoclingPdfLoader(), "a.pdf", raw)
+
+        assert converters.ocr == ["off", "full_page", "default", "full_page", "default"]
+        assert converters.built == 3
+
+    def test_files_that_need_no_model_share_one_converter(
+        self, converters: SimpleNamespace
+    ) -> None:
+        """The converter is built once per process, not once per file."""
+        _load(DoclingLoader(), "a.md", b"one")
+        _load(DoclingLoader(), "b.md", b"two")
+
+        assert converters.built == 1

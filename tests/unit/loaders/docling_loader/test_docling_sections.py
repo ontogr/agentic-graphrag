@@ -1,11 +1,12 @@
 """Tests for the sections that the docling loader builds from real small files."""
 
+import hashlib
 import io
 from pathlib import Path
 
 import pytest
 
-from agrag.common.data_models.document import Document, UnitKind
+from agrag.common.data_models.document import Document, SourceFormat, UnitKind
 from agrag.loaders.docling.loader import DoclingLoader
 from agrag.loaders.types import ReadOptions, SourceRef
 
@@ -59,6 +60,11 @@ class TestDoclingSections:
         assert document.metadata == {"title": "Structured Doc"}
         assert document.source_format.value == "markdown"
         assert document.loader_name == "docling"
+        raw = (FIXTURES / "structured.md").read_bytes()
+        assert (
+            document.content_hash == hashlib.sha256(document.text.encode()).hexdigest()
+        )
+        assert document.source_hash == hashlib.sha256(raw).hexdigest()
 
     @pytest.mark.parametrize("suffix", ["markdown", "mdx"])
     def test_markdown_suffixes_keep_sections(self, suffix: str) -> None:
@@ -91,9 +97,15 @@ class TestDoclingSections:
 
         assert any(u.pages for s in slides.sections for u in s.units)
 
-    def test_text_is_not_stored_when_the_option_is_off(self) -> None:
-        """The sections go with the text, as for every other loader."""
-        document = _load("structured.md", store_text=False)
+    def test_adoc_file_gives_nested_sections_with_content(self) -> None:
+        """Headings nest and units hold the section text."""
+        document = _load("../../fixtures/sample.adoc", uri="sample.adoc")
 
-        assert document.text == ""
-        assert document.sections == []
+        assert document.source_format == SourceFormat.ASCIIDOC
+        assert [(s.heading, s.depth) for s in document.sections] == [
+            ("Sample Guide", 0),
+            ("Setup", 1),
+            ("Details", 2),
+        ]
+        assert document.sections[2].parent == 1
+        assert all(s.units for s in document.sections)

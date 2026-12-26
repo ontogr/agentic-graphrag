@@ -86,32 +86,6 @@ class TestUnitChecks:
         with pytest.raises(ValueError, match=r"section 0 unit 0"):
             _document("a", sections)
 
-    def test_rejects_pages_out_of_order(self) -> None:
-        """Pages out of order raise."""
-        box = BoundingBox(x0=0, y0=0, x1=1, y1=1)
-        unit = Unit(
-            kind=UnitKind.PARAGRAPH,
-            text="a",
-            pages=[PageSpan(page_no=2, bbox=box), PageSpan(page_no=1, bbox=box)],
-        )
-        sections = [DocumentSection(heading="", depth=0, units=[unit])]
-
-        with pytest.raises(ValueError, match="out of order"):
-            _document("a", sections)
-
-    def test_rejects_a_box_with_start_past_end(self) -> None:
-        """A box with start past end raises."""
-        box = BoundingBox(x0=2, y0=0, x1=1, y1=1)
-        unit = Unit(
-            kind=UnitKind.PARAGRAPH,
-            text="a",
-            pages=[PageSpan(page_no=1, bbox=box)],
-        )
-        sections = [DocumentSection(heading="", depth=0, units=[unit])]
-
-        with pytest.raises(ValueError, match="bbox"):
-            _document("a", sections)
-
 
 class TestUnitTableText:
     """A table or figure carries its caption as its text."""

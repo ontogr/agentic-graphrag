@@ -150,6 +150,7 @@ class TestTaskView:
         shown = [step for group in view.steps.values() for step in group]
         assert len(shown) == 50
         assert view.steps_truncated is True
+        assert len(view.steps[StepState.IN_PROGRESS]) == 10
         assert view.step_counts[StepState.IN_PROGRESS] == 10
         assert view.step_counts[StepState.COMPLETED] == 50
         assert sum(view.step_counts.values()) == 60
@@ -172,17 +173,6 @@ class TestTaskView:
         if lookup.view is None:
             pytest.fail("Expected lookup.view to be present")
         assert "BODY-SENTINEL-7f3a" not in lookup.view.model_dump_json()
-
-    async def test_unknown_task_gives_a_not_found_result(
-        self, store: GraphStore, project: str
-    ) -> None:
-        """Reading a task that does not exist returns found false and no view."""
-        history = ConversationHistory(store, project_id=project, agent_id="agent-a")
-
-        lookup = await history.get_task("never created")
-
-        assert lookup.found is False
-        assert lookup.view is None
 
     async def test_lists_steps_in_bounded_pages_with_a_name_cursor(
         self, store: GraphStore, project: str

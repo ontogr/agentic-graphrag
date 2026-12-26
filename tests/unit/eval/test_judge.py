@@ -125,22 +125,13 @@ class TestChatModelJudge:
     async def test_sends_temperature_zero_on_the_wire(
         self, endpoint: RecordingChatEndpoint
     ) -> None:
-        """The request body carries temperature 0, not just a model attribute."""
+        """Both paths put temperature 0 in the request body."""
         judge = ChatModelJudge.from_settings(_settings(0.0))
 
         await judge.a_generate("hi")
-
-        assert endpoint.bodies[0]["temperature"] == 0
-
-    def test_sends_temperature_zero_on_the_wire_sync(
-        self, endpoint: RecordingChatEndpoint
-    ) -> None:
-        """The sync path sends the same temperature."""
-        judge = ChatModelJudge.from_settings(_settings(0.0))
-
         judge.generate("hi")
 
-        assert endpoint.bodies[0]["temperature"] == 0
+        assert [body["temperature"] for body in endpoint.bodies] == [0, 0]
 
     async def test_sends_no_temperature_when_none(
         self, endpoint: RecordingChatEndpoint
@@ -152,25 +143,15 @@ class TestChatModelJudge:
 
         assert "temperature" not in endpoint.bodies[0]
 
-    async def test_schema_returns_an_instance_async(
+    async def test_schema_returns_an_instance(
         self, endpoint: RecordingChatEndpoint
     ) -> None:
-        """With a schema, a_generate returns a schema instance."""
+        """With a schema, both paths return a schema instance."""
         judge = ChatModelJudge.from_settings(_settings(0.0))
+        verdict = Verdict(reason="It matches.", score=8)
 
-        result = await judge.a_generate("rate it", schema=Verdict)
-
-        assert result == Verdict(reason="It matches.", score=8)
-
-    def test_schema_returns_an_instance_sync(
-        self, endpoint: RecordingChatEndpoint
-    ) -> None:
-        """With a schema, generate returns a schema instance."""
-        judge = ChatModelJudge.from_settings(_settings(0.0))
-
-        assert judge.generate("rate it", schema=Verdict) == Verdict(
-            reason="It matches.", score=8
-        )
+        assert await judge.a_generate("rate it", schema=Verdict) == verdict
+        assert judge.generate("rate it", schema=Verdict) == verdict
 
     async def test_parses_json_from_prose_when_tools_are_ignored(
         self, monkeypatch: pytest.MonkeyPatch

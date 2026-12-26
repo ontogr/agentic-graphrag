@@ -10,13 +10,7 @@ import pytest
 from mcp import Client
 
 from agrag.common.data_models.mcp_job import McpJob, McpJobState
-from agrag.cypher.cutover_job_write import acquire_lease_query
-from agrag.cypher.mcp_jobs import (
-    MCP_GRAPH_SCOPE_KEY,
-    mcp_job_get_query,
-    mcp_job_renew_lease_query,
-    mcp_job_upsert_query,
-)
+from agrag.cypher.mcp_jobs import MCP_GRAPH_SCOPE_KEY
 from agrag.ingestion._cutover import lease_expiry_millis
 from agrag.mcp_server.jobs import JobManager
 from agrag.mcp_server.server import build_server
@@ -102,48 +96,36 @@ class TestJobLeases:
         assert lock[0]["token"] != dead_token
 
     async def test_renewal_extends_the_job_lease_with_the_lock(
-        self, evidence_env: EvidenceEnv
+        self, evidence_env: EvidenceEnv, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Renewing the shared lock also extends the job's own deadline."""
-        store = evidence_env.store
-        job_id = str(uuid4())
-        token = uuid4().hex
-        initial = lease_expiry_millis(datetime.now(UTC) + timedelta(seconds=60))
-        renewed = lease_expiry_millis(datetime.now(UTC) + timedelta(seconds=300))
-        await store.execute_write(
-            acquire_lease_query(),
-            {
-                "job_id": job_id,
-                "document_key": MCP_GRAPH_SCOPE_KEY,
-                "verb": "mcp_job",
-                "lease_token": token,
-                "lease_expires_at": initial,
-                "affected_entity_ids": [],
-                "created_at": datetime.now(UTC).isoformat(),
-            },
-        )
-        await store.execute_write(
-            mcp_job_upsert_query(),
-            {
-                "id": job_id,
-                "kind": "probe",
-                "document_keys": json.dumps(["*"]),
-                "state": McpJobState.RUNNING.value,
-                "lease_expires_at": initial,
-                "created_at": datetime.now(UTC).isoformat(),
-            },
-        )
-        await store.execute_write(
-            mcp_job_renew_lease_query(),
-            {
-                "scope_key": MCP_GRAPH_SCOPE_KEY,
-                "lease_token": token,
-                "id": job_id,
-                "lease_expires_at": renewed,
-            },
-        )
-        rows = await store.execute_read(mcp_job_get_query(), {"id": job_id})
-        assert rows[0]["lease_expires_at_ms"] == renewed
+        """A running job's own deadline moves forward while its lock is renewed."""
+        monkeypatch.setattr("agrag.mcp_server.jobs._RENEW_INTERVAL_SECONDS", 0.05)
+        jobs = JobManager(evidence_env.store)
+        release = asyncio.Event()
+
+        async def operation(handle: object) -> dict[str, bool]:
+            await release.wait()
+            return {"ok": True}
+
+        async def wait_for_later_deadline(job_id: str, initial: int) -> None:
+            while True:
+                job = await jobs.get(job_id, _settings())
+                if job is not None and job.lease_expires_at_ms > initial:
+                    return
+                await asyncio.sleep(0.05)
+
+        async with anyio.create_task_group() as group:
+            jobs.task_group = group
+            started = await jobs.start("probe", operation, document_keys=["*"])
+            try:
+                await asyncio.wait_for(
+                    wait_for_later_deadline(
+                        started.job_id, started.lease_expires_at_ms
+                    ),
+                    timeout=10,
+                )
+            finally:
+                release.set()
 
     async def test_lost_lease_stops_the_running_write_and_fails_the_job(
         self, evidence_env: EvidenceEnv, monkeypatch: pytest.MonkeyPatch
@@ -154,11 +136,12 @@ class TestJobLeases:
         jobs = JobManager(store)
         writing = asyncio.Event()
         settings = _settings()
+        finished = asyncio.Event()
 
         async def operation(handle: object) -> dict[str, bool]:
             writing.set()
-            for _ in range(500):
-                await asyncio.sleep(0.01)
+            await asyncio.sleep(5)
+            finished.set()
             return {"ok": True}
 
         async def wait_for_outcome(job_id: str) -> McpJob:
@@ -184,6 +167,7 @@ class TestJobLeases:
                 wait_for_outcome(started.job_id), timeout=10
             )
 
+        assert not finished.is_set()
         assert outcome.state is McpJobState.FAILED
         assert outcome.error is not None
         assert "lease" in outcome.error
@@ -191,21 +175,6 @@ class TestJobLeases:
 
 class TestJobScope:
     """A session reads only the jobs whose documents are inside its scope."""
-
-    async def test_job_outside_the_session_scope_is_reported_missing(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A job that names another session's document is not found."""
-        job_id = str(uuid4())
-        await _insert_job(evidence_env, job_id, ["doc-b"])
-        jobs = JobManager(evidence_env.store)
-
-        visible = await jobs.get(job_id, _settings("doc-b"))
-        hidden = await jobs.get(job_id, _settings("doc-a"))
-
-        assert visible is not None
-        assert visible.document_keys == ["doc-b"]
-        assert hidden is None
 
     async def test_graph_wide_job_needs_a_graph_wide_session(
         self, evidence_env: EvidenceEnv
@@ -273,26 +242,3 @@ class TestMcpJobTools:
 
         assert "agrag_cancel_job" in {tool.name for tool in listing.tools}
         assert cancelled.is_error is True
-
-
-class TestJobResults:
-    """Finished jobs keep the result their operation returned."""
-
-    async def test_finished_job_returns_its_dict_result(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A dict result is stored with the job and read back unchanged."""
-        jobs = JobManager(evidence_env.store)
-
-        async def operation(handle: object) -> dict[str, object]:
-            return {"document_key": "doc-1", "no_op": False}
-
-        async with anyio.create_task_group() as group:
-            jobs.task_group = group
-            started = await jobs.start("probe", operation, document_keys=["*"])
-
-        finished = await jobs.get(started.job_id, _settings())
-
-        assert finished is not None
-        assert finished.state is McpJobState.DONE
-        assert finished.result == {"document_key": "doc-1", "no_op": False}

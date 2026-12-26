@@ -244,6 +244,7 @@ class TestStoreContract:
 
         by_name = {hit.payload["name"]: hit for hit in hits}
         assert [hit.payload["name"] for hit in hits] == ["same", "near", "orthogonal"]
+        assert hits[0].id == nodes["same"].id
         assert by_name["same"].score == pytest.approx(1.0, abs=0.02)
         assert by_name["near"].score == pytest.approx(0.8536, abs=0.02)
         assert by_name["orthogonal"].score == pytest.approx(0.5, abs=0.02)
@@ -481,6 +482,8 @@ class TestStoreContract:
             return rows[0]["count"]
 
         assert await store.run_in_transaction(work) == 2
+        rows = await store.execute_read(f"MATCH (n:{label}) RETURN count(n) AS count")
+        assert rows[0]["count"] == 2
 
     async def test_a_failing_transaction_rolls_back_on_transactional_backends(
         self, store: GraphStore

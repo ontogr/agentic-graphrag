@@ -1,17 +1,13 @@
-"""Tests for TextLoader, MarkdownLoader, and AsciiDocLoader.
+"""Tests for TextLoader.
 
 Reads fixtures from the local ``fixtures/`` directory. Covers plain-text and
-log-format documents, oversized-source rejection,
-Markdown heading-outline extraction with title detection, and AsciiDoc's
-regex-based heading scan used as the fallback when docling is not
-installed.
+log-format documents, and oversized-source rejection.
 """
 
 from io import BytesIO
 
 from agrag.common.data_models.document import DocumentFamily, SourceFormat
 from agrag.common.data_models.normalization import Normalization
-from agrag.loaders.docling.loader import DoclingLoader
 from agrag.loaders.errors import DocumentTooLargeError
 from agrag.loaders.prose import (
     TextLoader,
@@ -82,22 +78,3 @@ class TestTextLoader:
         except DocumentTooLargeError:
             return
         raise AssertionError("expected DocumentTooLargeError")
-
-
-class TestDoclingAsciiDocLoader:
-    """AsciiDoc files load with docling sections."""
-
-    def test_adoc_file_gives_nested_sections_with_content(self) -> None:
-        """Headings nest and units hold the section text."""
-        docs = _documents(DoclingLoader(), "sample.adoc", ".adoc")
-
-        assert len(docs) == 1
-        doc = docs[0]
-        assert doc.source_format == SourceFormat.ASCIIDOC
-        assert [(s.heading, s.depth) for s in doc.sections] == [
-            ("Sample Guide", 0),
-            ("Setup", 1),
-            ("Details", 2),
-        ]
-        assert doc.sections[2].parent == 1
-        assert all(s.units for s in doc.sections)

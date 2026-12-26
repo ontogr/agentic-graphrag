@@ -87,23 +87,31 @@ def _relation_score(
 class TestEntityQuality:
     """Entity F1 aligns predictions to gold one to one."""
 
-    def test_one_trailing_character_counts_only_when_relaxed(self) -> None:
-        """A span one character too long misses exact and hits relaxed."""
-        exact, relaxed = _entity_f1(
-            _result([_entity("kpi", 0, 10)]), _result([_entity("kpi", 0, 9)])
-        )
-
-        assert exact == 0.0
-        assert relaxed == 1.0
-
-    def test_same_span_with_another_label_does_not_align(self) -> None:
-        """The label must match even when the span is identical."""
-        exact, relaxed = _entity_f1(
-            _result([_entity("cy", 0, 5)]), _result([_entity("py", 0, 5)])
-        )
-
-        assert exact == 0.0
-        assert relaxed == 0.0
+    @pytest.mark.parametrize(
+        ("predicted", "gold", "expected"),
+        [
+            pytest.param(
+                _entity("kpi", 0, 10),
+                _entity("kpi", 0, 9),
+                (0.0, 1.0),
+                id="one-character-too-long",
+            ),
+            pytest.param(
+                _entity("cy", 0, 5),
+                _entity("py", 0, 5),
+                (0.0, 0.0),
+                id="other-label",
+            ),
+        ],
+    )
+    def test_exact_needs_the_span_and_relaxed_needs_the_label(
+        self,
+        predicted: ExtractedEntity,
+        gold: ExtractedEntity,
+        expected: tuple[float, float],
+    ) -> None:
+        """A near span counts only when relaxed, and another label never counts."""
+        assert _entity_f1(_result([predicted]), _result([gold])) == expected
 
     def test_two_predictions_on_one_gold_span_leave_one_false_positive(self) -> None:
         """One prediction is a true positive and the other a false positive."""
@@ -128,16 +136,18 @@ class TestEntityQuality:
 
     def test_best_overlap_wins_a_contested_gold_entity(self) -> None:
         """Of two overlapping predictions, the closer one takes the gold entity."""
-        metric = entity_quality_metric()
-        gold = _result([_entity("kpi", 0, 10)])
-        predicted = _result([_entity("kpi", 0, 6), _entity("kpi", 0, 9)])
+        gold = _result(
+            [_entity("kpi", 0, 10), _entity("cy", 20, 25)],
+            [_relation("REL", 0, 1)],
+        )
+        predicted = _result(
+            [_entity("kpi", 0, 6), _entity("kpi", 0, 9), _entity("cy", 20, 25)],
+            [_relation("REL", 1, 2)],
+        )
 
-        metric.measure(extraction_case("text", predicted, gold))
+        scores = _pooled([extraction_case("text", predicted, gold)])
 
-        assert metric.score_breakdown["relaxed_y_pred"] == [1, 1]
-        assert metric.score_breakdown["per_label"] == {
-            "kpi": {"tp": 0, "fp": 2, "fn": 1}
-        }
+        assert scores.relations_relaxed.f1 == 1.0
 
     def test_relaxed_alignment_maximizes_matches_before_overlap(self) -> None:
         """A lower-overlap first match must not block another valid match."""
@@ -173,23 +183,17 @@ class TestRelationQuality:
         [_entity("kpi", 0, 5), _entity("cy", 10, 15)], [_relation("REL", 0, 1)]
     )
 
-    def test_matching_triple_scores_one(self) -> None:
-        """A predicted relation between aligned endpoints matches gold."""
-        predicted = _result(
-            [_entity("kpi", 0, 5), _entity("cy", 10, 15)],
-            [_relation("REL", 0, 1)],
-        )
-
-        assert _relation_score(predicted, self.GOLD) == 1.0
-
-    def test_relation_with_an_unaligned_endpoint_is_a_false_positive(self) -> None:
+    @pytest.mark.parametrize(("cy_start", "score"), [(10, 1.0), (20, 0.0)])
+    def test_a_triple_counts_only_between_aligned_endpoints(
+        self, cy_start: int, score: float
+    ) -> None:
         """A relation to a wrong entity counts against precision."""
         predicted = _result(
-            [_entity("kpi", 0, 5), _entity("cy", 20, 25)],
+            [_entity("kpi", 0, 5), _entity("cy", cy_start, cy_start + 5)],
             [_relation("REL", 0, 1)],
         )
 
-        assert _relation_score(predicted, self.GOLD) == 0.0
+        assert _relation_score(predicted, self.GOLD) == score
 
     def test_reversed_endpoints_match_only_for_a_symmetric_label(self) -> None:
         """Endpoint order matters unless the label is declared symmetric."""

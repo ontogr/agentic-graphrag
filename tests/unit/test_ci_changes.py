@@ -31,6 +31,8 @@ _SPEC.loader.exec_module(ci_changes)
             },
         ),
         (["docs/src/css/custom.css"], {"docs_build": True, "snippets": False}),
+        (["docs/versioned_docs/version-0.1.0/intro.md"], {"docs_build": True}),
+        (["docs/navbarIcons.js"], {"docs_build": True}),
         (["docs/docs/guides/example.mdx"], {"docs_build": True, "snippets": True}),
         (["docs/conftest.py"], {"python_lint": True, "snippets": True, "unit": False}),
         (["agrag/module.py"], {"backend_tests": True, "bandit": True, "wheel": True}),
@@ -107,18 +109,6 @@ def test_forced_selection_runs_every_workload() -> None:
     paths = [".claude/skills/custom/SKILL.md"]
 
     assert ci_changes.classify(paths, force_all=True) == ci_changes.ALL
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "docs/versioned_docs/version-0.1.0/intro.md",
-        "docs/navbarIcons.js",
-    ],
-)
-def test_docs_site_inputs_select_docs_build(path: str) -> None:
-    """Versioned pages and imported site config files trigger a site build."""
-    assert ci_changes.classify([path])["docs_build"] is True
 
 
 @pytest.mark.parametrize("event_name", ["push", "pull_request"])

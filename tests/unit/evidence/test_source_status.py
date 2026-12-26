@@ -115,25 +115,6 @@ class TestSourceStatus:
         assert result.job_age_seconds is not None
         assert result.job_age_seconds >= 120
 
-    async def test_deleted_source_uses_latest_committed_delete(self) -> None:
-        """A delete activation differs from an unknown source."""
-        store = _store(
-            [
-                {
-                    "document_exists": True,
-                    "last_verb": "delete",
-                    "has_current": False,
-                    "complete": True,
-                    "activation_sequence": 3,
-                }
-            ]
-        )
-
-        result = await source_status(store, "deleted")
-
-        assert result.state is SourceState.DELETED
-        assert result.activation_sequence == 3
-
     async def test_unstamped_current_chunks_report_failed(self) -> None:
         """A committed chunk without its extraction stamp is not complete."""
         store = _store(

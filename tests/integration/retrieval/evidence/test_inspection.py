@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from agrag.evidence import (
+    fetch_evidence,
     find_relations,
     inspect_claim,
     inspect_entity,
@@ -76,11 +77,15 @@ class TestInspection:
         assert read(speaker.claims_about).total == 0
         assert read(subject.claims_about).records == [claim]
         assert read(subject.claims_held).total == 0
-        assert [item.text for item in read(opened.record).sentences] == [CRACKED]
-        assert {item.name for item in read(opened.participants).records} == {
-            "Ada Brook",
-            "mill wheel",
+        [sentence] = read(opened.record).sentences
+        fetched = await fetch_evidence(store, [sentence.evidence_id], scope=OPEN_SCOPE)
+        assert (sentence.text, sentence.exact) == (CRACKED, True)
+        assert [item.text for item in fetched.outcomes] == [CRACKED]
+        assert {p.name: p.roles for p in read(opened.participants).records} == {
+            "Ada Brook": ["holder"],
+            "mill wheel": ["about"],
         }
+        assert claim.holder_id not in claim.entity_ids
 
     async def test_what_is_outside_the_scope_is_not_shown_or_counted(
         self, mill: tuple[GraphStore, Graph]

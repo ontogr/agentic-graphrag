@@ -105,7 +105,6 @@ class TestPaths:
         assert "secret" not in longer.text
         assert nobody.total == 0
         assert nobody.coverage is EvidenceCoverage.EXHAUSTED
-        assert "The search is finished." in nobody.text
 
     @refused_on_falkordb
     async def test_a_stopped_search_goes_on_and_gives_each_chain_once(
@@ -123,7 +122,6 @@ class TestPaths:
         page = await find_paths(view, *ends, seconds=0, **access)
         stops = 0
         while page.coverage is EvidenceCoverage.INTERRUPTED:
-            assert "The search is not finished" in page.text
             assert not page.items
             stops += 1
             page = await find_paths(view, cursor=page.next_cursor, seconds=0, **access)

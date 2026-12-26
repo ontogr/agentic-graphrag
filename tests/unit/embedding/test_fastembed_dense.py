@@ -1,16 +1,16 @@
-"""Tests for FastEmbedEmbedder in agrag.embedding.fastembed_dense.
+"""Contract tests for both dense embedders, FastEmbed and sentence-transformers.
 
-A RecordingFastEmbedModel (records the thread each ``embed`` ran on and the texts it
-received) is injected through the ``model`` parameter, and a
-_RecordingCache implements EmbeddingCache, so no model is downloaded and no network
-is used. Covers output normalization, that ``embed`` runs off the event-loop thread,
-lazy and shared model loading, cache reads and writes, and tracing spans through a
-real SDK ``TracerProvider`` with an in-memory exporter.
+A RecordingModel stands in at the third-party boundary (``fastembed.TextEmbedding``
+and the ``sentence_transformers`` module), so no model is downloaded and no network is
+used. Every contract case runs against both backends.
 """
 
 import asyncio
+import sys
 import threading
+from array import array
 from collections.abc import Iterable
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -21,44 +21,58 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 
-from agrag.embedding.base import EmbeddingCache
+from agrag.embedding.base import Embedder, EmbeddingCache
 from agrag.embedding.fastembed_dense import FastEmbedEmbedder
+from agrag.embedding.sentence_transformers import SentenceTransformerEmbedder
 from agrag.embedding.settings import EmbeddingSettings
 
 
-GRANITE = "ibm-granite/granite-embedding-small-english-r2"
+# The default granite model downloads a snapshot before FastEmbed is called.
+MODEL_NAME = "test/model"
 
 
-class RecordingFastEmbedModel:
-    """A stand-in for a FastEmbed ``TextEmbedding`` model in tests.
+class RecordingModel:
+    """A stand-in for a FastEmbed model and for a sentence-transformers model.
 
-    Records the thread and input texts so tests can check off-loop execution
-    and cache misses.
+    The raw vector of a text is ``[3, 4]`` times the text length, so a vector shows
+    which text it came from and whether it was normalized.
     """
 
-    def __init__(self, vector: tuple[float, ...] = (3.0, 4.0)) -> None:
-        """Create the fake model.
+    embedding_size = 2
 
-        Args:
-            vector: The raw vector returned for every text.
-        """
-        self._vector = vector
+    def __init__(self) -> None:
+        """Start with nothing encoded."""
         self.encoded_texts: list[str] = []
-        self.embed_thread: threading.Thread | None = None
+        self.thread: threading.Thread | None = None
 
-    @property
-    def embedding_size(self) -> int:
-        """Return the dimension of the fake vectors."""
-        return len(self._vector)
+    def get_sentence_embedding_dimension(self) -> int:
+        """Return the dimension the way sentence-transformers reports it."""
+        return self.embedding_size
+
+    def _raw(self, texts: list[str]) -> list[list[float]]:
+        self.thread = threading.current_thread()
+        self.encoded_texts.extend(texts)
+        return [[3.0 * len(text), 4.0 * len(text)] for text in texts]
 
     def embed(
         self, documents: list[str], batch_size: int = 256
     ) -> Iterable[np.ndarray]:
-        """Record the call and yield one raw vector per text."""
-        self.embed_thread = threading.current_thread()
-        self.encoded_texts.extend(documents)
-        for _ in documents:
-            yield np.array(self._vector, dtype=np.float32)
+        """Yield raw vectors, as FastEmbed does."""
+        for vector in self._raw(documents):
+            yield np.array(vector, dtype=np.float32)
+
+    def encode(
+        self,
+        texts: list[str],
+        *,
+        batch_size: int = 32,
+        normalize_embeddings: bool = True,
+    ) -> list[array]:
+        """Return vectors normalized on request, as sentence-transformers does."""
+        vectors = self._raw(texts)
+        if normalize_embeddings:
+            vectors = [[0.6, 0.8] for _ in vectors]
+        return [array("f", vector) for vector in vectors]
 
 
 class _RecordingCache(EmbeddingCache):
@@ -89,170 +103,150 @@ def _tracing_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
     return provider, exporter
 
 
-class TestFastEmbedEmbedderOutput:
-    """The embedder returns plain float lists, normalized when asked."""
-
-    async def test_normalize_scales_vectors_to_unit_length(self) -> None:
-        """With normalize on, each vector has length 1."""
-        embedder = FastEmbedEmbedder(
-            model=RecordingFastEmbedModel(), settings=EmbeddingSettings(normalize=True)
-        )
-        (vector,) = await embedder.embed(["a"])
-        assert vector == pytest.approx([0.6, 0.8])
-        assert all(type(x) is float for x in vector)
-
-    async def test_zero_vector_is_not_divided_by_zero(self) -> None:
-        """A zero vector stays zero instead of becoming NaN."""
-        embedder = FastEmbedEmbedder(
-            model=RecordingFastEmbedModel(vector=(0.0, 0.0)),
-            settings=EmbeddingSettings(normalize=True),
-        )
-        assert await embedder.embed(["a"]) == [[0.0, 0.0]]
+@pytest.fixture(params=["fastembed", "sentence-transformers"])
+def backend(request: pytest.FixtureRequest):
+    """Return an embedder class and the factory its library calls to load a model."""
+    build = mock.Mock(side_effect=lambda *args, **kwargs: RecordingModel())
+    if request.param == "fastembed":
+        with mock.patch("fastembed.TextEmbedding", build):
+            yield FastEmbedEmbedder, build
+    else:
+        library = SimpleNamespace(SentenceTransformer=build)
+        with mock.patch.dict(sys.modules, {"sentence_transformers": library}):
+            yield SentenceTransformerEmbedder, build
 
 
-class TestEmbedEventLoop:
-    """Embed must run the blocking model off the event loop thread."""
-
-    async def test_embed_runs_off_loop_thread(self) -> None:
-        """The model runs in a worker thread, not on the event loop thread."""
-        loop_thread = threading.current_thread()
-        model = RecordingFastEmbedModel()
-        embedder = FastEmbedEmbedder(model=model)
-        await embedder.embed(["a", "b"])
-        assert model.embed_thread is not None
-        assert model.embed_thread is not loop_thread
+def _make(cls: type, *, normalize: bool = True, **kwargs: object) -> Embedder:
+    settings = EmbeddingSettings(model_name=MODEL_NAME, normalize=normalize)
+    return cls(settings=settings, **kwargs)
 
 
-class TestLazyModelLoad:
+class TestModelLoad:
     """The model loads on first use, once, and a failed load can be retried."""
 
-    async def test_construction_does_not_load_the_model(self) -> None:
-        """Building the embedder never touches FastEmbed."""
-        with mock.patch("fastembed.TextEmbedding") as text_embedding:
-            FastEmbedEmbedder()
-        text_embedding.assert_not_called()
-
-    async def test_concurrent_first_calls_build_the_model_once(self) -> None:
-        """A second concurrent call waits for the first build and reuses it."""
-        build_calls = 0
-        entered = threading.Event()
-        release = threading.Event()
-
-        def slow_build(_self: FastEmbedEmbedder) -> RecordingFastEmbedModel:
-            nonlocal build_calls
-            build_calls += 1
-            entered.set()
-            release.wait(timeout=5)
-            return RecordingFastEmbedModel()
-
-        embedder = FastEmbedEmbedder()
-        with mock.patch.object(
-            FastEmbedEmbedder, "_build_model", autospec=True, side_effect=slow_build
-        ):
-            first = asyncio.create_task(embedder.embed(["a"]))
-            await asyncio.to_thread(entered.wait, 5)
-            second = asyncio.create_task(embedder.dimensions())
-            await asyncio.sleep(0.05)
-            release.set()
-            await asyncio.gather(first, second)
-        assert build_calls == 1
-
-    async def test_failed_build_can_be_retried(self) -> None:
-        """A build failure does not leave the embedder stuck."""
-        embedder = FastEmbedEmbedder()
-        with (
-            mock.patch.object(
-                FastEmbedEmbedder, "_build_model", side_effect=RuntimeError("boom")
-            ),
-            pytest.raises(RuntimeError),
-        ):
-            await embedder.embed(["a"])
-        with mock.patch.object(
-            FastEmbedEmbedder, "_build_model", return_value=RecordingFastEmbedModel()
-        ):
-            assert len(await embedder.embed(["a"])) == 1
-
-
-class TestEmbedCaching:
-    """Cached vectors retain their input positions and normalization mode."""
-
-    async def test_partial_hits_preserve_input_order(self) -> None:
-        """A mixed request encodes only the miss and caches it for the next request."""
-        model = RecordingFastEmbedModel()
-        cache = _RecordingCache()
-        embedder = FastEmbedEmbedder(
-            model=model, cache=cache, settings=EmbeddingSettings(normalize=False)
-        )
-        cached = [1.0, 0.0]
-        fresh = [3.0, 4.0]
-        await cache.set(text="a", model=embedder.model, normalize=False, vector=cached)
-
-        assert await embedder.embed(["b", "a"]) == [fresh, cached]
-        assert await embedder.embed(["a", "b"]) == [cached, fresh]
-        assert model.encoded_texts == ["b"]
-
-    async def test_opposite_normalize_settings_do_not_share_cache_entries(
-        self,
-    ) -> None:
-        """Embedders that differ only in normalize stay apart in one cache."""
-        model = RecordingFastEmbedModel()
-        cache = _RecordingCache()
-        normalized = FastEmbedEmbedder(
-            model=model, cache=cache, settings=EmbeddingSettings(normalize=True)
-        )
-        raw = FastEmbedEmbedder(
-            model=model, cache=cache, settings=EmbeddingSettings(normalize=False)
-        )
-        assert await normalized.embed_one("a") == pytest.approx([0.6, 0.8])
-        assert await raw.embed_one("a") == [3.0, 4.0]
-        assert await normalized.embed_one("a") == pytest.approx([0.6, 0.8])
-        assert await raw.embed_one("a") == [3.0, 4.0]
-        assert model.encoded_texts == ["a", "a"]
-
-
-class TestFastEmbedTracing:
-    """Tracing spans real model work without touching a host span."""
-
-    async def test_concurrent_first_call_exports_one_model_load_span(self) -> None:
-        """Two concurrent first embeds share one model_load span."""
+    async def test_concurrent_first_calls_load_the_model_once(self, backend) -> None:
+        """Construction loads nothing; later calls share one load and one span."""
+        cls, build = backend
         provider, exporter = _tracing_provider()
         entered = threading.Event()
         release = threading.Event()
 
-        def slow_build(_self: FastEmbedEmbedder) -> RecordingFastEmbedModel:
+        def slow_build(*args: object, **kwargs: object) -> RecordingModel:
             entered.set()
             release.wait(timeout=5)
-            return RecordingFastEmbedModel()
+            return RecordingModel()
 
-        embedder = FastEmbedEmbedder(tracer=provider.get_tracer("test"))
-        with mock.patch.object(
-            FastEmbedEmbedder, "_build_model", autospec=True, side_effect=slow_build
-        ):
-            first = asyncio.create_task(embedder.embed(["a"]))
-            await asyncio.to_thread(entered.wait, 5)
-            second = asyncio.create_task(embedder.embed(["b"]))
-            await asyncio.sleep(0.05)
-            release.set()
-            await asyncio.gather(first, second)
+        build.side_effect = slow_build
+        embedder = _make(cls, tracer=provider.get_tracer("test"))
+        assert build.call_count == 0
+
+        first = asyncio.create_task(embedder.embed(["a"]))
+        await asyncio.to_thread(entered.wait, 5)
+        others = [
+            asyncio.create_task(embedder.dimensions()),
+            asyncio.create_task(embedder.embed(["b"])),
+        ]
+        await asyncio.sleep(0.05)
+        release.set()
+        _, dimensions, _ = await asyncio.gather(first, *others)
+        await embedder.embed(["c"])
+
+        assert dimensions == 2
+        assert build.call_count == 1
         spans = exporter.get_finished_spans()
         loads = [s for s in spans if s.name == "agrag.embedding.model_load"]
-        assert len(loads) == 1
-        assert (loads[0].attributes or {}).get("agrag.model") == embedder.model
+        assert [(s.attributes or {}).get("agrag.model") for s in loads] == [MODEL_NAME]
         encodes = [s for s in spans if s.name == "agrag.embedding.encode"]
-        assert len(encodes) == 2
+        assert [(s.attributes or {}).get("agrag.text_count") for s in encodes] == [
+            1,
+            1,
+            1,
+        ]
 
-    async def test_full_cache_hit_exports_embed_span_without_encode(self) -> None:
-        """A fully cached embed opens one embed span and no encode span."""
+    async def test_failed_load_can_be_retried(self, backend) -> None:
+        """A load failure does not leave the embedder stuck."""
+        cls, build = backend
+        build.side_effect = [RuntimeError("boom"), RecordingModel()]
+        embedder = _make(cls, normalize=False)
+
+        with pytest.raises(RuntimeError, match="boom"):
+            await embedder.embed(["a"])
+
+        assert await embedder.embed(["a"]) == [[3.0, 4.0]]
+
+
+class TestEmbed:
+    """Vectors come back in input order, off the event loop, and cached."""
+
+    async def test_model_runs_off_the_loop_thread(self, backend) -> None:
+        """The blocking model never runs on the event loop thread."""
+        cls, _ = backend
+        model = RecordingModel()
+
+        await _make(cls, model=model).embed(["a", "b"])
+
+        assert model.thread is not None
+        assert model.thread is not threading.current_thread()
+
+    async def test_partial_hits_preserve_input_order(self, backend) -> None:
+        """A mixed request encodes only the misses and caches each under its text."""
+        cls, _ = backend
+        model = RecordingModel()
+        embedder = _make(cls, normalize=False, model=model, cache=_RecordingCache())
+        await embedder.embed(["a"])
+
+        assert await embedder.embed(["bbb", "a", "cc"]) == [
+            [9.0, 12.0],
+            [3.0, 4.0],
+            [6.0, 8.0],
+        ]
+        assert await embedder.embed(["cc", "bbb"]) == [[6.0, 8.0], [9.0, 12.0]]
+        assert model.encoded_texts == ["a", "bbb", "cc"]
+
+    async def test_opposite_normalize_settings_do_not_share_cache_entries(
+        self, backend
+    ) -> None:
+        """Embedders that differ only in normalize stay apart in one cache."""
+        cls, _ = backend
+        cache = _RecordingCache()
+        normalized = _make(cls, model=RecordingModel(), cache=cache)
+        raw = _make(cls, normalize=False, model=RecordingModel(), cache=cache)
+
+        for _ in range(2):
+            vector = await normalized.embed_one("a")
+            assert vector == pytest.approx([0.6, 0.8])
+            assert all(type(x) is float for x in vector)
+            assert await raw.embed_one("a") == [3.0, 4.0]
+
+    async def test_full_cache_hit_exports_embed_span_without_encode(
+        self, backend
+    ) -> None:
+        """A fully cached embed encodes nothing but still opens one span."""
+        cls, _ = backend
         provider, exporter = _tracing_provider()
-        embedder = FastEmbedEmbedder(
-            model=RecordingFastEmbedModel(),
+        model = RecordingModel()
+        embedder = _make(
+            cls,
+            model=model,
             cache=_RecordingCache(),
             tracer=provider.get_tracer("test"),
         )
         await embedder.embed(["a", "b"])
         exporter.clear()
+
         await embedder.embed(["a", "b"])
-        spans = exporter.get_finished_spans()
-        assert [s for s in spans if s.name == "agrag.embedding.encode"] == []
-        (embed_span,) = [s for s in spans if s.name == "agrag.embedding.embed"]
-        assert (embed_span.attributes or {}).get("agrag.cache_hit_count") == 2
+
+        assert model.encoded_texts == ["a", "b"]
+        (span,) = exporter.get_finished_spans()
+        assert span.name == "agrag.embedding.embed"
+        assert (span.attributes or {}).get("agrag.cache_hit_count") == 2
+
+
+class TestFastEmbedNormalization:
+    """FastEmbed returns raw vectors, so the embedder normalizes them itself."""
+
+    async def test_zero_vector_is_not_divided_by_zero(self) -> None:
+        """A zero vector stays zero instead of becoming NaN."""
+        embedder = FastEmbedEmbedder(model=RecordingModel())
+
+        assert await embedder.embed([""]) == [[0.0, 0.0]]

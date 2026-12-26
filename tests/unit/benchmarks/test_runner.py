@@ -128,8 +128,14 @@ class TestRunner:
         assert behaviour.ingests == ["c1", "c2"]
         assert not any(c.ingest_cache_hit for c in record.corpora)
 
-    async def test_failed_ingest_closes_the_store_and_stops_the_service(self, tmp_path):
-        """Failed ingest closes the store and stops the service."""
+    @pytest.mark.parametrize(
+        ("broken_part", "error"),
+        [("ingest", InfrastructureError), ("system", RuntimeError)],
+    )
+    async def test_failure_closes_the_store_and_stops_the_service(
+        self, tmp_path, broken_part, error
+    ):
+        """A failed ingest, or no system at all, leaves nothing open or running."""
         behaviour = Behaviour()
         env, commands = make_environment(tmp_path, behaviour)
         opened: list[FakeStore] = []
@@ -143,35 +149,19 @@ class TestRunner:
             async def ingest(self) -> None:
                 raise RuntimeError("ingest failed")
 
-        env.open_store = tracking_open
-        env.make_system = lambda context: BrokenIngest(context, behaviour)
+        def make_system(context):
+            if broken_part == "system":
+                raise RuntimeError("no system")
+            return BrokenIngest(context, behaviour)
 
-        with pytest.raises(InfrastructureError):
+        env.open_store = tracking_open
+        env.make_system = make_system
+
+        with pytest.raises(error):
             await run("fake", DOMAIN, "lite", options(retries=0), env)
 
         assert commands.verbs()[-1] == "stop"
-        assert all(store.closed for store in opened)
-
-    async def test_failure_before_the_system_exists_closes_the_store(self, tmp_path):
-        """Failure before the system exists closes the store and stops the service."""
-        env, commands = make_environment(tmp_path, Behaviour())
-        opened: list[FakeStore] = []
-        open_store = env.open_store
-
-        def tracking_open(settings, tracer):
-            opened.append(open_store(settings, tracer))
-            return opened[-1]
-
-        def broken(_context):
-            raise RuntimeError("no system")
-
-        env.open_store = tracking_open
-        env.make_system = broken
-
-        with pytest.raises(RuntimeError, match="no system"):
-            await run("fake", DOMAIN, "lite", options(), env)
-
-        assert commands.verbs()[-1] == "stop"
+        assert opened
         assert all(store.closed for store in opened)
 
     async def test_teardown_failure_still_stops_the_service(self, tmp_path):

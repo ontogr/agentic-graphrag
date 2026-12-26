@@ -300,17 +300,17 @@ class TestResumeIncompleteJobs:
         assert calls == [([affected], [seed], [created])]
         assert store.jobs[job_id]["state"] == "done"
 
-    async def test_roll_forward_failure_leaves_job_cleaning(self) -> None:
-        """A cleanup that returns a failure is retried, not marked done."""
+    @pytest.mark.parametrize("failure", ["raises", "returns_failures"])
+    async def test_failed_cleanup_leaves_job_cleaning(self, failure: str) -> None:
+        """A cleanup that raises or reports a failure is retried by a later open."""
         job_id = str(uuid4())
         store = _FakeResumeStore(
             [
                 {
                     "id": job_id,
                     "state": "committed",
-                    "affected_entity_ids": [],
+                    "affected_entity_ids": [str(uuid4())],
                     "component_seed_ids": [str(uuid4())],
-                    "created_entity_ids": [],
                     "lease_expired": True,
                 }
             ]
@@ -322,6 +322,8 @@ class TestResumeIncompleteJobs:
             created_ids: list[Any],
             _vector_work: VectorWork,
         ) -> list[StageFailure]:
+            if failure == "raises":
+                raise RuntimeError("prune blew up")
             return [
                 StageFailure(
                     item_id=str(seed_ids[0]),
@@ -330,8 +332,9 @@ class TestResumeIncompleteJobs:
                 )
             ]
 
-        await resume_incomplete_jobs(store, roll_forward=_fail)
+        handled = await resume_incomplete_jobs(store, roll_forward=_fail)
 
+        assert handled == []
         assert store.jobs[job_id]["state"] == "cleaning"
 
     async def test_add_job_with_only_seeds_still_runs_cleanup(self) -> None:
@@ -416,48 +419,6 @@ class TestResumeIncompleteJobs:
 
         assert handled == [job_id]
         assert calls == []
-
-    @pytest.mark.parametrize(
-        ("affected_entity_ids", "component_seed_ids"),
-        [
-            (["00000000-0000-0000-0000-000000000001"], []),
-            ([], ["00000000-0000-0000-0000-000000000002"]),
-        ],
-        ids=["affected-entities", "component-seeds"],
-    )
-    async def test_committed_job_prune_failure_leaves_it_cleaning(
-        self, affected_entity_ids: list[str], component_seed_ids: list[str]
-    ) -> None:
-        """A pruning failure leaves the job claimed but not finished.
-
-        A later open must retry the cleanup, so the job cannot reach its
-        terminal state until pruning actually succeeds.
-        """
-        job_id = str(uuid4())
-        store = _FakeResumeStore(
-            [
-                {
-                    "id": job_id,
-                    "state": "committed",
-                    "affected_entity_ids": affected_entity_ids,
-                    "component_seed_ids": component_seed_ids,
-                    "lease_expired": True,
-                }
-            ]
-        )
-
-        async def _failing_prune(
-            entity_ids: list[Any],
-            seed_ids: list[Any],
-            created_ids: list[Any],
-            _vector_work: VectorWork,
-        ) -> None:
-            raise RuntimeError("prune blew up")
-
-        handled = await resume_incomplete_jobs(store, roll_forward=_failing_prune)
-
-        assert handled == []
-        assert store.jobs[job_id]["state"] == "cleaning"
 
     async def test_committed_job_renews_while_pruning(self) -> None:
         """Recovery keeps its lease live until slow cleanup reaches done."""

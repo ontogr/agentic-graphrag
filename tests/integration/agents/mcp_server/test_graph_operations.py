@@ -16,9 +16,7 @@ from mcp import Client
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.cutover_job_write import acquire_lease_query
-from agrag.cypher.match_blocks import fetch_keep_apart_query
 from agrag.cypher.mcp_jobs import MCP_GRAPH_SCOPE_KEY
-from agrag.cypher.resolution_read import list_matches_query
 from agrag.graphdb.base import GraphStore
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
@@ -171,47 +169,36 @@ class TestMcpGraphOperations:
     ) -> None:
         """A match stays active until approval, and the block lifts after approval."""
         match_id = await seed_match(seeded_store)
+        endpoints = {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B}
         async with Client(graph_server(seeded_store)) as client:
+
+            async def listed(kind: str) -> list[dict[str, Any]]:
+                page = await client.call_tool("agrag_list_matches", {"kind": kind})
+                assert page.is_error is False, text_of(page)
+                return page.structured_content["matches"]
+
+            before = await listed("active")
             preview, applied = await confirm(
                 client, "agrag_deactivate_match", {"match_id": match_id}
             )
             job = await finish_job(client, applied["job_id"])
-            rows = await seeded_store.execute_read(
-                list_matches_query(),
-                {
-                    "entity_id": None,
-                    "after_decided_at": None,
-                    "after_id": None,
-                    "limit": 100,
-                },
-            )
-            blocks = await seeded_store.execute_read(
-                fetch_keep_apart_query(),
-                {
-                    "entity_ids": [_ENTITY_A, _ENTITY_B],
-                    "pending_job_id": None,
-                },
-            )
+            after = await listed("active")
+            blocks = await listed("blocks")
             lifted_preview, lifted = await confirm(
-                client,
-                "agrag_lift_keep_apart",
-                {"entity_a_id": _ENTITY_A, "entity_b_id": _ENTITY_B},
+                client, "agrag_lift_keep_apart", endpoints
             )
             await finish_job(client, lifted["job_id"])
-            remaining = await seeded_store.execute_read(
-                fetch_keep_apart_query(),
-                {
-                    "entity_ids": [_ENTITY_A, _ENTITY_B],
-                    "pending_job_id": None,
-                },
-            )
+            remaining = await listed("blocks")
 
         assert "match" in preview["preview"]
         # Both endpoints are left alone, so no resolved entity is rebuilt.
         assert job["result"]["matches"] == []
-        assert [row for row in rows if str(row["match_id"]) == match_id][0][
-            "active"
-        ] is False
+        assert [(row["match_id"], row["active"]) for row in before] == [
+            (match_id, True)
+        ]
+        assert [(row["match_id"], row["active"]) for row in after] == [
+            (match_id, False)
+        ]
         assert blocks
         assert "block" in lifted_preview["preview"]
         assert remaining == []
@@ -305,10 +292,9 @@ class TestMcpGraphOperations:
         ("tool", "arguments"),
         [
             ("agrag_apply_communities", {}),
-            ("agrag_consolidate_entities", {}),
             ("agrag_reevaluate_matches", {"entity_ids": []}),
         ],
-        ids=["communities", "consolidate", "reevaluate"],
+        ids=["communities", "reevaluate"],
     )
     async def test_graph_wide_changes_run_as_jobs_after_confirmation(
         self,

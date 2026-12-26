@@ -45,12 +45,14 @@ def _provider() -> tuple[TracerProvider, InMemorySpanExporter]:
 
 @tool
 async def bridged(x: str, callbacks: Callbacks = None) -> str:
-    """Open a span inside the tool and return its name."""
+    """Open one span inside the bridge and one after it, still in the tool."""
     with (
         tool_span_context(callbacks),
         _current_tracer[0].start_as_current_span("opened-under-the-tool"),
     ):
-        return "opened-under-the-tool"
+        pass
+    with _current_tracer[0].start_as_current_span("after"):
+        return "done"
 
 
 @tool
@@ -73,25 +75,8 @@ def _tool_spans(spans: tuple[ReadableSpan, ...]) -> dict[str, ReadableSpan]:
 class TestToolSpanContext:
     """The bridge nests spans opened in a tool under its TOOL span."""
 
-    async def test_tool_span_is_current_inside_a_bridged_tool(self) -> None:
-        """A span opened in the tool has the tool's span as its parent."""
-        provider, exporter = _provider()
-        tracer = provider.get_tracer("t")
-        callbacks = run_callbacks(tracer)
-        _current_tracer[:] = [tracer]
-
-        await bridged.ainvoke("a", config={"callbacks": callbacks})
-
-        spans = exporter.get_finished_spans()
-        tools = _tool_spans(spans)
-        assert "bridged" in tools
-        opened = [s for s in spans if s.name == "opened-under-the-tool"]
-        assert len(opened) == 1
-        assert opened[0].parent is not None
-        assert opened[0].parent.span_id == tools["bridged"].context.span_id
-
     async def test_the_callers_span_is_restored_after_the_tool(self) -> None:
-        """A span opened after the tool call is the caller's child again."""
+        """A span opened after the bridge exits is the caller's child again."""
         provider, exporter = _provider()
         tracer = provider.get_tracer("t")
         callbacks = run_callbacks(tracer)
@@ -99,8 +84,6 @@ class TestToolSpanContext:
 
         with tracer.start_as_current_span("caller"):
             await bridged.ainvoke("a", config={"callbacks": callbacks})
-            with tracer.start_as_current_span("after"):
-                pass
 
         spans = exporter.get_finished_spans()
         after_span = next(s for s in spans if s.name == "after")

@@ -182,10 +182,14 @@ class TestAgentResumeIntegration:
             saved = next(
                 event for event in events.events if event.kind is EventKind.TOOL_RESULT
             )
-            context = _text(model.seen[1])
-            assert (
-                f'"task_name": "{task_name}", "sequence": {saved.sequence}' in context
-            )
+            [tool_message] = [
+                message for message in model.seen[1] if isinstance(message, ToolMessage)
+            ]
+            reference = str(tool_message.content)
+            assert json.loads(reference[reference.rindex("{") :]) == {
+                "task_name": task_name,
+                "sequence": saved.sequence,
+            }
             lookup = await history.fetch_event(task_name, saved.sequence)
             assert lookup.event is not None
             content = json.loads(lookup.event.payload)["content"]
@@ -234,7 +238,7 @@ class TestAgentResumeIntegration:
             assert result["status"] == "answered"
             context = _text(model.seen[0])
             assert "unknown-basis-payload" not in context
-            assert "uncertain review: (not reusable" in context
+            assert "uncertain review" in context
         finally:
             await _delete_project_history(store, project_id)
             await store.close()
@@ -303,7 +307,7 @@ class TestAgentResumeIntegration:
             context = _text(model.seen[0])
             assert "private-source-payload" not in context
             assert result_text not in context
-            assert "source review: (not reusable" in context
+            assert "source review" in context
         finally:
             await _delete_project_history(store, project_id)
             await store.close()
@@ -311,7 +315,7 @@ class TestAgentResumeIntegration:
     async def test_completed_result_survives_more_than_200_later_events(
         self, monkeypatch: MonkeyPatch
     ) -> None:
-        """A completed result remains available after old events leave the page."""
+        """A result recorded after more than 200 events is still restored."""
         store = build_test_store()
         await store.connect()
         await publish_fixture_schema(store, _AGENT_SCHEMA)

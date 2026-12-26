@@ -11,10 +11,8 @@ from unittest.mock import patch
 import pytest
 
 from agrag.loaders import registry
-from agrag.loaders.defaults import register_default_loaders
 from agrag.loaders.docling.loader import DoclingLoader, DoclingPdfLoader
 from agrag.loaders.errors import MissingExtraError
-from agrag.loaders.loader_registry import LoaderRegistry
 from agrag.loaders.prose import TextLoader, XmlLoader
 from agrag.loaders.records import CsvLoader, JsonlLoader, JsonLoader
 from agrag.loaders.types import SourceRef
@@ -88,18 +86,3 @@ class TestMissingExtra:
         assert error.value.extra == "docling"
         assert "agentic-graphrag[docling]" in str(error.value)
         assert type(_loader_for(".md")) is DoclingLoader
-
-
-class TestRegisterDefaultLoaders:
-    """A fresh registry gets the same loaders as the default registry."""
-
-    def test_registering_twice_keeps_one_loader_per_extension(self) -> None:
-        """A second call does not add a duplicate registration."""
-        fresh = LoaderRegistry()
-        register_default_loaders(fresh)
-        register_default_loaders(fresh)
-
-        assert (
-            type(fresh.for_source(SourceRef(uri="x.csv", extension=".csv")))
-            is CsvLoader
-        )

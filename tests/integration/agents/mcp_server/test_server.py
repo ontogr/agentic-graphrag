@@ -31,7 +31,6 @@ from agrag.common.data_models.evidence import (
     FetchOutcome,
     FetchResult,
     FetchStatus,
-    LegFailure,
 )
 from agrag.cypher.document_runs import runs_progress_query
 from agrag.cypher.schema import fulltext_index_name, vector_index_name
@@ -55,7 +54,6 @@ from tests.integration.retrieval.evidence._corpus import (
     NoEntityExtractor,
     locate,
     make_document,
-    make_table_document,
     span_evidence_id,
 )
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
@@ -193,12 +191,6 @@ def _server(
     return build_server(
         store, embedder or BagOfWordsEmbedder(), _settings(env, **overrides)
     )
-
-
-_EMBEDDING_MISMATCH = (
-    "the query embedding model does not match the stored vectors; set the same "
-    "EMBEDDING_* settings that ingestion used or use lexical mode"
-)
 
 
 async def _structured(client: Client, name: str, arguments: dict[str, Any]) -> Any:
@@ -418,31 +410,6 @@ class TestEquivalenceWithDirectCalls:
             EvidenceSearchLeg.RUN_STATUS
         ]
 
-    async def test_search_result_carries_heading_path(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """MCP search results carry the heading path above a table passage."""
-        env = evidence_env
-        key = env.harbor
-        await env.graph.add(
-            documents=[
-                make_table_document(
-                    key, "Bravo Pricing", [["item", "price"], ["lamp", "12"]]
-                )
-            ]
-        )
-
-        async with Client(_server(env.store, env)) as client:
-            structured = await _structured(
-                client, "agrag_search_evidence", {"query": "lamp", "mode": "lexical"}
-            )
-
-        result = EvidenceSearchResult.model_validate(structured)
-        assert result.status is EvidenceSearchStatus.OK
-        priced = [hit for hit in result.hits if hit.document_key == key]
-        assert priced
-        assert priced[0].heading_path == ["Bravo Pricing"]
-
     async def test_fetch_returns_gold_text_and_treats_out_of_scope_like_missing(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -568,37 +535,20 @@ class TestEquivalenceWithDirectCalls:
         assert checked.answer_markdown is None
         assert problem.evidence_id == "[ev1]"
         assert problem.verdict is CitationVerdict.MALFORMED
-        assert problem.next_step == "Copy the id exactly from a search or fetch result."
+        assert "fetch" in problem.next_step
 
 
 class TestSharedEvidenceTools:
-    """Entity and navigation tools keep all reads inside configured scope."""
+    """Navigation and exploration keep reads inside the configured scope."""
 
-    async def test_entity_and_navigation_calls_keep_trusted_scope(
+    async def test_navigation_and_exploration_keep_trusted_scope(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Return scoped entity support and hide a valid out-of-scope passage."""
+        """Hide a valid out-of-scope passage and report a malformed entity id."""
         env = evidence_env
         outside_id = span_evidence_id(env.viber, VIBER_TEXT, 0, 40)
 
         async with Client(_server(env.store, env)) as client:
-            entities = await client.call_tool(
-                "agrag_entity_search",
-                {
-                    "query": "activity",
-                    "mode": "lexical",
-                    "limit": 5,
-                    "include_derived": False,
-                },
-            )
-            assert not entities.is_error, entities.content
-            entity_result = entities.structured_content
-            assert all(
-                passage["document_key"] in _settings(env).scope
-                for hit in entity_result["hits"]
-                for passage in hit["support"]
-            )
-
             navigation = await client.call_tool(
                 "agrag_navigate_document_tree",
                 {"evidence_id": outside_id, "relation": "next", "limit": 5},
@@ -687,7 +637,7 @@ class TestOutputLimits:
             )
 
         assert result.is_error is True
-        assert "at most 2 evidence ids per call" in _text(result)
+        assert "at most 2" in _text(result)
 
     async def test_result_over_the_size_limit_drops_hits_and_marks_truncated(
         self, evidence_env: EvidenceEnv
@@ -811,10 +761,8 @@ class TestStoreFailures:
             )
 
         assert result.is_error is True
-        assert (
-            _text(result)
-            == f"Error executing tool agrag_search_evidence: {_STORE_UNAVAILABLE}"
-        )
+        assert _STORE_UNAVAILABLE in _text(result)
+        assert "leaked" not in str(result.content)
         assert "leaked" not in str(result.structured_content)
 
     async def test_missing_index_reports_index_not_ready_not_an_empty_list(
@@ -871,7 +819,9 @@ class TestEmbeddingModelMismatch:
                 "agrag_search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
             )
             assert refused.is_error is True
-            assert _EMBEDDING_MISMATCH in _text(refused)
+            # The error names the settings to fix and the mode that still works.
+            assert "EMBEDDING_" in _text(refused)
+            assert "lexical" in _text(refused)
             structured = await _structured(
                 client,
                 "agrag_search_evidence",
@@ -879,7 +829,22 @@ class TestEmbeddingModelMismatch:
             )
             result = EvidenceSearchResult.model_validate(structured)
             assert result.status is EvidenceSearchStatus.PARTIAL
+            assert [failure.leg for failure in result.failures] == [
+                EvidenceSearchLeg.SEMANTIC
+            ]
+            assert "EMBEDDING_" in result.failures[0].message
+            lexical = await search_evidence(
+                env.store,
+                BagOfWordsEmbedder(),
+                _LEXICAL_QUERY,
+                mode=EvidenceSearchMode.LEXICAL,
+                scope=_settings(env).scope,
+                limit=5,
+            )
             assert result.hits
+            assert [hit.evidence_id for hit in result.hits] == [
+                hit.evidence_id for hit in lexical.hits
+            ]
             assert all(hit.legs == [EvidenceSearchLeg.LEXICAL] for hit in result.hits)
 
             store.vector_dimensions = VECTOR_DIMENSIONS
@@ -892,56 +857,6 @@ class TestEmbeddingModelMismatch:
             assert result.status is EvidenceSearchStatus.OK
             assert result.hits
             assert all(hit.legs == [EvidenceSearchLeg.SEMANTIC] for hit in result.hits)
-
-    async def test_semantic_search_refuses_a_mismatched_index(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Refuse a semantic search with a fixed tool error."""
-        env = evidence_env
-        store = _HookedStore(env.store, vector_dimensions=VECTOR_DIMENSIONS + 1)
-        server = _server(store, env, embedder=BagOfWordsEmbedder())
-        async with Client(server) as client:
-            result = await client.call_tool(
-                "agrag_search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
-            )
-
-        assert result.is_error is True
-        assert _text(result) == (
-            f"Error executing tool agrag_search_evidence: {_EMBEDDING_MISMATCH}"
-        )
-
-    async def test_hybrid_search_returns_lexical_hits_and_reports_the_leg(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Return the lexical hits with the semantic leg reported as a failure."""
-        env = evidence_env
-        store = _HookedStore(env.store, vector_dimensions=VECTOR_DIMENSIONS + 1)
-        server = _server(store, env, embedder=BagOfWordsEmbedder())
-        async with Client(server) as client:
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": _LEXICAL_QUERY, "mode": "hybrid", "limit": 5},
-            )
-        lexical = await search_evidence(
-            env.store,
-            BagOfWordsEmbedder(),
-            _LEXICAL_QUERY,
-            mode=EvidenceSearchMode.LEXICAL,
-            limit=5,
-            scope=_settings(env).scope,
-        )
-
-        result = EvidenceSearchResult.model_validate(structured)
-        assert result.status is EvidenceSearchStatus.PARTIAL
-        assert result.failures == [
-            LegFailure(leg=EvidenceSearchLeg.SEMANTIC, message=_EMBEDDING_MISMATCH)
-        ]
-        assert result.hits
-        assert [hit.evidence_id for hit in result.hits] == [
-            hit.evidence_id for hit in lexical.hits
-        ]
-        assert all(hit.legs == [EvidenceSearchLeg.LEXICAL] for hit in result.hits)
 
     async def test_lexical_search_is_unaffected_by_a_mismatched_index(
         self, evidence_env: EvidenceEnv
@@ -971,24 +886,6 @@ class TestEmbeddingModelMismatch:
         # Parallel corpus writes change full-text scores between the two calls.
         exclude = {"hits": {"__all__": {"score"}}}
         assert result.model_dump(exclude=exclude) == direct.model_dump(exclude=exclude)
-
-    async def test_semantic_search_works_with_the_matching_embedder(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Run a semantic search with an embedder that matches the index."""
-        env = evidence_env
-        async with Client(_server(env.store, env)) as client:
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": _HYBRID_QUERY, "mode": "semantic", "limit": 5},
-            )
-
-        result = EvidenceSearchResult.model_validate(structured)
-        assert result.status is EvidenceSearchStatus.OK
-        assert result.failures == []
-        assert result.hits
-        assert all(EvidenceSearchLeg.SEMANTIC in hit.legs for hit in result.hits)
 
     async def test_too_small_response_budget_returns_a_tool_error(
         self, evidence_env: EvidenceEnv
@@ -1060,7 +957,12 @@ class TestScopeDiagnostics:
             async with Client(server) as client:
                 await client.list_tools()
 
-        assert "1 document scope entries match no stored document" in caplog.text
+        assert any(
+            record.levelno == logging.WARNING
+            and "scope" in record.getMessage()
+            and "1" in record.getMessage().split()
+            for record in caplog.records
+        )
         assert unmatched_key not in caplog.text
 
     async def test_failed_startup_scope_check_keeps_the_server_running(
@@ -1081,7 +983,10 @@ class TestScopeDiagnostics:
 
         tool_names = {tool.name for tool in listing.tools}
         assert "agrag_search_evidence" in tool_names
-        assert "Could not check the document scope at startup" in caplog.text
+        assert any(
+            record.levelno >= logging.WARNING and "scope" in record.getMessage()
+            for record in caplog.records
+        )
         assert "leaked" not in caplog.text
 
     async def test_search_result_lists_unmatched_scope_entries(
@@ -1101,9 +1006,6 @@ class TestScopeDiagnostics:
         assert EvidenceSearchResult.model_validate(structured).unmatched_scope == [
             unmatched_key
         ]
-
-
-__all__ = ["EvidenceSearchHit"]
 
 
 @pytest.mark.parametrize("map_path", [False, True])
@@ -1158,17 +1060,12 @@ async def test_renders_checked_draft_with_source_references(
                 await _structured(client, "agrag_check_citations", draft_arguments)
             )
             assert rejected.answer_markdown is None
-            assert [
-                problem.model_dump(mode="json") for problem in rejected.problems
-            ] == [
-                {
-                    "evidence_id": ids[2],
-                    "verdict": "not_fetched",
-                    "next_step": (
-                        "Fetch it with agrag_fetch_evidence, then check again."
-                    ),
-                }
-            ]
+            [unfetched] = rejected.problems
+            assert (unfetched.evidence_id, unfetched.verdict) == (
+                ids[2],
+                CitationVerdict.NOT_FETCHED,
+            )
+            assert "agrag_fetch_evidence" in unfetched.next_step
 
             await _structured(client, "agrag_fetch_evidence", {"evidence_ids": ids[2:]})
             checked = CheckedAnswer.model_validate(

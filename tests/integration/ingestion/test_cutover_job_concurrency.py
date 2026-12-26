@@ -24,7 +24,6 @@ from agrag.common.data_models.resolved_entity import (
     ResolvedEntity,
 )
 from agrag.common.data_models.vector_record import VectorWork
-from agrag.cypher.cutover_job_read import find_incomplete_jobs_query
 from agrag.cypher.cutover_job_write import (
     acquire_lease_query,
     begin_rollback_query,
@@ -173,55 +172,11 @@ class TestCutoverJobConcurrency:
 class TestCutoverJobLeaseLifetime:
     """A live job keeps an unexpired lease through every phase."""
 
-    async def test_expired_lease_cannot_be_renewed(self) -> None:
-        """A worker cannot revive its own lease after it expires."""
-        store = build_test_store()
-        await store.connect()
-        key = f"cutover-expired-renewal-{uuid4().hex}"
-        job_id = str(uuid4())
-        token = str(uuid4())
-        try:
-            await store.ensure_unique_constraint(
-                label=CUTOVER_JOB_LABEL, properties=["document_key"]
-            )
-            await store.execute_write(
-                acquire_lease_query(),
-                {
-                    "job_id": job_id,
-                    "document_key": key,
-                    "verb": "add",
-                    "lease_token": token,
-                    "lease_expires_at": _epoch_millis(
-                        datetime.now(UTC) - timedelta(seconds=1)
-                    ),
-                    "affected_entity_ids": [],
-                    "created_at": datetime.now(UTC).isoformat(),
-                },
-            )
-
-            renewed = await store.execute_write(
-                renew_lease_query(),
-                {
-                    "job_id": job_id,
-                    "lease_token": token,
-                    "lease_expires_at": _epoch_millis(
-                        datetime.now(UTC) + timedelta(seconds=300)
-                    ),
-                },
-            )
-
-            assert renewed == []
-        finally:
-            await store.execute_write(
-                "MATCH (job:CutoverJob {document_key: $key}) DETACH DELETE job",
-                {"key": key},
-            )
-            await store.close()
-
     @pytest.mark.parametrize(
         ("state", "transition"),
         [
             ("pending", commit_job_query()),
+            ("pending", renew_lease_query()),
             ("committed", start_cleaning_query()),
             ("cleaning", finish_cleaning_query()),
         ],
@@ -263,6 +218,9 @@ class TestCutoverJobLeaseLifetime:
                 {
                     "job_id": job_id,
                     "lease_token": token,
+                    "lease_expires_at": _epoch_millis(
+                        datetime.now(UTC) + timedelta(seconds=300)
+                    ),
                     "component_seed_ids": [],
                     "created_entity_ids": [],
                 },
@@ -453,11 +411,28 @@ class TestCutoverJobLeaseLifetime:
             assert await store.execute_write(commit_job_query(), params)
             assert await store.execute_write(start_cleaning_query(), params)
 
-            rows = await store.execute_read(find_incomplete_jobs_query())
-            [row] = [r for r in rows if r["id"] == job_id]
-            assert row["state"] == "cleaning"
-            assert row["component_seed_ids"] == [seed_id]
-            assert row["lease_expired"] is False
+            cleaned_seeds: list[UUID] = []
+
+            async def roll_forward(
+                _: list[UUID],
+                seeds: list[UUID],
+                __: list[UUID],
+                _vector_work: VectorWork,
+            ) -> None:
+                cleaned_seeds.extend(seeds)
+                # Other tests' jobs in a shared database stay unfinished.
+                raise RuntimeError("left for a later open")
+
+            recovered = await resume_incomplete_jobs(store, roll_forward=roll_forward)
+
+            assert job_id not in recovered
+            assert UUID(seed_id) not in cleaned_seeds
+            rows = await store.execute_read(
+                "MATCH (job:CutoverJob {id: $job_id}) RETURN job.state AS state, "
+                "job.lease_token AS token, job.component_seed_ids AS seeds",
+                {"job_id": job_id},
+            )
+            assert rows == [{"state": "cleaning", "token": token, "seeds": [seed_id]}]
         finally:
             await store.execute_write(
                 "MATCH (job:CutoverJob {document_key: $key}) DETACH DELETE job",

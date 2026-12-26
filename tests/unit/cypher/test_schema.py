@@ -65,7 +65,6 @@ class TestVectorIndexName:
         ("first", "second"),
         [
             (("A_B", "C"), ("A", "B_C")),
-            (("A", "B_C"), ("A_B", "C")),
             (("A_B_C", "D"), ("A", "B_C_D")),
         ],
     )

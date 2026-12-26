@@ -33,168 +33,6 @@ def _expiry_millis(offset_seconds: int) -> int:
     return int(moment.timestamp() * 1000)
 
 
-def _acquire_params(
-    *, document_key: str, job_id: UUID, token: UUID, expires_at_ms: int
-) -> dict[str, object]:
-    """Return the parameters of the acquire builder for one claimant."""
-    return {
-        "job_id": str(job_id),
-        "document_key": document_key,
-        "verb": "add",
-        "lease_token": str(token),
-        "lease_expires_at": expires_at_ms,
-        "affected_entity_ids": [],
-        "created_at": datetime.now(UTC).isoformat(),
-    }
-
-
-@pytest.mark.skipif(
-    importlib.util.find_spec("neo4j") is None, reason="neo4j extra not installed"
-)
-class TestCutoverLeaseMillis:
-    """Lease expiry in epoch milliseconds drives every lease transition."""
-
-    @staticmethod
-    async def _delete_job(store, document_key: str) -> None:
-        """Remove the Cutover Job node this case created."""
-        await store.execute_write(
-            "MATCH (job:CutoverJob {document_key: $document_key}) DETACH DELETE job",
-            {"document_key": document_key},
-        )
-
-    async def test_live_lease_is_acquired_and_renewed(self) -> None:
-        """A future expiry acquires unexpired and can be renewed by its token."""
-        store = build_test_store()
-        await store.connect()
-        document_key = f"lease-ms-{uuid4().hex}"
-        job_id, token = uuid4(), uuid4()
-        try:
-            acquired = await store.execute_write(
-                acquire_lease_query(),
-                _acquire_params(
-                    document_key=document_key,
-                    job_id=job_id,
-                    token=token,
-                    expires_at_ms=_expiry_millis(300),
-                ),
-            )
-            renewed = await store.execute_write(
-                renew_lease_query(),
-                {
-                    "job_id": str(job_id),
-                    "lease_token": str(token),
-                    "lease_expires_at": _expiry_millis(600),
-                },
-            )
-        finally:
-            await self._delete_job(store, document_key)
-            await store.close()
-
-        assert acquired == [
-            {
-                "id": str(job_id),
-                "lease_token": str(token),
-                "state": "pending",
-                "lease_expired": False,
-            }
-        ]
-        assert renewed == [{"id": str(job_id)}]
-
-    async def test_expired_lease_is_flagged_and_claimed_for_rollback(self) -> None:
-        """A past expiry reports lease_expired and lets recovery take the job."""
-        store = build_test_store()
-        await store.connect()
-        document_key = f"lease-ms-{uuid4().hex}"
-        dead_job_id, dead_token = uuid4(), uuid4()
-        recovery_token = uuid4()
-        try:
-            await store.execute_write(
-                acquire_lease_query(),
-                _acquire_params(
-                    document_key=document_key,
-                    job_id=dead_job_id,
-                    token=dead_token,
-                    expires_at_ms=_expiry_millis(-60),
-                ),
-            )
-            contender = await store.execute_write(
-                acquire_lease_query(),
-                _acquire_params(
-                    document_key=document_key,
-                    job_id=uuid4(),
-                    token=uuid4(),
-                    expires_at_ms=_expiry_millis(300),
-                ),
-            )
-            incomplete = await store.execute_read(find_incomplete_jobs_query(), {})
-            claimed = await store.execute_write(
-                claim_pending_job_query(),
-                {
-                    "job_id": str(dead_job_id),
-                    "expected_lease_token": str(dead_token),
-                    "lease_pid": 123,
-                    "lease_host": "test-host",
-                    "lease_token": str(recovery_token),
-                    "lease_expires_at": _expiry_millis(300),
-                },
-            )
-            status = await store.execute_read(
-                job_state_query(), {"job_id": str(dead_job_id)}
-            )
-        finally:
-            await self._delete_job(store, document_key)
-            await store.close()
-
-        assert contender[0]["lease_token"] == str(dead_token)
-        assert contender[0]["lease_expired"] is True
-        dead_row = [row for row in incomplete if row["id"] == str(dead_job_id)]
-        assert [row["lease_expired"] for row in dead_row] == [True]
-        assert claimed == [{"id": str(dead_job_id)}]
-        assert status[0]["lease_token"] == str(recovery_token)
-
-    @pytest.mark.parametrize(
-        ("offset_seconds", "applied"),
-        [(-60, False), (300, True)],
-        ids=["expired_lease_rejected", "live_lease_applied"],
-    )
-    async def test_commit_guard_follows_lease_expiry(
-        self, offset_seconds: int, applied: bool
-    ) -> None:
-        """Commit applies only while the lease expiry is still in the future."""
-        store = build_test_store()
-        await store.connect()
-        document_key = f"lease-ms-{uuid4().hex}"
-        job_id, token = uuid4(), uuid4()
-        try:
-            await store.execute_write(
-                acquire_lease_query(),
-                _acquire_params(
-                    document_key=document_key,
-                    job_id=job_id,
-                    token=token,
-                    expires_at_ms=_expiry_millis(offset_seconds),
-                ),
-            )
-            committed = await store.execute_write(
-                commit_job_query(),
-                {
-                    "job_id": str(job_id),
-                    "lease_token": str(token),
-                    "component_seed_ids": [],
-                    "created_entity_ids": [],
-                },
-            )
-            status = await store.execute_read(
-                job_state_query(), {"job_id": str(job_id)}
-            )
-        finally:
-            await self._delete_job(store, document_key)
-            await store.close()
-
-        assert committed == ([{"id": str(job_id)}] if applied else [])
-        assert status[0]["state"] == ("committed" if applied else "pending")
-
-
 async def _decide_leases(
     store: GraphStore, *, run: str, offset_seconds: int
 ) -> dict[str, object]:
@@ -203,23 +41,38 @@ async def _decide_leases(
     Every job key starts with ``run`` so the caller can remove them all.
     """
 
-    async def seed(key: str) -> tuple[UUID, UUID]:
-        job_id, token = uuid4(), uuid4()
-        await store.execute_write(
+    async def acquire(key: str, job_id: UUID, token: UUID, offset: int) -> list:
+        return await store.execute_write(
             acquire_lease_query(),
             {
                 "job_id": str(job_id),
                 "document_key": key,
                 "verb": "add",
                 "lease_token": str(token),
-                "lease_expires_at": _expiry_millis(offset_seconds),
+                "lease_expires_at": _expiry_millis(offset),
                 "affected_entity_ids": [],
                 "created_at": datetime.now(UTC).isoformat(),
             },
         )
-        return job_id, token
 
-    renew_job, renew_token = await seed(f"{run}-renew")
+    async def seed(key: str) -> tuple[UUID, UUID, list]:
+        job_id, token = uuid4(), uuid4()
+        acquired = await acquire(key, job_id, token, offset_seconds)
+        return job_id, token, acquired
+
+    async def state(job_id: UUID) -> dict:
+        rows = await store.execute_read(job_state_query(), {"job_id": str(job_id)})
+        return rows[0]
+
+    renew_job, renew_token, acquired = await seed(f"{run}-renew")
+    first_acquire = acquired == [
+        {
+            "id": str(renew_job),
+            "lease_token": str(renew_token),
+            "state": "pending",
+            "lease_expired": offset_seconds < 0,
+        }
+    ]
     renewed = await store.execute_write(
         renew_lease_query(),
         {
@@ -229,7 +82,7 @@ async def _decide_leases(
         },
     )
 
-    commit_job, commit_token = await seed(f"{run}-commit")
+    commit_job, commit_token, _ = await seed(f"{run}-commit")
     committed = await store.execute_write(
         commit_job_query(),
         {
@@ -240,19 +93,9 @@ async def _decide_leases(
         },
     )
 
-    claim_job, claim_token = await seed(f"{run}-claim")
-    contender = await store.execute_write(
-        acquire_lease_query(),
-        {
-            "job_id": str(uuid4()),
-            "document_key": f"{run}-claim",
-            "verb": "add",
-            "lease_token": str(uuid4()),
-            "lease_expires_at": _expiry_millis(300),
-            "affected_entity_ids": [],
-            "created_at": datetime.now(UTC).isoformat(),
-        },
-    )
+    claim_job, claim_token, _ = await seed(f"{run}-claim")
+    contender = await acquire(f"{run}-claim", uuid4(), uuid4(), 300)
+    recovery_token = uuid4()
     claimed = await store.execute_write(
         claim_pending_job_query(),
         {
@@ -260,20 +103,25 @@ async def _decide_leases(
             "expected_lease_token": str(claim_token),
             "lease_pid": 123,
             "lease_host": "test-host",
-            "lease_token": str(uuid4()),
+            "lease_token": str(recovery_token),
             "lease_expires_at": _expiry_millis(300),
         },
     )
 
-    find_job, _ = await seed(f"{run}-find")
+    find_job, _, _ = await seed(f"{run}-find")
     incomplete = await store.execute_read(find_incomplete_jobs_query(), {})
     find_rows = [row for row in incomplete if row["id"] == str(find_job)]
 
+    holder = (await state(claim_job))["lease_token"]
     return {
+        "first_acquire": first_acquire,
         "renew": renewed == [{"id": str(renew_job)}],
         "commit": committed == [{"id": str(commit_job)}],
+        "commit_state": (await state(commit_job))["state"],
+        "contender_sees_holder": contender[0]["lease_token"] == str(claim_token),
         "contender_lease_expired": contender[0]["lease_expired"],
         "claim": claimed == [{"id": str(claim_job)}],
+        "holder_is_claimant": holder == str(recovery_token),
         "find_lease_expired": [row["lease_expired"] for row in find_rows],
     }
 
@@ -290,20 +138,28 @@ class TestLeaseDecisions:
             (
                 300,
                 {
+                    "first_acquire": True,
                     "renew": True,
                     "commit": True,
+                    "commit_state": "committed",
+                    "contender_sees_holder": True,
                     "contender_lease_expired": False,
                     "claim": False,
+                    "holder_is_claimant": False,
                     "find_lease_expired": [False],
                 },
             ),
             (
                 -60,
                 {
+                    "first_acquire": True,
                     "renew": False,
                     "commit": False,
+                    "commit_state": "pending",
+                    "contender_sees_holder": True,
                     "contender_lease_expired": True,
                     "claim": True,
+                    "holder_is_claimant": True,
                     "find_lease_expired": [True],
                 },
             ),

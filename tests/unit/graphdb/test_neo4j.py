@@ -60,9 +60,9 @@ class FakeNeo4jSession:
         """Create the session with async mocks for reads, writes, and transactions."""
         self.execute_read = mock.AsyncMock()
         self.transaction = FakeNeo4jTransaction()
-        self.execute_write = mock.AsyncMock(side_effect=self._execute_write)
+        self.execute_write = mock.AsyncMock(side_effect=self.run_managed)
 
-    async def _execute_write(self, callback: Any, *args: Any) -> Any:
+    async def run_managed(self, callback: Any, *args: Any) -> Any:
         """Run a managed callback against the fake driver transaction."""
         return await callback(self.transaction, *args)
 
@@ -89,25 +89,37 @@ class FakeNeo4jDriver:
         return self.session.return_value
 
 
-def _store() -> Neo4jGraphStore:
-    """Build a Neo4jGraphStore wired to a FakeNeo4jDriver."""
-    store = Neo4jGraphStore(settings=Neo4jSettings(), driver=FakeNeo4jDriver())
+def _store(tracer: Any = None) -> tuple[Neo4jGraphStore, FakeNeo4jDriver]:
+    """Build a Neo4jGraphStore wired to a FakeNeo4jDriver that writes every row."""
+    driver = FakeNeo4jDriver()
+    transaction = driver.last_session.transaction
 
-    async def return_relation_ids(query: str, parameters: dict[str, Any]) -> Any:
-        store._driver.last_session.transaction.statements.append((query, parameters))
+    async def return_record_ids(query: str, parameters: dict[str, Any]) -> Any:
+        transaction.statements.append((query, parameters))
         if "RETURN record.id AS id" in query:
-            store._driver.last_session.transaction.rows = [
+            transaction.rows = [
                 {"id": record["id"], "written": True}
                 for record in parameters["records"]
             ]
         result = mock.MagicMock()
-        result.data = mock.AsyncMock(
-            return_value=store._driver.last_session.transaction.rows
-        )
+        result.data = mock.AsyncMock(return_value=transaction.rows)
         return result
 
-    store._driver.last_session.transaction.run.side_effect = return_relation_ids
-    return store
+    transaction.run.side_effect = return_record_ids
+    settings = Neo4jSettings()
+    return Neo4jGraphStore(settings=settings, driver=driver, tracer=tracer), driver
+
+
+def _relation(rel_type: str = "MENTIONS") -> RelationRecord:
+    """Build a relation between two new ids."""
+    return RelationRecord(
+        id=uuid4(), type=rel_type, start_id=uuid4(), end_id=uuid4(), properties={}
+    )
+
+
+def _node(label: str = "Chunk") -> NodeRecord:
+    """Build an empty node with one label."""
+    return NodeRecord(id=uuid4(), labels=[label], properties={})
 
 
 def _provider() -> tuple[TracerProvider, InMemorySpanExporter]:
@@ -131,25 +143,18 @@ def _relation_constraint_name(rel_type: str) -> str:
 class TestConnectClose:
     """connect and close manage the driver lifecycle."""
 
-    async def test_concurrent_first_calls_build_driver_once(self) -> None:
-        """Concurrent first calls build exactly one Neo4j driver, not one each."""
-        build_calls = 0
-        mock_driver = FakeNeo4jDriver()
-
-        def mock_driver_ctor(*args, **kwargs):
-            nonlocal build_calls
-            build_calls += 1
-            return mock_driver
-
+    async def test_connect_and_queries_reuse_one_driver(self) -> None:
+        """Repeated connects and a later query share one Neo4j driver."""
+        driver = FakeNeo4jDriver()
+        driver.last_session.execute_read.return_value = []
         store = Neo4jGraphStore(settings=Neo4jSettings())
         with mock.patch(
-            "neo4j.AsyncGraphDatabase.driver", side_effect=mock_driver_ctor
-        ):
-            first, second = await asyncio.gather(
-                store._ensure_driver(), store._ensure_driver()
-            )
-        assert build_calls == 1
-        assert first is second
+            "neo4j.AsyncGraphDatabase.driver", return_value=driver
+        ) as build:
+            await asyncio.gather(store.connect(), store.connect())
+            await store.execute_read("RETURN 1")
+
+        assert build.call_count == 1
 
 
 class TestUpsertNodes:
@@ -157,53 +162,74 @@ class TestUpsertNodes:
 
     async def test_validation_failure_is_reported_per_record(self) -> None:
         """An unsafe content label only rejects its own node."""
-        store = _store()
-        store._identity_constraint_ready = True
-        good = NodeRecord(id=uuid4(), labels=["Chunk"], properties={})
-        bad = NodeRecord(id=uuid4(), labels=["not safe"], properties={})
-        store.execute_write = mock.AsyncMock()
+        store, _driver = _store()
+        good = _node()
+        bad = _node("not safe")
 
         result = await store.upsert_nodes("Chunk", [bad, good])
 
         assert result.written == 1
-        assert result.failures[0].id == str(bad.id)
+        assert [failure.id for failure in result.failures] == [str(bad.id)]
 
-    async def test_rejects_non_positive_batch_size(self) -> None:
+
+class TestWriteBatches:
+    """Both upserts reject bad batch sizes and order writes after constraints."""
+
+    @pytest.mark.parametrize("batch_size", [0, -1])
+    @pytest.mark.parametrize("kind", ["nodes", "relations"])
+    async def test_rejects_non_positive_batch_size(
+        self, kind: str, batch_size: int
+    ) -> None:
         """A zero or negative batch_size raises instead of silently skipping."""
-        store = _store()
-        node = NodeRecord(id=uuid4(), labels=["Chunk"], properties={})
-        with pytest.raises(ValueError):
-            await store.upsert_nodes("Chunk", [node], batch_size=0)
-        store._driver.last_session.execute_write.assert_not_called()
+        store, _driver = _store()
+        with pytest.raises(ValueError, match="batch_size"):
+            if kind == "nodes":
+                await store.upsert_nodes("Chunk", [_node()], batch_size=batch_size)
+            else:
+                await store.upsert_relations([_relation()], batch_size=batch_size)
 
-    async def test_concurrent_upserts_create_identity_constraint_once(self) -> None:
-        """Concurrent first upserts issue the identity constraint exactly once.
+    @pytest.mark.parametrize("kind", ["nodes", "relations"])
+    async def test_concurrent_first_upserts_write_only_after_the_constraint(
+        self, kind: str
+    ) -> None:
+        """No concurrent first write reaches Neo4j before the id constraint exists.
 
-        Regression guard: without serializing on a lock, two concurrent
-        upsert_nodes calls could each observe the constraint as not yet
-        created and both proceed to MERGE before it exists, letting Neo4j
-        create two separate nodes for the same id.
+        A MERGE that runs before the constraint lets two writers of one id
+        create two records.
         """
-        store = _store()
-
-        async def slow_write(run: Any, query: str, parameters: dict[str, Any]) -> Any:
-            await asyncio.sleep(0)
-            return await run(store._driver.last_session.transaction, query, parameters)
-
-        store._driver.last_session.execute_write.side_effect = slow_write
-        first = NodeRecord(id=uuid4(), labels=["Chunk"], properties={})
-        second = NodeRecord(id=uuid4(), labels=["Chunk"], properties={})
-        await asyncio.gather(
-            store.upsert_nodes("Chunk", [first]),
-            store.upsert_nodes("Chunk", [second]),
+        store, driver = _store()
+        session = driver.last_session
+        constraint = (
+            _node_constraint_name(NODE_IDENTITY_LABEL)
+            if kind == "nodes"
+            else _relation_constraint_name("MENTIONS")
         )
-        statements = store._driver.last_session.transaction.statements
-        constraint_calls = [
-            query
-            for query, _parameters in statements
-            if _node_constraint_name(NODE_IDENTITY_LABEL) in query
-        ]
-        assert len(constraint_calls) == 1
+        events: list[str] = []
+
+        async def slow_constraint(callback: Any, query: str, *args: Any) -> Any:
+            if constraint in query:
+                for _ in range(10):
+                    await asyncio.sleep(0)
+                events.append("constraint")
+            elif "RETURN record.id AS id" in query:
+                events.append("write")
+            return await session.run_managed(callback, query, *args)
+
+        session.execute_write.side_effect = slow_constraint
+
+        if kind == "nodes":
+            await asyncio.gather(
+                store.upsert_nodes("Chunk", [_node()]),
+                store.upsert_nodes("Chunk", [_node()]),
+            )
+        else:
+            await asyncio.gather(
+                store.upsert_relations([_relation()]),
+                store.upsert_relations([_relation()]),
+            )
+
+        assert events[0] == "constraint"
+        assert events.count("write") == 2
 
 
 class TestPendingJobTag:
@@ -211,27 +237,22 @@ class TestPendingJobTag:
 
     async def test_transaction_upserts_tag_records_with_the_job_id(self) -> None:
         """Node and relation writes inside a transaction carry the job id."""
-        store = _store()
-        store._identity_constraint_ready = True
+        store, driver = _store()
         job_id = uuid4()
-        node = NodeRecord(id=uuid4(), labels=["Chunk"], properties={})
-        relation = RelationRecord(
-            id=uuid4(), type="MENTIONS", start_id=uuid4(), end_id=uuid4(), properties={}
-        )
 
         async def work(txn: Any) -> None:
             deferred = DeferredWrites()
             await txn.upsert_nodes(
-                "Chunk", [node], pending_job_id=job_id, deferred=deferred
+                "Chunk", [_node()], pending_job_id=job_id, deferred=deferred
             )
             await txn.upsert_relations(
-                [relation], pending_job_id=job_id, deferred=deferred
+                [_relation()], pending_job_id=job_id, deferred=deferred
             )
 
         await store.run_in_transaction(work)
         sent = [
             parameters["records"][0]
-            for _query, parameters in store._driver.last_session.transaction.statements
+            for _query, parameters in driver.last_session.transaction.statements
             if "records" in parameters
         ]
         assert [r["pending_job_id"] for r in sent] == [str(job_id)] * 2
@@ -242,21 +263,18 @@ class TestDeferredWrites:
 
     async def test_job_write_without_deferred_is_rejected(self) -> None:
         """A job write needs a deferral list before it touches any row."""
-        store = _store()
-        node = NodeRecord(id=uuid4(), labels=["Chunk"], properties={})
+        store, driver = _store()
 
         with pytest.raises(ValueError, match="deferred"):
-            await store.upsert_nodes("Chunk", [node], pending_job_id=uuid4())
+            await store.upsert_nodes("Chunk", [_node()], pending_job_id=uuid4())
 
-        store._driver.last_session.execute_write.assert_not_called()
+        driver.last_session.execute_write.assert_not_called()
 
     async def test_transaction_write_to_another_jobs_row_raises_conflict(
         self,
     ) -> None:
         """Inside a transaction with no deferral list, the write is refused."""
-        store = _store()
-        store._identity_constraint_ready = True
-        node = NodeRecord(id=uuid4(), labels=["Chunk"], properties={})
+        store, driver = _store()
 
         def other_job_rows(query: str, parameters: Any) -> Any:
             records = parameters.get("records", [])
@@ -268,10 +286,10 @@ class TestDeferredWrites:
             )
             return result
 
-        store._driver.last_session.transaction.run.side_effect = other_job_rows
+        driver.last_session.transaction.run.side_effect = other_job_rows
 
         async def work(txn: Any) -> None:
-            await txn.upsert_nodes("Chunk", [node])
+            await txn.upsert_nodes("Chunk", [_node()])
 
         with pytest.raises(GraphStoreWriteConflictError):
             await store.run_in_transaction(work)
@@ -301,12 +319,17 @@ class TestBatchWritePerItemIsolation:
     ) -> None:
         """A query or service failure must not trigger per-record retries."""
         store, session, nodes = batch
-        session.execute_write.side_effect = error
+        failures = [error]
+
+        async def fail_once(callback: Any, *args: Any) -> Any:
+            if failures:
+                raise failures.pop()
+            return await session.run_managed(callback, *args)
+
+        session.execute_write.side_effect = fail_once
 
         with pytest.raises(type(error)):
             await store.upsert_nodes("Chunk", nodes)
-
-        session.execute_write.assert_awaited_once()
 
     async def test_non_isolatable_error_during_retry_propagates(self, batch) -> None:
         """A connection error during fallback is not captured as an item failure."""
@@ -337,82 +360,14 @@ class TestUpsertRelations:
 
     async def test_validation_failure_is_reported_per_relation(self) -> None:
         """An unsafe relationship type only rejects its own relation."""
-        store = _store()
-        first = RelationRecord(
-            id=uuid4(),
-            type="not safe",
-            start_id=uuid4(),
-            end_id=uuid4(),
-            properties={},
-        )
-        second = RelationRecord(
-            id=uuid4(),
-            type="MENTIONS",
-            start_id=uuid4(),
-            end_id=uuid4(),
-            properties={},
-        )
+        store, _driver = _store()
+        first = _relation("not safe")
+        second = _relation()
 
         result = await store.upsert_relations([first, second])
 
         assert result.written == 1
         assert [failure.id for failure in result.failures] == [str(first.id)]
-
-    async def test_rejects_non_positive_batch_size(self) -> None:
-        """A zero or negative batch_size raises instead of silently skipping."""
-        store = _store()
-        rel = RelationRecord(
-            id=uuid4(),
-            type="MENTIONS",
-            start_id=uuid4(),
-            end_id=uuid4(),
-            properties={},
-        )
-        with pytest.raises(ValueError):
-            await store.upsert_relations([rel], batch_size=-1)
-        store._driver.last_session.execute_write.assert_not_called()
-
-    async def test_concurrent_upserts_create_relation_constraint_once(self) -> None:
-        """Concurrent first upserts of one type issue its constraint exactly once.
-
-        Regression guard: without serializing on a lock, two concurrent
-        upsert_relations calls for the same type could each observe the
-        constraint as not yet created and both proceed to MERGE before it
-        exists, letting Neo4j create two separate relationships for the
-        same id.
-        """
-        store = _store()
-
-        async def slow_write(run: Any, query: str, parameters: dict[str, Any]) -> Any:
-            await asyncio.sleep(0)
-            return await run(store._driver.last_session.transaction, query, parameters)
-
-        store._driver.last_session.execute_write.side_effect = slow_write
-        first = RelationRecord(
-            id=uuid4(),
-            type="MENTIONS",
-            start_id=uuid4(),
-            end_id=uuid4(),
-            properties={},
-        )
-        second = RelationRecord(
-            id=uuid4(),
-            type="MENTIONS",
-            start_id=uuid4(),
-            end_id=uuid4(),
-            properties={},
-        )
-        await asyncio.gather(
-            store.upsert_relations([first]),
-            store.upsert_relations([second]),
-        )
-        statements = store._driver.last_session.transaction.statements
-        constraint_calls = [
-            query
-            for query, _parameters in statements
-            if _relation_constraint_name("MENTIONS") in query
-        ]
-        assert len(constraint_calls) == 1
 
 
 class TestVectorSearch:
@@ -422,13 +377,10 @@ class TestVectorSearch:
     async def test_rejects_non_positive_limit(self, limit: int) -> None:
         """A non-positive limit raises instead of reaching Neo4j.
 
-        Regression guard: with filters set, a non-positive k starts the
-        escalation loop stuck comparing an always-satisfied
-        len(rows) >= limit against a k the overfetch multiplier can never
-        grow past zero, so it would keep querying Neo4j with that same
-        unusable k instead of escalating toward real candidates.
+        With filters set, a non-positive limit would leave the overfetch loop
+        with a k that can never grow.
         """
-        store = _store()
+        store, _driver = _store()
         with pytest.raises(ValueError, match="positive"):
             await store.vector_search(
                 label="Chunk",
@@ -437,30 +389,27 @@ class TestVectorSearch:
                 limit=limit,
                 filters={"kind": "doc"},
             )
-        store._driver.last_session.execute_read.assert_not_called()
 
-    async def test_overfetches_past_a_filtered_out_top_match(self) -> None:
-        """A closer node that fails the filter does not hide a farther match.
-
-        With ``limit=1`` the vector procedure's first pass (``k=1``) only
-        considers the single nearest node, which the filter excludes. Only
-        escalating ``k`` past the multiplier's second step surfaces the
-        farther, filter-matching node.
-        """
-        store = _store()
+    @pytest.mark.parametrize(
+        ("first_matching_k", "found"),
+        [(16, True), (1000, True), (None, False)],
+        ids=["past_a_filtered_out_top_match", "at_the_ceiling", "no_match_stops"],
+    )
+    async def test_overfetches_until_the_filter_matches_or_the_ceiling(
+        self, first_matching_k: int | None, found: bool
+    ) -> None:
+        """A filtered search widens k to reach a far match, then gives up."""
+        store, driver = _store()
         rid = uuid4()
 
         def fake_execute_read(_run, _query, parameters):
-            if parameters["k"] < 16:
+            if first_matching_k is None or parameters["k"] < first_matching_k:
                 return []
-            return [
-                {
-                    "node": {"id": str(rid), "text": "note", "kind": "doc"},
-                    "score": 0.5,
-                }
-            ]
+            node = {"id": str(rid), "text": "note", "kind": "doc"}
+            return [{"node": node, "score": 0.5}]
 
-        store._driver.last_session.execute_read.side_effect = fake_execute_read
+        driver.last_session.execute_read.side_effect = fake_execute_read
+
         hits = await store.vector_search(
             label="Chunk",
             vector_property="embedding",
@@ -468,30 +417,13 @@ class TestVectorSearch:
             limit=1,
             filters={"kind": "doc"},
         )
-        assert len(hits) == 1
-        assert hits[0].id == rid
 
-    async def test_overfetch_gives_up_at_the_k_ceiling(self) -> None:
-        """A filter matching nothing stops escalating at the k ceiling."""
-        store = _store()
-        store._driver.last_session.execute_read.return_value = []
-        hits = await store.vector_search(
-            label="Chunk",
-            vector_property="embedding",
-            query_vector=[0.1, 0.2, 0.3, 0.4],
-            limit=1,
-            filters={"kind": "doc"},
-        )
-        assert hits == []
-        calls = store._driver.last_session.execute_read.call_args_list
-        assert max(call.args[2]["k"] for call in calls) == 1000
+        assert [hit.id for hit in hits] == ([rid] if found else [])
 
     async def test_unrelated_driver_error_still_raises(self) -> None:
         """A driver error other than a missing index keeps propagating."""
-        store = _store()
-        store._driver.last_session.execute_read.side_effect = RuntimeError(
-            "connection lost"
-        )
+        store, driver = _store()
+        driver.last_session.execute_read.side_effect = RuntimeError("connection lost")
         with pytest.raises(RuntimeError, match="connection lost"):
             await store.vector_search(
                 label="Chunk",
@@ -520,19 +452,19 @@ class TestRunInTransaction:
 
     async def test_constraint_error_becomes_store_error(self) -> None:
         """A uniqueness violation surfaces as the store exception."""
-        store = _store()
-        store._identity_constraint_ready = True
-        store._merge_alias_constraint_ready = True
-        store._cutover_job_constraint_ready = True
-        store._cutover_job_state_index_ready = True
+        store, driver = _store()
+        transaction = driver.last_session.transaction
+        run = transaction.run.side_effect
 
-        async def fail(*_args: Any) -> None:
-            raise ConstraintError("duplicate")
+        async def reject_duplicate(query: str, parameters: dict[str, Any]) -> Any:
+            if query == "CREATE (:Doc)":
+                raise ConstraintError("duplicate")
+            return await run(query, parameters)
 
-        store._driver.last_session.execute_write.side_effect = fail
+        transaction.run.side_effect = reject_duplicate
 
-        async def work(_txn: Any) -> None:
-            return None
+        async def work(txn: Any) -> None:
+            await txn.execute_write("CREATE (:Doc)")
 
         with pytest.raises(GraphStoreConstraintViolationError):
             await store.run_in_transaction(work)
@@ -581,8 +513,7 @@ class TestUpsertTracing:
         """upsert_nodes exports INTERNAL with written/failures attributes."""
         provider, exporter = _provider()
         tracer = provider.get_tracer("test")
-        store = _store()
-        store._tracer = tracer
+        store, _driver = _store(tracer)
         node = NodeRecord(id=uuid4(), labels=["Doc"], properties={"text": "a"})
         outcome = await store.upsert_nodes("Doc", [node])
         assert outcome.written == 1
@@ -604,8 +535,7 @@ class TestUpsertTracing:
     ) -> None:
         """The span reports the batch sent, and nothing for a single record."""
         provider, exporter = _provider()
-        store = _store()
-        store._tracer = provider.get_tracer("test")
+        store, _driver = _store(provider.get_tracer("test"))
         nodes = [
             NodeRecord(id=uuid4(), labels=["Doc"], properties={"text": str(index)})
             for index in range(record_count)
@@ -622,8 +552,7 @@ class TestUpsertTracing:
         """run_in_transaction opens an INTERNAL span around callback work."""
         provider, exporter = _provider()
         tracer = provider.get_tracer("test")
-        store = _store()
-        store._tracer = tracer
+        store, _driver = _store(tracer)
         transacted_id = uuid4()
 
         async def work(tx: Any) -> None:
@@ -653,10 +582,8 @@ class TestVectorSearchTracing:
         """The outer span stays UNSET while the failed read shows ERROR."""
         provider, exporter = _provider()
         tracer = provider.get_tracer("test")
-        store = Neo4jGraphStore(
-            settings=Neo4jSettings(), driver=FakeNeo4jDriver(), tracer=tracer
-        )
-        store._driver.last_session.execute_read.side_effect = RuntimeError(
+        store, driver = _store(tracer)
+        driver.last_session.execute_read.side_effect = RuntimeError(
             "Failed to invoke procedure `db.index.vector.queryNodes`: "
             "Caused by: java.lang.IllegalArgumentException: "
             "There is no such vector schema index: idx_0_Bogus_1_embedding"

@@ -24,23 +24,22 @@ def _llm_settings(strategy: str) -> ExtractionLLMSettings:
 class TestMain:
     """Argument validation happens before any run starts."""
 
-    @pytest.mark.parametrize("value", ["0", "-1"])
-    def test_rejects_non_positive_concurrency(self, value, capsys):
-        """Rejects a concurrency that would leave every task waiting."""
+    @pytest.mark.parametrize(
+        ("command", "flag", "value"),
+        [
+            ("run", "--concurrency", "0"),
+            ("run", "--concurrency", "-1"),
+            ("dry-run", "--chunk-size", "0"),
+            ("dry-run", "--chunk-size", "-5"),
+        ],
+    )
+    def test_rejects_a_non_positive_number(self, command, flag, value, capsys):
+        """No run starts with a limit that no task or text can fit."""
         with pytest.raises(SystemExit) as exit_info:
-            main(["run", "fake", "--mode", "lite", "--concurrency", value])
+            main([command, "fake", "--mode", "lite", flag, value])
 
         assert exit_info.value.code == 2
-        assert "--concurrency" in capsys.readouterr().err
-
-    @pytest.mark.parametrize("value", ["0", "-5"])
-    def test_rejects_non_positive_chunk_size(self, value, capsys):
-        """Rejects a chunk size that no text can fit."""
-        with pytest.raises(SystemExit) as exit_info:
-            main(["dry-run", "fake", "--mode", "lite", "--chunk-size", value])
-
-        assert exit_info.value.code == 2
-        assert "--chunk-size" in capsys.readouterr().err
+        assert flag in capsys.readouterr().err
 
 
 class TestExtractionModel:

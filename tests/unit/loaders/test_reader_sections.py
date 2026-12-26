@@ -2,7 +2,10 @@
 
 import io
 
+import pytest
+
 from agrag.common.data_models.document import Document
+from agrag.common.data_models.normalization import Normalization
 from agrag.loaders.base import ProseLoader
 from agrag.loaders.prose import TextLoader, XmlLoader
 from agrag.loaders.types import ReadOptions, SourceRef
@@ -33,6 +36,19 @@ class TestTextSections:
         ]
         for unit in section.units:
             assert document.text[unit.char_start : unit.char_end] == unit.text
+
+    @pytest.mark.parametrize("ending", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+    def test_blank_lines_split_paragraphs_whatever_the_line_ending(
+        self, ending: str
+    ) -> None:
+        """CRLF and CR blank lines split like LF ones when they are kept."""
+        raw = ending.join(["first", "", "second", "", ""]).encode()
+
+        document = _load(
+            TextLoader(), "a.txt", raw, normalization=Normalization(newline="keep")
+        )
+
+        assert [u.text for u in document.sections[0].units] == ["first", "second"]
 
     def test_blank_text_has_no_sections(self) -> None:
         """A file with no text has nothing to chunk."""

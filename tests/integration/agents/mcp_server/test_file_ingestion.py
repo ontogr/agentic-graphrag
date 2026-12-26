@@ -59,7 +59,7 @@ class TestMcpFileIngestion:
         prompt = listed_work.structured_content["items"][0]["input"]["text"]
         assert job["state"] == "done"
         assert keys == [os.path.realpath(harbor)]
-        assert "Title: harbor.txt\n" in prompt
+        assert "harbor.txt" in prompt
         assert os.path.realpath(root) not in prompt
 
     async def test_markdown_file_keeps_its_headings_and_table(

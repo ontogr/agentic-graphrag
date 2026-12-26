@@ -16,19 +16,14 @@ class TestToShacl:
     """The exporter describes a schema as SHACL shapes in Turtle."""
 
     def test_matches_the_company_fixture(self, company_schema: GraphSchema) -> None:
-        """The Turtle output equals the committed fixture."""
-        expected = (FIXTURES / "company.shacl.ttl").read_text(encoding="utf-8")
-
-        assert to_shacl(company_schema) == expected
-
-    def test_output_parses_as_turtle(self, company_schema: GraphSchema) -> None:
-        """The output parses as Turtle and carries triples."""
+        """The Turtle output states the same graph as the committed fixture."""
         rdflib = pytest.importorskip("rdflib")
+        compare = pytest.importorskip("rdflib.compare")
+        expected = rdflib.Graph().parse(FIXTURES / "company.shacl.ttl", format="turtle")
 
-        graph = rdflib.Graph()
-        graph.parse(data=to_shacl(company_schema), format="turtle")
+        graph = rdflib.Graph().parse(data=to_shacl(company_schema), format="turtle")
 
-        assert len(graph) > 0
+        assert compare.isomorphic(graph, expected)
 
     @pytest.mark.parametrize(
         ("property_type", "datatype"),

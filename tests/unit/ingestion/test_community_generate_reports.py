@@ -108,12 +108,29 @@ class TestGenerateCommunityReports:
                 )
             assert not c1.title
 
-    async def test_number_outside_batch_keeps_only_its_unreported_template(
-        self, caplog: pytest.LogCaptureFixture
+    @pytest.mark.parametrize(
+        ("numbers", "expected", "missing_numbers"),
+        [
+            ([3, 2, 1], [("T1", "llm"), ("T2", "llm"), ("T3", "llm")], []),
+            ([1, 3], [("T1", "llm"), ("N1", "template"), ("T3", "llm")], [2]),
+            # An unknown number and a repeated one replace no community.
+            (
+                [1, 1, 3, 99],
+                [("N0", "template"), ("N1", "template"), ("T3", "llm")],
+                [1, 2],
+            ),
+        ],
+    )
+    async def test_report_attaches_to_community_by_number(
+        self,
+        numbers: list[int],
+        expected: list[tuple[str, str]],
+        missing_numbers: list[int],
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """A report with an invalid number cannot replace a missing report."""
+        """Each report attaches to the community it names, not its position."""
         entities = [
-            Entity(id=uuid4(), label="Person", name=name) for name in ("Ada", "Charles")
+            Entity(id=uuid4(), label="Person", name=f"N{index}") for index in range(3)
         ]
         communities = [
             Community(
@@ -130,13 +147,13 @@ class TestGenerateCommunityReports:
         reports = [
             MagicMock(
                 community_number=number,
-                title=title,
-                summary="Summary",
-                rating=2,
-                rating_explanation="Evidence is limited.",
+                title=f"T{number}",
+                summary=f"S{number}",
+                rating=8.0,
+                rating_explanation="e",
                 findings=[],
             )
-            for number, title in ((3, "Unknown group"), (2, "Report for Charles"))
+            for number in numbers
         ]
 
         with patch(
@@ -145,19 +162,51 @@ class TestGenerateCommunityReports:
             return_value=reports,
         ):
             failures = await generate_community_reports(
-                communities, {entity.id: entity for entity in entities}
+                communities,
+                {entity.id: entity for entity in entities},
+                batch_size=3,
             )
 
         assert failures == []
-        assert [community.title for community in communities] == [
-            "Ada",
-            "Report for Charles",
+        assert [(c.title, c.report_source) for c in communities] == expected
+        assert [c.summary for c in communities if c.report_source == "llm"] == [
+            f"S{title[1:]}" for title, source in expected if source == "llm"
         ]
-        warnings = [
-            r.message for r in caplog.records if "template reports" in r.message
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert bool(warnings) == bool(missing_numbers)
+        for number in missing_numbers:
+            assert str(number) in warnings[0].getMessage()
+
+    async def test_batch_failure_under_skip_records_it_and_uses_a_template(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed batch reports each community and still titles it."""
+        monkeypatch.setenv("EXTRACTION_LLM_RETRY", json.dumps({"delay_ms": 0}))
+        entities = [
+            Entity(id=uuid4(), label="Person", name=f"N{index}") for index in range(2)
         ]
-        assert len(warnings) == 1
-        assert "missing for numbers 1" in warnings[0]
+        community = Community(
+            id=uuid4(),
+            title="",
+            summary="",
+            rating=0,
+            rating_explanation="",
+            member_ids=[entity.id for entity in entities],
+            internal_weight=10.0,
+        )
+
+        with patch(
+            "agrag.llm.baml_client.b.SummarizeCommunities",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("down"),
+        ):
+            failures = await generate_community_reports(
+                [community], {entity.id: entity for entity in entities}
+            )
+
+        assert [failure.item_id for failure in failures] == [str(community.id)]
+        assert community.report_source == "template"
+        assert community.title
 
     @pytest.mark.parametrize("policy", [ErrorPolicy.SKIP, ErrorPolicy.RAISE])
     async def test_no_endpoint_respects_policy(

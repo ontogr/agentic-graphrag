@@ -26,13 +26,14 @@ class TestVectorSearch:
     """vector_search runs native per-label search on the graph store."""
 
     async def test_searches_every_label_index_natively(self) -> None:
-        """Native search merges results from every label by score."""
+        """Native search keeps the best hits across labels, by score."""
         person_hit = VectorHit(id=uuid4(), score=0.4, payload={})
         drug_hit = VectorHit(id=uuid4(), score=0.9, payload={})
+        weak_hit = VectorHit(id=uuid4(), score=0.1, payload={})
         gs = AsyncMock()
 
         async def search_by_label(*, label: str, **kwargs: object) -> list[VectorHit]:
-            return {"Person": [person_hit], "Drug": [drug_hit]}[label]
+            return {"Person": [person_hit, weak_hit], "Drug": [drug_hit]}[label]
 
         gs.vector_search.side_effect = search_by_label
 
@@ -41,7 +42,7 @@ class TestVectorSearch:
             embedder=FixedVectorEmbedder(),
             graph_store=gs,
             labels=["Person", "Drug"],
-            limit=10,
+            limit=2,
             filters=None,
         )
 

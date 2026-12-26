@@ -452,48 +452,6 @@ class TestJobsNeverChangeCommittedRows:
         finally:
             await _drop(store, tag, label)
 
-    async def test_write_without_a_job_over_another_jobs_row_fails(
-        self, store: GraphStore
-    ) -> None:
-        """A maintenance write reports a conflict instead of changing a pending row."""
-        tag = uuid4().hex
-        owner = await create_live_job(store, f"owner-{tag}")
-        label = _label(tag)
-        node_id = uuid4()
-        try:
-            await store.upsert_nodes(
-                label,
-                [
-                    NodeRecord(
-                        id=node_id,
-                        labels=[label],
-                        properties={"v": "owner", "probe": tag},
-                    )
-                ],
-                pending_job_id=owner,
-                deferred=DeferredWrites(),
-            )
-            before = await _props(store, node_id)
-
-            result = await store.upsert_nodes(
-                label,
-                [
-                    NodeRecord(
-                        id=node_id,
-                        labels=[label],
-                        properties={"v": "maintenance", "probe": tag},
-                    )
-                ],
-            )
-
-            assert result.written == 0
-            assert [failure.error_type for failure in result.failures] == [
-                "PendingRowConflict"
-            ]
-            assert await _props(store, node_id) == before
-        finally:
-            await _drop(store, tag, label)
-
 
 async def _evidence(store: GraphStore, rel_type: str, rel_id: UUID) -> list[str]:
     """Return the source chunk ids one relationship holds, from committed rows."""

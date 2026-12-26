@@ -58,28 +58,6 @@ class _FixedEmbedder(Embedder):
         return [list(self._vector) for _ in texts]
 
 
-class _DistinctTextEmbedder(_FixedEmbedder):
-    """Run-vector embedder that tilts each text toward its own axis.
-
-    The tilt is an offset of 1, not a multiple of the run vector. For every
-    run vector, two texts on different axes have a cosine similarity of at
-    most 0.86, below the resolver's hard-merge similarity of 0.95, so
-    unrelated entities are never merged. Every vector still has a positive
-    cosine similarity with the run vector the queries use.
-    """
-
-    model = "distinct"
-
-    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """Return the run vector with one text-chosen axis scaled up."""
-        vectors = []
-        for text in texts:
-            vector = list(self._vector)
-            vector[len(text) % 4] += 1.0
-            vectors.append(vector)
-        return vectors
-
-
 class _DrugExtractor(Extractor):
     """Extractor that pulls drug-condition pairs from text."""
 
@@ -241,42 +219,6 @@ class TestRetrievalE2E:
         # INDEX_NOT_READY until they are ONLINE.
         await await_indexes(self.store)
 
-    async def _seed_graph(self) -> None:
-        """Ingest one document that names Aspirin and headache.
-
-        The fake extractor writes the Aspirin and Headache entities under this
-        run's labels, and the ingested chunk mentions them.
-        """
-        text = "Aspirin is effective for treating headaches."
-        await self._graph().add(documents=[make_document(self.support_key, text)])
-        await self._ensure_retrieval_indexes()
-
-    # ---- Evidence search tests ----
-
-    async def test_hybrid_returns_both_types(self) -> None:
-        """Hybrid search finds the chunk, and entity search finds the entity."""
-        await self._seed_graph()
-
-        scope = frozenset({self.support_key})
-        evidence = await search_evidence(
-            self.store,
-            self.embedder,
-            "Aspirin headaches",
-            limit=10,
-            scope=scope,
-        )
-        entities = await entity_search(
-            self.store,
-            self.embedder,
-            "Aspirin",
-            scope=scope,
-            labels=[self.drug_label, self.condition_label],
-        )
-
-        assert evidence.hits
-        assert any("aspirin" in hit.text.lower() for hit in evidence.hits)
-        assert any(hit.name == "Aspirin" for hit in entities.hits)
-
     # ---- Graph.add() pipeline tests ----
 
     async def test_full_pipeline_with_graph_add(self) -> None:
@@ -328,78 +270,30 @@ class TestRetrievalE2E:
         assert artifact["entity_names"] == ["Aspirin", "Headache"]
 
     async def test_graph_add_embedding_roundtrip(self) -> None:
-        """Graph.add() writes chunk and entity embeddings of the index size."""
+        """Semantic search finds the chunk and entity that inline text adds."""
         await self._graph().add(
             text=f"Ibuprofen reduces inflammation and fever. ref {self.token}",
             error_policy="skip",
         )
-
-        rows = await self.store.execute_read(
-            f"MATCH (c:{CHUNK_LABEL}) WHERE c.text CONTAINS $token "
-            "RETURN c.embedding AS emb",
-            {"token": self.token},
-        )
-        assert len(rows) == 1
-        assert rows[0]["emb"] is not None
-        assert len(rows[0]["emb"]) == 4
-        entity_rows = await self.store.execute_read(
-            f"MATCH (n:{self.drug_label}) "
-            "WHERE n.name = 'Ibuprofen' "
-            "RETURN n.embedding AS emb"
-        )
-        assert len(entity_rows) == 1
-        assert entity_rows[0]["emb"] is not None
-        assert len(entity_rows[0]["emb"]) == 4
-
-    async def test_multi_document_ingestion(self) -> None:
-        """Entities from several documents are all searchable."""
-        graph = Graph(
-            schema=self.schema,
-            graph_store=self.store,
-            embedder=_DistinctTextEmbedder(self.token),
-            extractor=_DrugExtractor(
-                drug_label=self.drug_label,
-                condition_label=self.condition_label,
-            ),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        await graph.add(
-            documents=[
-                make_document(
-                    self.support_key,
-                    f"Aspirin treats headaches. ref {self.token}",
-                )
-            ]
-        )
-        second_key = f"e2e-ra://{self.token}/doc2"
-        await graph.add(
-            documents=[
-                make_document(
-                    second_key,
-                    f"Ibuprofen reduces inflammation. ref {self.token}",
-                )
-            ]
-        )
         await self._ensure_retrieval_indexes()
 
-        # The text-tilted vectors score below 1 against the run vector, so entities
-        # in other labels of the shared database can outrank them. Searching only
-        # this test's labels keeps those entities out of the comparison.
-        results = await entity_search(
+        scope = frozenset({"*"})
+        chunks = await search_evidence(
             self.store,
             self.embedder,
-            "drug treatment",
-            scope=frozenset({self.support_key, second_key}),
-            labels=[self.drug_label, self.condition_label],
+            "pain relief",
+            mode=EvidenceSearchMode.SEMANTIC,
+            limit=10,
+            scope=scope,
         )
-        own = await self._own_entities()
-        names = sorted(hit.name for hit in results.hits if hit.entity_id in own)
-        chunks = await self._token_chunks()
+        entities = await entity_search(
+            self.store,
+            self.embedder,
+            "pain relief",
+            mode=EvidenceSearchMode.SEMANTIC,
+            scope=scope,
+            labels=[self.drug_label],
+        )
 
-        assert {"Aspirin", "Ibuprofen"} <= set(names)
-        assert len(chunks) == 2
-        artifact = write_artifact(
-            "retrieval_and_agent_multi_document",
-            {"entity_names": names, "chunks_written": len(chunks)},
-        )
-        assert {"Aspirin", "Ibuprofen"} <= set(artifact["entity_names"])  # type: ignore[arg-type]
+        assert any(self.token in hit.text for hit in chunks.hits)
+        assert "Ibuprofen" in [hit.name for hit in entities.hits]

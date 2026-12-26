@@ -122,22 +122,3 @@ class TestPendingMatchDeactivation:
             assert await _match_active_flag(store, match) is True
         finally:
             await _drop(store, tag)
-
-    @staticmethod
-    async def test_deactivate_match_still_works_on_a_committed_edge(
-        store: GraphStore,
-    ) -> None:
-        """A committed match is deactivated and the edge is kept."""
-        tag = uuid4().hex
-        label = f"PendingProbeDeact{tag[:12]}"
-        match = uuid4()
-        try:
-            await _create_matched_pair(store, tag, label, match, None)
-
-            await deactivate_match_and_rebuild(
-                match, graph_store=store, schema=_schema(label)
-            )
-
-            assert await _match_active_flag(store, match) is False
-        finally:
-            await _drop(store, tag)

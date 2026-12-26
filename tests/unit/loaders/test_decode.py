@@ -35,16 +35,6 @@ class TestDecodeText:
         assert decoded.text == "héllo"
         assert decoded.had_bom is True
 
-    def test_normalizes_crlf_to_lf(self) -> None:
-        """CRLF and lone CR both collapse to a single LF."""
-        decoded = decode_text(b"a\r\nb\rc", ReadOptions())
-        assert decoded.text == "a\nb\nc"
-
-    def test_applies_nfkc_normalization(self) -> None:
-        """Compatibility characters are normalized to their canonical form."""
-        decoded = decode_text("ﬁ".encode("utf-8"), ReadOptions(encoding="utf-8"))
-        assert decoded.text == "fi"
-
     def test_falls_back_to_latin1_when_detection_fails(self, monkeypatch) -> None:
         """When detection returns no match, the pipeline falls back to latin-1."""
 
@@ -59,11 +49,8 @@ class TestDecodeText:
 
     def test_forced_encoding_failure_raises(self) -> None:
         """A forced encoding that cannot decode raises DecodeError."""
-        try:
+        with pytest.raises(DecodeError):
             decode_text(b"\xff\xfe", ReadOptions(encoding="ascii"))
-        except DecodeError:
-            return
-        raise AssertionError("expected DecodeError")
 
     def test_computes_char_and_line_counts(self) -> None:
         """Char and line counts reflect the normalized text."""
@@ -93,30 +80,40 @@ class TestNormalizationSetting:
 
         assert decode_text(b"hello world text", read_options).text == "hello world text"
 
-    def test_newline_keep_leaves_crlf_and_cr(self) -> None:
-        """Line endings are not rewritten."""
-        read_options = ReadOptions(normalization=Normalization(newline="keep"))
+    @pytest.mark.parametrize(
+        ("normalization", "expected"),
+        [(Normalization(), "a\nb\nc"), (Normalization(newline="keep"), "a\r\nb\rc")],
+        ids=["default", "keep"],
+    )
+    def test_line_endings_follow_the_setting(
+        self, normalization: Normalization, expected: str
+    ) -> None:
+        """CRLF and lone CR become LF unless they are kept."""
+        read_options = ReadOptions(normalization=normalization)
 
-        assert decode_text(b"a\r\nb\rc", read_options).text == "a\r\nb\rc"
+        assert decode_text(b"a\r\nb\rc", read_options).text == expected
 
     @pytest.mark.parametrize(
         ("form", "expected"),
         [
-            ("NFKC", "fi é"),
-            ("NFC", "ﬁ é"),
-            ("NFD", "ﬁ é"),
-            ("NFKD", "fi é"),
-            ("none", "ﬁ é"),
+            (None, "fi \u00e9"),
+            ("NFKC", "fi \u00e9"),
+            ("NFC", "\ufb01 \u00e9"),
+            ("NFD", "\ufb01 e\u0301"),
+            ("NFKD", "fi e\u0301"),
+            ("none", "\ufb01 e\u0301"),
         ],
+        ids=["default", "NFKC", "NFC", "NFD", "NFKD", "none"],
     )
-    def test_unicode_form_is_applied(self, form: str, expected: str) -> None:
+    def test_unicode_form_is_applied(self, form: str | None, expected: str) -> None:
         """Each form rewrites a ligature and an accent as its rules say."""
-        raw = "ﬁ é".encode()
-        read_options = ReadOptions(
-            encoding="utf-8", normalization=Normalization(unicode_form=form)
+        source = "\ufb01 e\u0301"
+        normalization = (
+            Normalization() if form is None else Normalization(unicode_form=form)
         )
+        read_options = ReadOptions(encoding="utf-8", normalization=normalization)
 
-        assert decode_text(raw, read_options).text == expected
+        assert decode_text(source.encode(), read_options).text == expected
 
     def test_content_hash_depends_on_the_setting(self) -> None:
         """The hash covers the normalized text, so settings give different hashes."""

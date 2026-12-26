@@ -453,30 +453,27 @@ class TestFindEntities:
     async def test_entity_whose_only_passage_is_superseded_is_never_supported(
         self, entity_env: EntityEnv
     ) -> None:
-        """A superseded-only entity is never returned with a supporting passage.
+        """An update that drops the mention leaves no supported hit."""
 
-        Ingestion deletes an entity that loses all its evidence on update, so the
-        entity is normally absent. If a hit is returned, it must be unsupported and
-        carry no passage.
-        """
+        async def supported() -> list[str]:
+            result = await entity_search(
+                entity_env.store,
+                _KeywordEmbedder(),
+                "ibuprofen",
+                scope=frozenset({entity_env.fever_note}),
+                labels=[entity_env.drug],
+                limit=5,
+                mode=EvidenceSearchMode.LEXICAL,
+            )
+            return [hit.name for hit in result.hits if hit.support]
+
+        before = await supported()
         await entity_env.graph.update(
             entity_env.fever_note, text="Fever needs rest and fluids."
         )
 
-        result = await entity_search(
-            entity_env.store,
-            _KeywordEmbedder(),
-            "ibuprofen",
-            scope=frozenset({entity_env.fever_note}),
-            labels=[entity_env.drug],
-            limit=5,
-            mode=EvidenceSearchMode.LEXICAL,
-        )
-
-        for hit in result.hits:
-            if hit.name == "Ibuprofen":
-                assert hit.kind is EntityKind.UNSUPPORTED
-                assert hit.support == []
+        assert "Ibuprofen" in before
+        assert "Ibuprofen" not in await supported()
 
     async def test_support_carries_the_heading_path(
         self, entity_env: EntityEnv
@@ -651,23 +648,6 @@ class TestExplore:
 
         assert len(result.edges) == 1
         assert ExplorationBound.EDGES in result.truncated_by
-
-    async def test_relation_types_filter_excludes_other_types(
-        self, entity_env: EntityEnv
-    ) -> None:
-        """A relation type that does not match returns no edges."""
-        scope = frozenset({entity_env.headache_note})
-        aspirin = await _entity_id(entity_env, "Aspirin", scope)
-
-        result = await explore_relationships(
-            entity_env.store,
-            aspirin,
-            scope=scope,
-            relation_types=[entity_env.links],
-        )
-
-        assert result.status is ExplorationStatus.OK
-        assert result.edges == []
 
     async def test_start_entity_without_visible_support_is_unavailable(
         self, entity_env: EntityEnv
@@ -943,6 +923,19 @@ class TestSchemaGrounding:
         self, grounding_env: GroundingEnv
     ) -> None:
         """A removed parent link stops a parent search from finding the child."""
+
+        async def found() -> list[str]:
+            result = await entity_search(
+                grounding_env.store,
+                _KeywordEmbedder(),
+                "Ibuprofen",
+                scope=grounding_env.scope,
+                labels=[grounding_env.drug],
+                mode=EvidenceSearchMode.LEXICAL,
+            )
+            return [hit.name for hit in result.hits]
+
+        before = await found()
         schema = _grounding_schema(grounding_env)
         unlinked = schema.model_copy(
             update={
@@ -964,16 +957,8 @@ class TestSchemaGrounding:
             replace_schema=True,
         )
 
-        result = await entity_search(
-            grounding_env.store,
-            _KeywordEmbedder(),
-            "Ibuprofen",
-            scope=grounding_env.scope,
-            labels=[grounding_env.drug],
-            mode=EvidenceSearchMode.LEXICAL,
-        )
-
-        assert [hit.name for hit in result.hits if hit.name == "Ibuprofen"] == []
+        assert "Ibuprofen" in before
+        assert "Ibuprofen" not in await found()
 
     async def test_relation_type_matches_is_refused(
         self, grounding_env: GroundingEnv
@@ -1007,9 +992,7 @@ class TestSchemaGrounding:
             depth=1,
         )
 
-        assert [
-            edge for edge in result.edges if edge.relation_type == grounding_env.also
-        ] == []
+        assert {edge.relation_type for edge in result.edges} == {grounding_env.treats}
 
     async def test_exploration_nodes_carry_declared_properties(
         self, grounding_env: GroundingEnv

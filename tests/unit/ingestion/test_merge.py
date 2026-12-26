@@ -4,6 +4,7 @@ Covers canonical-name selection, per-property resolution strategies and
 rules, description joining, property merging, and full merge-plan computation.
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
@@ -125,25 +126,23 @@ class TestResolveDescription:
             (["A | A | B"], "A | B", False),
             (["a" * 1995, "b" * 10], "a" * 1995, True),
             (["x" * 2500, "y"], "x" * 2000, True),
+            ([], None, False),
         ],
         ids=[
             "repeat-across-merges",
             "repeat-within-one-candidate",
             "later-part-over-the-cap",
             "first-part-over-the-cap",
+            "no-candidates",
         ],
     )
     async def test_joins_parts_without_repeats_within_the_cap(
-        self, candidates: list[str], expected: str, conflicted: bool
+        self, candidates: list[str], expected: str | None, conflicted: bool
     ) -> None:
         """Repeats collapse in order and later parts that do not fit are left out."""
         value, was_conflicted = await resolve_description(candidates)
         assert value == expected
         assert was_conflicted is conflicted
-
-    async def test_empty_candidates_return_none(self) -> None:
-        """No candidates resolves to None without a conflict."""
-        assert await resolve_description([]) == (None, False)
 
 
 class TestMergeProperties:
@@ -394,6 +393,32 @@ class TestComputeMerge:
         assert plan.survivor.merge_count == 7
 
 
+class TestPersistedIds:
+    """Ids written to the graph, so a new release must compute the same ones."""
+
+    @pytest.mark.parametrize(
+        ("derive", "expected"),
+        [
+            (
+                lambda a, b: relation_id(a, b, "KNOWS"),
+                "9e4d1507-a96f-5c85-b31a-f1d7f44047e1",
+            ),
+            (mentioned_in_id, "6d81ae2d-64dd-555f-b6d6-cf353d27f643"),
+            (next_chunk_id, "66dc37a5-e06f-52c1-9b3c-1345c9254795"),
+            (
+                lambda a, b: part_edge_id(a, b, "v1"),
+                "f2995368-a754-5e8c-97f2-5221db9a92df",
+            ),
+        ],
+        ids=["relation", "mentioned-in", "next-chunk", "part-edge"],
+    )
+    def test_id_of_a_known_input(
+        self, derive: Callable[[UUID, UUID], UUID], expected: str
+    ) -> None:
+        """The same input gives the id that stored graphs already hold."""
+        assert derive(UUID(int=1), UUID(int=2)) == UUID(expected)
+
+
 class TestRelationId:
     """relation_id deterministic ids.
 
@@ -403,11 +428,6 @@ class TestRelationId:
     parallel edges instead of converging on one (see relation_id_constraint_query,
     which only enforces uniqueness of id within a type, not of the triple).
     """
-
-    def test_same_triple_returns_same_id(self) -> None:
-        """Same triple returns same id, matching what a concurrent miss needs."""
-        s, t = uuid4(), uuid4()
-        assert relation_id(s, t, "KNOWS") == relation_id(s, t, "KNOWS")
 
     def test_different_triples_differ(self) -> None:
         """Another type or a swapped direction gives another id."""
@@ -429,22 +449,8 @@ class TestMentionedInId:
         assert mentioned_in_id(c1, e1) != mentioned_in_id(e2, c1)
 
 
-class TestNextChunkId:
-    """next_chunk_id deterministic ids."""
-
-    def test_same_ordered_pair_returns_same_id(self) -> None:
-        """Same ordered pair always returns the same id."""
-        a, b = uuid4(), uuid4()
-        assert next_chunk_id(a, b) == next_chunk_id(a, b)
-
-
 class TestPartEdgeId:
     """part_edge_id versioned deterministic ids."""
-
-    def test_deterministic_for_same_version(self) -> None:
-        """Same triple always returns the same id."""
-        d, c = uuid4(), uuid4()
-        assert part_edge_id(d, c, "v1") == part_edge_id(d, c, "v1")
 
     def test_distinct_versions_differ(self) -> None:
         """Each document version gets a separate relationship id."""

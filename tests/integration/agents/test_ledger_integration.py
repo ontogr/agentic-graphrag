@@ -46,33 +46,15 @@ class TestLedgerCitationLifecycle:
         assert "WORKS_AT" in text
         assert "[R1]" in text
 
-    def test_resolve_returns_none_for_unknown_key(self) -> None:
-        """resolve() returns None for an unknown key."""
-        ledger = Ledger()
-        assert ledger.resolve("X999") is None
-
     def test_resolve_returns_search_result(self) -> None:
-        """resolve() returns the original SearchResult."""
+        """resolve() returns the cited result, and None for an unknown key."""
         ledger = Ledger()
         ent = Entity(id=uuid4(), label="Person", name="Alice")
         search_result = SearchResult(item=ent, score=0.9, method="test")
         key = ledger.cite(search_result)
         resolved = ledger.resolve(key)
-        assert resolved is search_result
-
-    def test_keys_returns_all_assigned_keys(self) -> None:
-        """Keys returns all citation keys assigned so far."""
-        ledger = Ledger()
-        for i in range(5):
-            ledger.cite(
-                SearchResult(
-                    item=Entity(id=uuid4(), label="Person", name=f"Name{i}"),
-                    score=0.9,
-                    method="test",
-                )
-            )
-        assert len(ledger.keys) == 5
-        assert ledger.keys == ["E1", "E2", "E3", "E4", "E5"]
+        assert resolved == search_result
+        assert ledger.resolve("X999") is None
 
     def test_mixed_types_keys_interleave(self) -> None:
         """Mixed entity and chunk citations interleave correctly."""
@@ -98,6 +80,7 @@ class TestLedgerCitationLifecycle:
         assert first_key == "E1"
         assert second_key == "C1"
         assert third_key == "E2"
+        assert ledger.keys == ["E1", "C1", "E2"]
 
     def test_cite_same_item_from_different_methods(self) -> None:
         """Citing the same item from different methods returns same key."""

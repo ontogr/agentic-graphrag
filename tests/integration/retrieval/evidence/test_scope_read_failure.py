@@ -4,7 +4,7 @@ Each evidence call reads the document scope before it checks its own results.
 A failed read must come back as that call's failed result, not as a raised error.
 """
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from uuid import uuid4
 
@@ -12,6 +12,7 @@ import pytest
 
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.navigation import NavigationRelation
+from agrag.cypher.documents import document_scope_query
 from agrag.cypher.stored_schema import read_stored_schema_query
 from agrag.evidence import (
     check_citations,
@@ -22,7 +23,12 @@ from agrag.evidence import (
     search_evidence,
     search_themes,
 )
-from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
+from agrag.graphdb.base import GraphStore
+from tests.integration.retrieval.evidence._corpus import (
+    KEEP_TEXT,
+    BagOfWordsEmbedder,
+    span_evidence_id,
+)
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
@@ -46,6 +52,7 @@ async def failing_scope_read(
         scope=frozenset({evidence_env.keep}),
     )
     original_execute_read = store.execute_read
+    scope_query = document_scope_query()
 
     async def execute_read(
         query: str,
@@ -53,7 +60,7 @@ async def failing_scope_read(
         *,
         timeout: float | None = None,
     ) -> list[dict[str, Any]]:
-        if parameters and ("exact_ids" in parameters or "prefixes" in parameters):
+        if query == scope_query:
             raise TimeoutError("scope read timed out at 10.0.0.12")
         return await original_execute_read(query, parameters, timeout=timeout)
 
@@ -84,54 +91,51 @@ async def failing_schema_read(
     return evidence_env
 
 
+_Call = Callable[[GraphStore, str], Awaitable[Any]]
+
+
+def _search(store: GraphStore, key: str) -> Awaitable[Any]:
+    return search_evidence(store, BagOfWordsEmbedder(), _QUERY, scope=frozenset({key}))
+
+
+def _entity_search(store: GraphStore, key: str) -> Awaitable[Any]:
+    return entity_search(store, BagOfWordsEmbedder(), _QUERY, scope=frozenset({key}))
+
+
+def _themes(store: GraphStore, key: str) -> Awaitable[Any]:
+    return search_themes(store, BagOfWordsEmbedder(), _QUERY, scope=frozenset({key}))
+
+
+def _explore(store: GraphStore, key: str) -> Awaitable[Any]:
+    return explore_relationships(store, str(uuid4()), scope=frozenset({key}))
+
+
+def _navigate(store: GraphStore, key: str) -> Awaitable[Any]:
+    # A well-formed id, so only the scope read can fail the call.
+    evidence_id = span_evidence_id(key, KEEP_TEXT, 0, 10)
+    return navigate_document_tree(
+        store, evidence_id, NavigationRelation.NEXT, scope=frozenset({key})
+    )
+
+
 class TestScopeReadFailure:
     """A failed scope read gives each evidence call its failed result."""
 
-    async def test_search_returns_failed_status(
-        self, failing_scope_read: tuple[EvidenceEnv, str]
+    @pytest.mark.parametrize(
+        "call",
+        [_search, _entity_search, _themes, _explore, _navigate],
+        ids=["search", "entity_search", "themes", "explore", "navigate"],
+    )
+    async def test_call_returns_failed_status(
+        self, failing_scope_read: tuple[EvidenceEnv, str], call: _Call
     ) -> None:
-        """Search reports a failed status instead of raising."""
+        """The call reports a failed status instead of raising."""
         env, _ = failing_scope_read
 
-        result = await search_evidence(
-            env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            scope=frozenset({env.keep}),
-        )
+        result = await call(env.store, env.keep)
 
         assert result.status == "failed"
-        assert result.hits == []
-
-    async def test_entity_search_returns_failed_status(
-        self, failing_scope_read: tuple[EvidenceEnv, str]
-    ) -> None:
-        """Entity search reports a failed status instead of raising."""
-        env, _ = failing_scope_read
-
-        result = await entity_search(
-            env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            scope=frozenset({env.keep}),
-        )
-
-        assert result.status == "failed"
-
-    async def test_themes_returns_failed_status(
-        self, failing_scope_read: tuple[EvidenceEnv, str]
-    ) -> None:
-        """Theme search reports a failed status instead of raising."""
-        env, _ = failing_scope_read
-
-        result = await search_themes(
-            env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            scope=frozenset({env.keep}),
-        )
-
-        assert result.status == "failed"
+        assert "10.0.0.12" not in result.model_dump_json()
 
     async def test_fetch_returns_failed_outcome_per_id(
         self, failing_scope_read: tuple[EvidenceEnv, str]
@@ -144,33 +148,6 @@ class TestScopeReadFailure:
         )
 
         assert [outcome.status for outcome in result.outcomes] == ["failed"]
-
-    async def test_navigation_returns_failed_status(
-        self, failing_scope_read: tuple[EvidenceEnv, str]
-    ) -> None:
-        """Navigation reports a failed status instead of raising."""
-        env, evidence_id = failing_scope_read
-
-        result = await navigate_document_tree(
-            env.store,
-            evidence_id,
-            NavigationRelation.NEXT,
-            scope=frozenset({env.keep}),
-        )
-
-        assert result.status == "failed"
-
-    async def test_explore_returns_failed_status(
-        self, failing_scope_read: tuple[EvidenceEnv, str]
-    ) -> None:
-        """Relationship exploration reports a failed status instead of raising."""
-        env, _ = failing_scope_read
-
-        result = await explore_relationships(
-            env.store, str(uuid4()), scope=frozenset({env.keep})
-        )
-
-        assert result.status == "failed"
 
     async def test_citation_check_returns_failed_verdicts(
         self, failing_scope_read: tuple[EvidenceEnv, str]
@@ -188,44 +165,18 @@ class TestScopeReadFailure:
 class TestStoredSchemaReadFailure:
     """A failed stored-schema read gives the schema-dependent calls a failed result."""
 
-    async def test_entity_search_returns_failed_status(
-        self, failing_schema_read: EvidenceEnv
+    @pytest.mark.parametrize(
+        "call",
+        [_entity_search, _themes, _explore],
+        ids=["entity_search", "themes", "explore"],
+    )
+    async def test_call_returns_failed_status(
+        self, failing_schema_read: EvidenceEnv, call: _Call
     ) -> None:
-        """Entity search reports a failed status instead of raising."""
+        """The call reports a failed status instead of raising."""
         env = failing_schema_read
 
-        result = await entity_search(
-            env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            scope=frozenset({env.keep}),
-        )
+        result = await call(env.store, env.keep)
 
         assert result.status == "failed"
-
-    async def test_themes_returns_failed_status(
-        self, failing_schema_read: EvidenceEnv
-    ) -> None:
-        """Theme search reports a failed status instead of raising."""
-        env = failing_schema_read
-
-        result = await search_themes(
-            env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            scope=frozenset({env.keep}),
-        )
-
-        assert result.status == "failed"
-
-    async def test_explore_returns_failed_status(
-        self, failing_schema_read: EvidenceEnv
-    ) -> None:
-        """Relationship exploration reports a failed status instead of raising."""
-        env = failing_schema_read
-
-        result = await explore_relationships(
-            env.store, str(uuid4()), scope=frozenset({env.keep})
-        )
-
-        assert result.status == "failed"
+        assert "10.0.0.12" not in result.model_dump_json()

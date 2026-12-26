@@ -6,7 +6,9 @@ so the expected values do not depend on the code under test.
 """
 
 import json
-from uuid import UUID, uuid4
+from uuid import uuid4
+
+import pytest
 
 from agrag.common.data_models.document import (
     Document,
@@ -247,30 +249,6 @@ class TestExactFetch:
         assert outcome.text == HARBOR_TEXT_V2[start:end]
         assert outcome.version_status is VersionStatus.LATEST_INGEST
 
-    async def test_chunk_reference_returns_the_chunk_text(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A chunk reference returns the stored text of that chunk."""
-        rows = await evidence_env.store.execute_read(
-            "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
-            "WHERE r.invalid_at IS NULL RETURN c.id AS id, c.text AS text "
-            "ORDER BY c.index LIMIT 1",
-            {"key": evidence_env.keep},
-        )
-        chunk_id, chunk_text = rows[0]["id"], rows[0]["text"]
-        reference = EvidenceReference(
-            kind=EvidenceKind.CHUNK,
-            document_node_id=Document.node_id_for(document_key=evidence_env.keep),
-            content_hash_prefix=sha256_of(KEEP_TEXT)[:16],
-            chunk_id=UUID(chunk_id),
-        )
-
-        outcome = await _fetch_one(evidence_env, encode_evidence_id(reference))
-
-        assert outcome.status is FetchStatus.OK
-        assert outcome.text == chunk_text
-        assert outcome.version_status is VersionStatus.LATEST_INGEST
-
     async def test_wrong_content_hash_is_unavailable(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -317,26 +295,6 @@ class TestCollidingPrefixes:
 class TestHeadedChunkSpans:
     """A packed heading stays out of the source-aligned span text."""
 
-    async def test_span_over_headed_body_returns_the_exact_source_text(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A span under a heading fetches the body without the heading line."""
-        key = evidence_env.key("headed")
-        await evidence_env.graph.add(documents=[make_headed_document(key)])
-        start = HEADED_TEXT.index(HEADED_BODY[0])
-        end = start + len(HEADED_BODY[0])
-
-        outcome = await _fetch_one(
-            evidence_env,
-            span_evidence_id(key, HEADED_TEXT, start, end),
-            scope_keys=frozenset({key}),
-        )
-
-        assert outcome.status is FetchStatus.OK
-        assert outcome.text == HEADED_BODY[0]
-        assert outcome.covered_range == (start, end)
-        assert outcome.heading_path == [HEADED_HEADING]
-
     async def test_span_crossing_a_chunk_with_an_inline_heading_is_exact(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -354,15 +312,6 @@ class TestHeadedChunkSpans:
         start, end = golf_start + 20, golf_start + 250
         crossed = [chunk for chunk in ranges if chunk[0] < end and start < chunk[1]]
         assert len(crossed) >= 2
-
-        headed_rows = await evidence_env.store.execute_read(
-            "MATCH (:Document {document_key: $key})-[r:HAS_PART]->(c:Chunk) "
-            "WHERE r.invalid_at IS NULL AND c.text STARTS WITH $heading "
-            "RETURN c.body_text AS body",
-            {"key": key, "heading": "Golf Notes\n\n"},
-        )
-        assert headed_rows
-        assert all("Golf Notes" not in row["body"] for row in headed_rows)
 
         outcome = await _fetch_one(
             evidence_env,
@@ -431,6 +380,8 @@ class TestHeadedChunkSpans:
         fetched = await _fetch_one(evidence_env, span_id, scope_keys=scope)
         assert fetched.status is FetchStatus.OK
         assert fetched.text == HEADED_BODY[0]
+        assert fetched.covered_range == (start, end)
+        assert fetched.heading_path == [HEADED_HEADING]
 
         narrower = span_evidence_id(key, HEADED_TEXT, start + 4, end - 4)
         checks = await check_citations(
@@ -590,39 +541,29 @@ def make_line_document(key: str) -> Document:
 class TestSpanLines:
     """A span reports source lines only when its text covers those lines."""
 
-    async def test_span_cut_from_a_chunk_reports_no_lines(
-        self, evidence_env: EvidenceEnv
+    @pytest.mark.parametrize(
+        ("end", "lines"),
+        [(10, (None, None)), (None, (1, 3))],
+        ids=["cut_from_a_chunk", "whole_units"],
+    )
+    async def test_span_reports_the_lines_it_covers(
+        self,
+        evidence_env: EvidenceEnv,
+        end: int | None,
+        lines: tuple[int | None, int | None],
     ) -> None:
-        """A quote cut from the first paragraph does not claim the chunk's lines."""
-        key = evidence_env.key("span-lines-cut")
+        """A quote cut from a paragraph does not claim the lines of its chunk."""
+        key = evidence_env.key("span-lines")
         document = make_line_document(key)
         await evidence_env.graph.add(documents=[document])
+        end = end or len(document.text)
 
         outcome = await _fetch_one(
             evidence_env,
-            span_evidence_id(key, document.text, 0, 10),
+            span_evidence_id(key, document.text, 0, end),
             scope_keys=frozenset({key}),
         )
 
-        assert outcome.text == document.text[:10]
+        assert outcome.text == document.text[:end]
         assert outcome.location is not None
-        assert outcome.location.line_start is None
-        assert outcome.location.line_end is None
-
-    async def test_span_over_whole_units_reports_their_lines(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A span over both paragraphs reports the lines they occupy."""
-        key = evidence_env.key("span-lines-whole")
-        document = make_line_document(key)
-        await evidence_env.graph.add(documents=[document])
-
-        outcome = await _fetch_one(
-            evidence_env,
-            span_evidence_id(key, document.text, 0, len(document.text)),
-            scope_keys=frozenset({key}),
-        )
-
-        assert outcome.text == document.text
-        assert outcome.location is not None
-        assert (outcome.location.line_start, outcome.location.line_end) == (1, 3)
+        assert (outcome.location.line_start, outcome.location.line_end) == lines

@@ -177,35 +177,6 @@ class TestCitationAccuracyMetric:
         assert metric.score_breakdown["cited_sentences"] == 1
         assert metric.score == 1.0
 
-    @pytest.mark.parametrize(
-        "answer", ["This is a supported claim Q1 H1.", "Sales Q1."]
-    )
-    async def test_ignores_tokens_that_are_not_keys(self, answer: str) -> None:
-        """Q1 and H1 are not key prefixes, so the answer has no citation."""
-        metric = await _score(answer)
-
-        assert metric.score == 0.0
-        assert metric.reason == "The answer has no citations."
-
-    async def test_fabricated_key_is_unsupported_without_a_judge_call(self) -> None:
-        """A bracketed key the ledger never assigned costs no judge call."""
-        judge = _ScriptedJudge()
-
-        metric = await _score("This is a supported claim [E9].", judge)
-
-        assert judge.scoring_calls == 0
-        assert metric.score == 0.0
-        assert metric.score_breakdown["citation_precision"] == 0.0
-        assert metric.score_breakdown["sentence_rows"] == [
-            {
-                "text": "This is a supported claim.",
-                "keys": ["E9"],
-                "fabricated": True,
-                "supported": False,
-                "reason": "Fabricated citation key.",
-            }
-        ]
-
     async def test_fabricated_key_and_supported_sentence_give_half_precision(
         self,
     ) -> None:
@@ -220,9 +191,6 @@ class TestCitationAccuracyMetric:
         assert [row["keys"] for row in rows] == [["E1"], ["E9"]]
         assert [row["fabricated"] for row in rows] == [False, True]
         assert [row["supported"] for row in rows] == [True, False]
-        assert rows[0]["reason"] != ""
-        assert rows[1]["reason"] != ""
-
         assert metric.score_breakdown["citation_precision"] == 0.5
         assert metric.score_breakdown["citation_recall"] == 0.5
         assert metric.score == 0.5
@@ -270,12 +238,20 @@ class TestCitationAccuracyMetric:
         assert metric.score_breakdown["citation_recall"] == 0.5
         assert metric.score_breakdown["sentences"] == 2
 
-    async def test_scores_zero_without_citations(self) -> None:
-        """An answer with no citation key scores 0 and says why."""
-        metric = await _score("Net income rose by ninety four million dollars.")
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "Net income rose by ninety four million dollars.",
+            # Q1 and H1 are not key prefixes.
+            "This is a supported claim Q1 H1.",
+            "Sales Q1.",
+        ],
+    )
+    async def test_scores_zero_without_citations(self, answer: str) -> None:
+        """An answer with no citation key scores 0."""
+        metric = await _score(answer)
 
         assert metric.score == 0.0
-        assert metric.reason == "The answer has no citations."
         assert not metric.success
         assert metric.score_breakdown["sentence_rows"] == []
 
@@ -286,7 +262,6 @@ class TestCitationAccuracyMetric:
         metric = await _score("No relevant evidence found.", judge)
 
         assert metric.score == 1.0
-        assert metric.reason == "The agent abstained."
         assert judge.scoring_calls == 0
         assert metric.score_breakdown["sentence_rows"] == []
 

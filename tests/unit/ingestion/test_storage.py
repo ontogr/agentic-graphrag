@@ -7,6 +7,7 @@ the same writes, so it follows the same policy.
 
 import asyncio
 from collections.abc import Sequence
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -28,6 +29,7 @@ from agrag.common.data_models.graph_record import (
     UpsertResult,
 )
 from agrag.common.data_models.provenance import TextProvenance
+from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.structure import (
     FIGURE_LABEL,
     SECTION_LABEL,
@@ -240,40 +242,43 @@ class TestNextChunkWrites:
 class TestWriteRelations:
     """A relation write reports one failure under the name it is given."""
 
-    async def test_a_failed_relation_write_is_named_by_the_caller(self) -> None:
-        """The failure carries the item id the caller passed."""
+    @pytest.mark.parametrize(
+        ("policy", "expectation", "failed"),
+        [
+            pytest.param(ErrorPolicy.SKIP, nullcontext(), ["MENTIONED_IN"], id="skip"),
+            pytest.param(
+                ErrorPolicy.RAISE,
+                pytest.raises(RuntimeError, match="edge write failed"),
+                [],
+                id="raise",
+            ),
+        ],
+    )
+    async def test_a_failed_relation_write_follows_the_error_policy(
+        self,
+        policy: ErrorPolicy,
+        expectation: AbstractContextManager[Any],
+        failed: list[str],
+    ) -> None:
+        """SKIP records the caller's item id and RAISE propagates."""
         store = AsyncMock()
         store.upsert_relations.side_effect = RuntimeError("edge write failed")
+        failures: list[StageFailure] = []
 
-        outcome = await write_relations(
-            store,
-            [_relation()],
-            item_id="MENTIONED_IN",
-            span_name="agrag.storage.upsert_mentioned_in",
-            error_policy=ErrorPolicy.SKIP,
-            pending_job_id=None,
-            deferred=None,
-            tracer=get_tracer(None),
-        )
-
-        assert [failure.item_id for failure in outcome.failures] == ["MENTIONED_IN"]
-
-    async def test_a_failed_relation_write_raises_under_raise_policy(self) -> None:
-        """RAISE propagates the relation failure."""
-        store = AsyncMock()
-        store.upsert_relations.side_effect = RuntimeError("edge write failed")
-
-        with pytest.raises(RuntimeError, match="edge write failed"):
-            await write_relations(
+        with expectation:
+            outcome = await write_relations(
                 store,
                 [_relation()],
-                item_id="relations",
-                span_name="agrag.storage.upsert_relations",
-                error_policy=ErrorPolicy.RAISE,
+                item_id="MENTIONED_IN",
+                span_name="agrag.storage.upsert_mentioned_in",
+                error_policy=policy,
                 pending_job_id=None,
                 deferred=None,
                 tracer=get_tracer(None),
             )
+            failures = outcome.failures
+
+        assert [failure.item_id for failure in failures] == failed
 
 
 class TestEmptyChunkWrites:
@@ -311,20 +316,33 @@ class TestEmptyChunkWrites:
         )
         return batch.add_result
 
-    async def test_a_failed_document_write_is_recorded_under_skip(self) -> None:
-        """Under SKIP the document failure becomes a storage failure."""
+    @pytest.mark.parametrize(
+        ("policy", "expectation", "failed"),
+        [
+            pytest.param(ErrorPolicy.SKIP, nullcontext(), ["documents"], id="skip"),
+            pytest.param(
+                ErrorPolicy.RAISE,
+                pytest.raises(RuntimeError, match="Document write failed"),
+                [],
+                id="raise",
+            ),
+        ],
+    )
+    async def test_a_failed_document_write_follows_the_error_policy(
+        self,
+        policy: ErrorPolicy,
+        expectation: AbstractContextManager[Any],
+        failed: list[str],
+    ) -> None:
+        """SKIP records a storage failure and RAISE propagates."""
         store = _store_failing_on(DOCUMENT_LABEL)
+        failures: list[StageFailure] = []
 
-        result = await self._ingest_empty(store, ErrorPolicy.SKIP)
+        with expectation:
+            result = await self._ingest_empty(store, policy)
+            failures = result.storage.failures
 
-        assert [failure.item_id for failure in result.storage.failures] == ["documents"]
-
-    async def test_a_failed_document_write_raises_under_raise(self) -> None:
-        """Under RAISE the document failure propagates."""
-        store = _store_failing_on(DOCUMENT_LABEL)
-
-        with pytest.raises(RuntimeError, match="Document write failed"):
-            await self._ingest_empty(store, ErrorPolicy.RAISE)
+        assert [failure.item_id for failure in failures] == failed
 
     @pytest.mark.parametrize("policy", [ErrorPolicy.RAISE, ErrorPolicy.SKIP])
     async def test_a_reported_document_failure_is_kept_as_a_failure(

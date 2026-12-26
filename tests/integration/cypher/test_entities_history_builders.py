@@ -12,13 +12,7 @@ from uuid import uuid4
 import pytest
 
 from agrag.common.data_models.chunk import CHUNK_LABEL
-from agrag.common.data_models.decision import (
-    DECISION_LABEL,
-    DEPENDS_ON,
-    HAS_SUPPORT,
-    MADE,
-    SUPPORT_LABEL,
-)
+from agrag.common.data_models.decision import DECISION_LABEL, DEPENDS_ON, MADE
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.structure import HAS_PART
@@ -32,7 +26,6 @@ from agrag.cypher.entities import (
     NODE_IDENTITY_LABEL,
     load_chunks_by_id_query,
 )
-from agrag.cypher.history import create_decision_query
 from agrag.cypher.resolution_write import delete_entities_query
 from agrag.graphdb.base import GraphStore
 from tests.integration._backend import build_test_store
@@ -154,80 +147,6 @@ class TestEntitiesHistoryBuilders:
         assert sorted(row["n"]["id"] for row in rows) == sorted(
             f"{tag}-{name}" for name in expected
         )
-
-    async def test_decision_create_stores_support_and_dependency(self) -> None:
-        """A new decision is stored with its support and its dependency.
-
-        The decision is created under a task, with one support that depends on
-        an existing decision.
-        """
-        tag = self.tag
-        decision_id = f"{tag}-decision"
-        target_id = f"{tag}-target"
-        await self.store.execute_write(
-            f"CREATE (:{PROJECT_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            "project_id: $project}) "
-            f"CREATE (t:{TASK_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            "id: $task, project_id: $project}) "
-            f"CREATE (:{DECISION_LABEL} {{{HISTORY_RECORD_PROPERTY}: true, "
-            "id: $target, project_id: $project})",
-            {"project": tag, "task": f"{tag}-task", "target": target_id},
-        )
-
-        rows = await self.store.execute_write(
-            create_decision_query(),
-            {
-                "task_id": f"{tag}-task",
-                "project_id": tag,
-                "decision": {
-                    "id": decision_id,
-                    "project_id": tag,
-                    "state": "active",
-                    "choice": "use a",
-                    "created_at": "2026-01-01T00:00:00+00:00",
-                },
-                "supports": [
-                    {
-                        "kind": "document",
-                        "ordinal": 0,
-                        "current": True,
-                        "evidence_id": f"{tag}-ev",
-                        "target_decision_id": target_id,
-                    }
-                ],
-            },
-        )
-
-        stored = await self.store.execute_read(
-            f"MATCH (d:{DECISION_LABEL} {{id: $id}}) "
-            f"OPTIONAL MATCH (d)-[:{HAS_SUPPORT}]->(s:{SUPPORT_LABEL}) "
-            f"OPTIONAL MATCH (d)-[:{DEPENDS_ON}]->(t) "
-            "RETURN properties(d) AS decision, "
-            "collect(DISTINCT properties(s)) AS supports, "
-            "collect(DISTINCT t.id) AS dependencies",
-            {"id": decision_id},
-        )
-        decision = dict(stored[0]["decision"])
-        assert [row["id"] for row in rows] == [decision_id]
-        assert decision.pop("id") == decision_id
-        assert decision.pop("project_id") == tag
-        assert decision == {
-            "state": "active",
-            "choice": "use a",
-            "created_at": "2026-01-01T00:00:00+00:00",
-            HISTORY_RECORD_PROPERTY: True,
-        }
-        assert stored[0]["supports"] == [
-            {
-                "kind": "document",
-                "ordinal": 0,
-                "current": True,
-                "evidence_id": f"{tag}-ev",
-                "target_decision_id": target_id,
-                HISTORY_RECORD_PROPERTY: True,
-            }
-        ]
-        assert stored[0]["dependencies"] == [target_id]
 
     async def test_review_expansion_flags_one_bounded_page(self) -> None:
         """Expansion flags one bounded page of active children.

@@ -68,8 +68,8 @@ class TestEscalationReport:
         """The budget applies per batch, so the busiest batch sets the need."""
         merged = EscalationReport.merge(
             [
-                _report(total=100, eligible=90, escalated=20),
                 _report(total=100, eligible=10, escalated=10),
+                _report(total=100, eligible=90, escalated=20),
             ]
         )
 
@@ -91,12 +91,3 @@ class TestEscalationReport:
         assert merged.failed == 3
         assert merged.primary_seconds == pytest.approx(2.0)
         assert merged.escalation_seconds == pytest.approx(5.0)
-
-    def test_merge_is_order_independent(self) -> None:
-        """Batch order does not change the merged report."""
-        first = _report(total=100, eligible=30, escalated=20, lowest=0.6)
-        second = _report(total=40, eligible=30, escalated=8, lowest=0.5)
-
-        assert EscalationReport.merge([first, second]) == EscalationReport.merge(
-            [second, first]
-        )

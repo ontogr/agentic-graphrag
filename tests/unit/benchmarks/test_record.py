@@ -51,30 +51,26 @@ def repo(tmp_path: Path) -> Path:
 class TestCodeIdentity:
     """Code identity read from a throwaway git repository."""
 
-    def test_clean_tree_is_not_dirty(self, repo):
-        """Clean tree is not dirty."""
-        assert code_identity(repo).git_dirty is False
+    @pytest.mark.parametrize(
+        ("path", "content", "dirty"),
+        [
+            pytest.param(None, None, False, id="clean"),
+            pytest.param(
+                "benchmarks/results/lite/record.json", "{}", False, id="new-result"
+            ),
+            pytest.param("benchmarks/b.py", "y = 2\n", True, id="edited-code"),
+            pytest.param("benchmarks/b.py", None, True, id="deleted-file"),
+        ],
+    )
+    def test_only_a_code_change_makes_the_tree_dirty(self, repo, path, content, dirty):
+        """Committing a run does not make the next run dirty, but a code change does."""
+        if path and content is None:
+            (repo / path).unlink()
+        elif path:
+            (repo / path).parent.mkdir(exist_ok=True)
+            (repo / path).write_text(content)
 
-    def test_committing_a_run_does_not_make_the_next_run_dirty(self, repo):
-        """Committing a run does not make the next run dirty."""
-        (repo / "benchmarks" / "results" / "lite").mkdir()
-        (repo / "benchmarks" / "results" / "lite" / "record.json").write_text("{}")
-
-        assert code_identity(repo).git_dirty is False
-
-    def test_edit_to_agrag_or_benchmarks_code_is_dirty(self, repo):
-        """Edit to agrag or benchmarks code is dirty."""
-        (repo / "benchmarks" / "b.py").write_text("y = 2\n")
-
-        assert code_identity(repo).git_dirty is True
-
-    def test_deleted_tracked_file_is_dirty(self, repo):
-        """A tracked file removed from the worktree does not stop the hash."""
-        (repo / "benchmarks" / "b.py").unlink()
-
-        identity = code_identity(repo)
-
-        assert identity.git_dirty is True
+        assert code_identity(repo).git_dirty is dirty
 
     def test_agrag_tree_hash_changes_with_agrag_code_only(self, repo):
         """Agrag tree hash changes with agrag code only."""

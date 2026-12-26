@@ -2,25 +2,11 @@
 
 import subprocess
 import sys
-from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
 
-from agrag.agents.harness import (
-    _HARNESS_PROFILE_REGISTERED,
-    ensure_harness_profile,
-)
-
-
-@pytest.fixture(autouse=True)
-def _clean_guard() -> Iterator[None]:
-    """Isolate registration-guard changes made by each test."""
-    previous = set(_HARNESS_PROFILE_REGISTERED)
-    _HARNESS_PROFILE_REGISTERED.clear()
-    yield
-    _HARNESS_PROFILE_REGISTERED.clear()
-    _HARNESS_PROFILE_REGISTERED.update(previous)
+from agrag.agents.harness import ensure_harness_profile
 
 
 class TestHarness:
@@ -46,11 +32,12 @@ class TestHarness:
                 register_harness_profile=register,
             ),
         )
-        ensure_harness_profile("openai")
-        ensure_harness_profile("anthropic")
-        ensure_harness_profile("openai")
+        # Registration is process-global, so these names are unique to this test.
+        ensure_harness_profile("harness-test-a")
+        ensure_harness_profile("harness-test-b")
+        ensure_harness_profile("harness-test-a")
 
-        assert set(profiles) == {"openai", "anthropic"}
+        assert set(profiles) == {"harness-test-a", "harness-test-b"}
         for profile in profiles.values():
             assert "execute" in profile.excluded_tools
             assert profile.general_purpose_subagent.enabled is False

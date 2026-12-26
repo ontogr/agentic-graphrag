@@ -90,10 +90,6 @@ class TestTrajectoryCase:
             ("search_source_text", {"query": "founding"}),
         ]
         assert [call.output for call in calls] == ["", "evidence"]
-        metadata = case.metadata
-        if metadata is None:
-            raise ValueError("case needs metadata")
-        assert metadata["trajectory"]["steps"][1]["name"] == "search_source_text"
 
     def test_model_steps_are_not_tool_calls(self) -> None:
         """LLM steps stay out of tools_called."""
@@ -217,21 +213,21 @@ class TestExpectedTools:
 class TestOutputUnwrapping:
     """A step's output is the tool message content, or the raw text."""
 
-    def test_serialized_tool_message_becomes_its_content(self) -> None:
+    @pytest.mark.parametrize(
+        ("raw", "output"),
+        [
+            pytest.param(
+                json.dumps(
+                    {"type": "tool", "data": {"content": "found it", "id": "1"}}
+                ),
+                "found it",
+                id="serialized-tool-message",
+            ),
+            pytest.param("raw text", "raw text", id="plain-string"),
+        ],
+    )
+    def test_reads_the_message_content_or_the_raw_text(
+        self, raw: str, output: str
+    ) -> None:
         """The data.content of a serialized ToolMessage is the output."""
-        span = _raw_span(
-            json.dumps(
-                {
-                    "type": "tool",
-                    "data": {"content": "found it", "tool_call_id": "1"},
-                }
-            )
-        )
-
-        assert read_trajectory([span]).steps[0].output == "found it"
-
-    def test_plain_string_is_kept(self) -> None:
-        """An output that is not a ToolMessage stays as is."""
-        span = _raw_span("raw text")
-
-        assert read_trajectory([span]).steps[0].output == "raw text"
+        assert read_trajectory([_raw_span(raw)]).steps[0].output == output

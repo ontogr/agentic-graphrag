@@ -67,7 +67,7 @@ class TestBuildClientRegistry:
     def test_a_strategy_registers_a_composite_over_all_names(
         self, monkeypatch, strategy: str, provider: str
     ) -> None:
-        """The strategy adds one composite client and makes it primary."""
+        """The strategy adds one client over both names and makes it primary."""
         mock = RecordingClientRegistry()
         monkeypatch.setattr("baml_py.ClientRegistry", lambda: mock)
         build_client_registry(
@@ -75,10 +75,11 @@ class TestBuildClientRegistry:
             strategy=strategy,
             request_timeout_ms=300_000,
         )
-        names = [name for name, _, _ in mock.added]
-        assert names == ["a", "b", "_agrag_composite"]
-        assert mock.added[-1][1] == provider
-        assert mock.primary == "_agrag_composite"
+        composite, composite_provider, options = mock.added[-1]
+        assert [name for name, _, _ in mock.added[:-1]] == ["a", "b"]
+        assert composite_provider == provider
+        assert options["strategy"] == ["a", "b"]
+        assert mock.primary == composite
 
     def test_empty_clients_raises_value_error(self, monkeypatch) -> None:
         """An empty client list is rejected."""
@@ -128,8 +129,7 @@ class TestBuildClientRegistry:
 
         limits = [
             options["http"]["request_timeout_ms"]
-            for name, _, options in mock.added
-            if name != "_agrag_composite"
+            for _, _, options in mock.added[:client_count]
         ]
         assert limits == [expected_ms] * client_count
 

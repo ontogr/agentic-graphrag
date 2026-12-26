@@ -44,50 +44,39 @@ def _entity(
     )
 
 
-# ── ExactMatch ─────────────────────────────────────────────────────────
+# ── Comparators ────────────────────────────────────────────────────────
 
 
-class TestExactMatch:
-    """ExactMatch returns MATCH on identical normalized text."""
+class TestNameComparators:
+    """Name comparators accept a near-identical pair and otherwise defer."""
 
     @pytest.mark.parametrize(
-        ("left", "right"),
-        [("ada lovelace", "Ada Lovelace"), ("  Ada  ", "Ada")],
-        ids=["case", "padding"],
+        ("matcher", "left", "right", "verdict"),
+        [
+            (ExactMatch(), "ada lovelace", "Ada Lovelace", ComparisonVerdict.MATCH),
+            (ExactMatch(), "  Ada  ", "Ada", ComparisonVerdict.MATCH),
+            (ExactMatch(), "Ada", "Charles", ComparisonVerdict.UNCERTAIN),
+            (FuzzyMatch(), "Ada Lovelace", "Lovelace Ada", ComparisonVerdict.MATCH),
+            (FuzzyMatch(), "Apple", "Banana", ComparisonVerdict.UNCERTAIN),
+        ],
+        ids=["case", "padding", "different-text", "reordered", "dissimilar"],
     )
-    async def test_match_ignores_case_and_padding(self, left: str, right: str) -> None:
-        """Case differences and surrounding whitespace are ignored."""
-        matcher = ExactMatch()
-        verdict = await matcher.compare(_entity(left), _entity(right))
-        assert verdict is ComparisonVerdict.MATCH
-
-    async def test_uncertain_on_different_text(self) -> None:
-        """Different text returns UNCERTAIN, never NO_MATCH."""
-        matcher = ExactMatch()
-        a = _entity("Ada")
-        b = _entity("Charles")
-        assert await matcher.compare(a, b) is ComparisonVerdict.UNCERTAIN
+    async def test_name_comparison_verdict(
+        self,
+        matcher: ExactMatch | FuzzyMatch,
+        left: str,
+        right: str,
+        verdict: ComparisonVerdict,
+    ) -> None:
+        """A name comparator matches or defers, and never returns NO_MATCH."""
+        assert await matcher.compare(_entity(left), _entity(right)) is verdict
 
 
 # ── FuzzyMatch ─────────────────────────────────────────────────────────
 
 
 class TestFuzzyMatch:
-    """FuzzyMatch fast-path accepts near-identical names, never rejects."""
-
-    async def test_match_above_threshold(self) -> None:
-        """Near-identical names return MATCH."""
-        matcher = FuzzyMatch()
-        a = _entity("Ada Lovelace")
-        b = _entity("Lovelace Ada")
-        assert await matcher.compare(a, b) is ComparisonVerdict.MATCH
-
-    async def test_uncertain_below_threshold(self) -> None:
-        """Dissimilar names defer to later tiers instead of NO_MATCH."""
-        matcher = FuzzyMatch()
-        a = _entity("Apple")
-        b = _entity("Banana")
-        assert await matcher.compare(a, b) is ComparisonVerdict.UNCERTAIN
+    """A fuzzy match records the evidence behind it."""
 
     async def test_retains_similarity_score_as_match_evidence(self) -> None:
         """The resolver persists the score that produced a fuzzy match."""

@@ -16,9 +16,13 @@ from agrag.common.data_models.expansion import (
     RecordRef,
     RelationshipRef,
 )
-from agrag.evidence import expand, expand_many, find_relations, search_evidence
-from agrag.evidence._shared import resolve_document_scope
-from agrag.evidence.claims import read_visible_claims
+from agrag.evidence import (
+    expand,
+    expand_many,
+    find_relations,
+    inspect_entity,
+    search_evidence,
+)
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
 from tests.integration._backend import isolated_test_store, selected_backend
@@ -29,6 +33,7 @@ from tests.integration.retrieval.evidence._corpus import (
 from tests.integration.retrieval.evidence._scripted import (
     FULL_SCOPE,
     LATER,
+    LEDGER,
     LOG,
     OPEN_SCOPE,
     open_mill,
@@ -139,12 +144,9 @@ class TestExpand:
     ) -> None:
         """A hidden claim reads as missing and a hidden passage is not listed."""
         store, _ = mill
-        full = await resolve_document_scope(store, FULL_SCOPE)
-        [hidden] = [
-            claim
-            for claim, _ in await read_visible_claims(store, full)
-            if claim.document_key not in OPEN_SCOPE
-        ]
+        other = await person(store, "Ren Hale", frozenset({LEDGER}))
+        namesake = await inspect_entity(store, other.id, scope=FULL_SCOPE)
+        [hidden] = read(namesake.claims_about).records
         ren = await person(store, "Ren Hale", OPEN_SCOPE)
 
         gone, missing, opened = await expand_many(

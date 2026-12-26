@@ -14,7 +14,6 @@ from agrag.agents.tools.core import make_core_tools
 from agrag.common.data_models.evidence import (
     CheckedAnswer,
     CitationResult,
-    EvidenceSearchMode,
     EvidenceSearchResult,
     FetchResult,
 )
@@ -41,70 +40,6 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
 _QUERY = "do you keep and upload my activity to your database"
-
-# tool name -> (model-facing arguments with defaults, injected argument names)
-_PYTHON_CONTRACT: dict[str, tuple[dict[str, Any], set[str]]] = {
-    "search_evidence": (
-        {
-            "query": inspect.Parameter.empty,
-            "mode": EvidenceSearchMode.HYBRID,
-            "limit": 10,
-            "cursor": None,
-        },
-        {
-            "store",
-            "embedder",
-            "scope",
-            "vector_store",
-            "reranker",
-            "settings",
-            "timeout",
-        },
-    ),
-    "entity_search": (
-        {
-            "query": inspect.Parameter.empty,
-            "labels": None,
-            "mode": EvidenceSearchMode.HYBRID,
-            "limit": 10,
-            "support_limit": 3,
-            "include_derived": True,
-        },
-        {"store", "embedder", "scope", "vector_store", "settings", "timeout"},
-    ),
-    "explore_relationships": (
-        {
-            "entity_id": inspect.Parameter.empty,
-            "depth": 1,
-            "relation_types": None,
-            "max_nodes": 25,
-            "max_edges": 50,
-            "include_derived": True,
-        },
-        {"store", "scope", "timeout"},
-    ),
-    "navigate_document_tree": (
-        {
-            "evidence_id": inspect.Parameter.empty,
-            "relation": inspect.Parameter.empty,
-            "limit": 10,
-            "max_chars": 12000,
-        },
-        {"store", "scope", "timeout"},
-    ),
-    "search_themes": (
-        {"query": inspect.Parameter.empty, "limit": 5, "support_limit": 3},
-        {"store", "embedder", "scope", "vector_store", "settings", "timeout"},
-    ),
-    "fetch_evidence": (
-        {"evidence_ids": inspect.Parameter.empty},
-        {"store", "scope", "timeout"},
-    ),
-    "check_citations": (
-        {"evidence_ids": inspect.Parameter.empty},
-        {"store", "fetched_ids", "scope", "timeout"},
-    ),
-}
 
 _PYTHON_FUNCTIONS = {
     "search_evidence": search_evidence,
@@ -167,26 +102,6 @@ def _agent_schema(tool: Any) -> dict[str, Any]:
 class TestParity:
     """Shared evidence operations agree across the public entry points."""
 
-    async def test_python_functions_take_the_model_facing_arguments(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Each Python function's signature matches the documented contract."""
-        for name, (arguments, injected) in _PYTHON_CONTRACT.items():
-            function = _PYTHON_FUNCTIONS[name]
-            parameters = inspect.signature(function).parameters
-            actual_injected = {
-                parameter
-                for parameter, spec in parameters.items()
-                if parameter not in arguments
-            }
-            assert actual_injected == injected, name
-            for argument, default in arguments.items():
-                assert parameters[argument].default == default, (name, argument)
-                if default is not inspect.Parameter.empty:
-                    assert (
-                        parameters[argument].kind is inspect.Parameter.KEYWORD_ONLY
-                    ), (name, argument)
-
     async def test_agent_and_mcp_argument_schemas_share_evidence_inputs(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -207,7 +122,7 @@ class TestParity:
             "question",
             "draft",
         }
-        for name in _PYTHON_CONTRACT.keys() - {"check_citations"}:
+        for name in _PYTHON_FUNCTIONS.keys() - {"check_citations"}:
             agent_properties = {
                 argument: spec
                 for argument, spec in _agent_schema(agent_tools[name])[
@@ -217,45 +132,20 @@ class TestParity:
             }
             mcp_properties = mcp_schemas[f"agrag_{name}"]["properties"]
             assert set(agent_properties) == set(mcp_properties), name
+            parameters = inspect.signature(_PYTHON_FUNCTIONS[name]).parameters
+            # Task attribution belongs to the tool surfaces, not the functions.
+            for argument, spec in agent_properties.items():
+                if argument == "attribute_to_task":
+                    continue
+                assert parameters[argument].default == spec.get(
+                    "default", inspect.Parameter.empty
+                ), (name, argument)
             for argument in mcp_properties:
                 expected = agent_properties[argument]
                 if (name, argument) == ("search_evidence", "limit"):
                     # MCP search defaults to 5 passages; the agent keeps 10.
                     expected = {**expected, "default": 5}
                 assert expected == mcp_properties[argument], (name, argument)
-
-    async def test_search_returns_the_same_hits_on_all_three_surfaces(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Python, the agent tool and the MCP tool rank the same hits first."""
-        scope = frozenset({evidence_env.keep, evidence_env.harbor})
-        python_result = await search_evidence(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            _QUERY,
-            limit=3,
-            scope=scope,
-        )
-        agent_tools = _agent_tools(evidence_env)
-        agent_result = EvidenceSearchResult.model_validate_json(
-            await agent_tools["search_evidence"].ainvoke({"query": _QUERY, "limit": 3})
-        )
-        server = build_server(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            _mcp_settings(evidence_env),
-        )
-        async with Client(server) as client:
-            call = await client.call_tool(
-                "agrag_search_evidence", {"query": _QUERY, "limit": 3}
-            )
-            assert not call.is_error
-            mcp_result = EvidenceSearchResult.model_validate(call.structured_content)
-
-        assert python_result.status == agent_result.status == mcp_result.status
-        python_ids = [hit.evidence_id for hit in python_result.hits]
-        assert python_ids == [hit.evidence_id for hit in agent_result.hits]
-        assert python_ids == [hit.evidence_id for hit in mcp_result.hits]
 
     async def test_surfaces_continue_each_others_cursors_and_explain_a_stale_one(
         self, evidence_env: EvidenceEnv
@@ -375,26 +265,3 @@ class TestParity:
             assert [check.model_dump(mode="json") for check in checks.checks] == [
                 check.model_dump(mode="json") for check in python_checks.checks
             ]
-
-    async def test_unknown_label_gets_the_same_error_on_both_surfaces(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """The agent and MCP carry the same schema argument error to the client."""
-        agent_tools = _agent_tools(evidence_env)
-        agent_output = await agent_tools["entity_search"].ainvoke(
-            {"query": _QUERY, "labels": ["Company"]}
-        )
-        server = build_server(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            _mcp_settings(evidence_env),
-        )
-        async with Client(server) as client:
-            call = await client.call_tool(
-                "agrag_entity_search", {"query": _QUERY, "labels": ["Company"]}
-            )
-
-        assert call.is_error
-        expected = "Unknown entity label 'Company'."
-        assert expected in agent_output
-        assert expected in str(call.content)

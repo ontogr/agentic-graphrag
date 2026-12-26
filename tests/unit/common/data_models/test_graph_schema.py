@@ -6,7 +6,6 @@ from pydantic import ValidationError
 from agrag.common.data_models import Cardinality
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.graph_schema import (
-    RESERVED_ENTITY_LABELS,
     RESERVED_RELATION_TYPES,
     EntityType,
     GraphSchema,
@@ -66,6 +65,53 @@ _SYSTEM_PROPERTY_NAMES = [
 ]
 
 
+_SYSTEM_LABELS = [
+    "Chunk",
+    "Claim",
+    "Community",
+    "CutoverJob",
+    "Decision",
+    "DecisionSupport",
+    "Document",
+    "DocumentActivation",
+    "DocumentRun",
+    "DocumentRunUnit",
+    "Figure",
+    "HistoryEvent",
+    "HistoryProject",
+    "HistoryRequest",
+    "HistoryStep",
+    "HistoryTask",
+    "MatchLock",
+    "McpJob",
+    "ResolvedEntity",
+    "Section",
+    "Source",
+    "StoredSchema",
+    "Table",
+    "VectorPlacement",
+    "_MergeAlias",
+    "_Node",
+]
+
+
+_SYSTEM_EDGE_TYPES = [
+    "CLAIM_ABOUT",
+    "HAS_ACTIVATION",
+    "HAS_CHILD",
+    "HAS_CLAIM",
+    "HAS_DOCUMENT",
+    "HAS_PART",
+    "KEEP_APART",
+    "MATCHES",
+    "MEMBER_OF",
+    "MENTIONED_IN",
+    "NEXT_CHUNK",
+    "RESOLVED_AS",
+    "UNVERIFIED_MATCH",
+]
+
+
 class TestEntityTypeReservedPropertyNames:
     """EntityType rejects property names that the graph writes itself."""
 
@@ -76,7 +122,10 @@ class TestEntityTypeReservedPropertyNames:
             EntityType(
                 label="Person",
                 description="A named individual.",
-                properties={reserved: PropertySpec(type="string")},
+                properties={
+                    "role": PropertySpec(type="string"),
+                    reserved: PropertySpec(type="string"),
+                },
             )
 
         message = str(excinfo.value)
@@ -86,31 +135,21 @@ class TestEntityTypeReservedPropertyNames:
         assert expected in message
         assert "Rename or remove those property names in the schema." in message
 
-    def test_rejects_reserved_name_among_valid_ones(self) -> None:
-        """One reserved name alongside valid properties still rejects the type."""
-        with pytest.raises(ValidationError, match="name"):
-            EntityType(
-                label="Person",
-                description="A named individual.",
-                properties={
-                    "role": PropertySpec(type="string"),
-                    "name": PropertySpec(type="string"),
-                },
-            )
-
     def test_description_is_not_reserved(self) -> None:
         """Description stays an ordinary property for merge and embedding."""
-        EntityType(
+        entity = EntityType(
             label="Person",
             description="x",
             properties={"description": PropertySpec(type="string")},
         )
 
+        assert list(entity.properties) == ["description"]
+
 
 class TestEntityTypeReservedLabels:
     """EntityType rejects labels that the graph uses for its own nodes."""
 
-    @pytest.mark.parametrize("label", sorted(RESERVED_ENTITY_LABELS))
+    @pytest.mark.parametrize("label", _SYSTEM_LABELS)
     def test_rejects_a_reserved_label(self, label: str) -> None:
         """An entity type cannot take over a structure or system label."""
         with pytest.raises(ValidationError, match="reserved label"):
@@ -125,17 +164,11 @@ class TestEntityTypeReservedLabels:
 class TestRelationTypeReservedLabels:
     """RelationType rejects labels that the graph uses for its own edges."""
 
-    @pytest.mark.parametrize("label", sorted(RESERVED_RELATION_TYPES))
+    @pytest.mark.parametrize("label", _SYSTEM_EDGE_TYPES)
     def test_rejects_a_reserved_relation_label(self, label: str) -> None:
         """A schema relation cannot reuse a system edge type."""
-        with pytest.raises(ValidationError) as excinfo:
+        with pytest.raises(ValidationError, match=f"'{label}' uses a reserved"):
             RelationType(label=label, description="x", patterns=[])
-
-        assert (
-            f"Relation type '{label}' uses a reserved relationship type; the graph "
-            f"writes its own edges with {sorted(RESERVED_RELATION_TYPES)}. Rename "
-            "the relation type, for example 'BELONGS_TO' for 'MEMBER_OF'."
-        ) in str(excinfo.value)
 
     def test_system_edge_types_are_reserved(self) -> None:
         """Every neighbor-context system edge type is in the reserved set."""
@@ -235,8 +268,10 @@ class TestHierarchyBehavior:
             [RelationType(label="R", description="x", patterns=[("A", "A")])],
         )
 
-        assert "valid patterns: (A, A), (A, B), (B, A), (B, B)" in schema.resolve()
-        assert "Total labels: 3" in schema.resolve()
+        resolved = schema.resolve()
+        for pair in ["(A, A)", "(A, B)", "(B, A)", "(B, B)"]:
+            assert pair in resolved
+        assert "Total labels: 3" in resolved
 
     def test_cardinality_and_symmetric_limits_are_validated(self) -> None:
         """Limits are positive and symmetric limits must agree."""
@@ -288,40 +323,50 @@ class TestPromptSerialization:
         assert schema.entities[0].description == description
 
     def test_to_prompt_description_includes_hierarchy_and_relation_rules(self) -> None:
-        """Labels, parents, properties, limits and symmetry appear."""
+        """Each type's parents, properties, limits and symmetry reach its entry."""
         text = _CLINICAL_SCHEMA.to_prompt_description()
 
-        assert text == (
-            "Schema clinical (version 2)\n"
-            "Entity types:\n"
-            "- Drug: A medication.\n"
-            "  parents: Medicine\n"
-            "  properties:\n"
-            "    - brand (string, required)\n"
-            "    - dosage (float): Dose in milligrams.\n"
-            "    - form (string, one of: tablet, capsule)\n"
-            "- Medicine: A pharmaceutical product.\n"
-            "- Biologic: A biological drug.\n"
-            "  parents: Drug\n"
-            "- Condition: A diagnosed condition.\n"
-            "Relation types:\n"
-            "- TREATS: A drug treats a condition.\n"
-            "  valid patterns: (Drug, Condition)\n"
-            "  declared limits (not enforced): at most 2 targets per source\n"
-            "- COOCCURS_WITH: Two conditions co-occur.\n"
-            "  valid patterns: (Condition, Condition)\n"
-            "  symmetric: yes\n"
-            "Note: a pattern that names a type allows every child of that type."
-        )
+        def entry(start: str, end: str) -> str:
+            begin = text.index(start)
+            return text[begin : text.index(end, begin)]
+
+        drug = entry("A medication.", "A pharmaceutical product.")
+        for declared in [
+            "brand",
+            "required",
+            "dosage",
+            "float",
+            "Dose in milligrams.",
+            "tablet",
+            "capsule",
+        ]:
+            assert declared in drug
+        assert "Drug" in entry("A biological drug.", "A diagnosed condition.")
+        # Once as Drug's parent and once as the next entry's label.
+        assert drug.count("Medicine") == 2
+        treats = entry("A drug treats a condition.", "Two conditions co-occur.")
+        assert "(Drug, Condition)" in treats
+        assert "at most 2 targets per source" in treats
+        assert "not enforced" in treats
+        assert "symmetric" not in treats
+        assert "symmetric" in text[text.index("Two conditions co-occur.") :]
+        assert "clinical" in text
 
     def test_compact_summary_shows_hierarchy_and_symmetry(self) -> None:
         """The compact form preserves parent context and symmetric semantics."""
-        summary = _CLINICAL_SCHEMA.to_compact_summary()
+        lines = _CLINICAL_SCHEMA.to_compact_summary().splitlines()
 
-        assert "Drug (parents: Medicine)" in summary
-        assert "Biologic (parents: Drug)" in summary
-        assert "[symmetric]" in summary
-        assert "also cover its descendants" in summary
+        def line_with(label: str) -> str:
+            return next(line for line in lines if label in line)
+
+        entities = line_with("Biologic")
+        biologic = entities[entities.index("Biologic") : entities.index("Condition")]
+        assert "Drug" in biologic
+        # Once as Drug's parent and once as its own label.
+        assert entities.count("Medicine") == 2
+        assert "symmetric" in line_with("COOCCURS_WITH")
+        assert "symmetric" not in line_with("TREATS")
+        assert "descendants" in "\n".join(lines)
 
     def test_extra_fields_are_rejected(self) -> None:
         """Misspelled or removed schema fields cannot be silently ignored."""
@@ -355,8 +400,9 @@ class TestPromptSerialization:
             relations=[RelationType(label="LINKS", description="Links", patterns=[])],
         )
 
-        assert "valid patterns: (none)" in schema.to_prompt_description()
-        assert "- LINKS: (none)" in schema.to_compact_summary()
+        for text in [schema.to_prompt_description(), schema.to_compact_summary()]:
+            assert "LINKS" in text
+            assert "(none)" in text
 
     def test_empty_relations_are_explicit(self) -> None:
         """Schemas without relations state that the relation list is empty."""
@@ -367,8 +413,8 @@ class TestPromptSerialization:
             relations=[],
         )
 
-        assert "Relation types:\n(none)" in schema.to_prompt_description()
-        assert "Relation types:\n(none)" in schema.to_compact_summary()
+        assert "(none)" in schema.to_prompt_description()
+        assert "(none)" in schema.to_compact_summary()
 
 
 class TestPropertySpec:

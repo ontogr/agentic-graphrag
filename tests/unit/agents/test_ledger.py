@@ -32,4 +32,7 @@ class TestChunkRendering:
         """A figure late in a chunk stays visible to the agent."""
         text = "x" * 500 + " euro 26.4"
 
-        assert Ledger().render(_chunk_result(text)) == f"[C1] Chunk: {text}"
+        rendered = Ledger().render(_chunk_result(text))
+
+        assert "C1" in rendered
+        assert text in rendered

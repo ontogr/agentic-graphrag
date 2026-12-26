@@ -108,19 +108,23 @@ class TestChatLoader:
         assert doc.sections == []
 
     @pytest.mark.parametrize(
-        "raw",
+        ("raw", "extension"),
         [
-            "not json\n",
-            _jsonl({"role": "user"}),
-            _jsonl({"role": "user", "content": 5}),
-            _jsonl({"content": "a"}),
-            _jsonl({"role": "", "content": "a"}),
-            _jsonl(["role", "content"]),
-            _jsonl(
-                {"role": "user", "content": "a", "id": 1},
-                {"role": "user", "content": "b", "id": 1},
-            ),
-        ],
+            (raw, ".jsonl")
+            for raw in [
+                "not json\n",
+                _jsonl({"role": "user"}),
+                _jsonl({"role": "user", "content": 5}),
+                _jsonl({"content": "a"}),
+                _jsonl({"role": "", "content": "a"}),
+                _jsonl(["role", "content"]),
+                _jsonl(
+                    {"role": "user", "content": "a", "id": 1},
+                    {"role": "user", "content": "b", "id": 1},
+                ),
+            ]
+        ]
+        + [('{"role": "user", "content": "a"}', ".json")],
         ids=[
             "not-json",
             "no-content",
@@ -129,14 +133,10 @@ class TestChatLoader:
             "empty-role",
             "not-an-object",
             "duplicate-id",
+            "json-not-an-array",
         ],
     )
-    def test_rejects_malformed_messages(self, raw: str) -> None:
-        """A bad line raises the record error the other readers raise."""
+    def test_rejects_malformed_messages(self, raw: str, extension: str) -> None:
+        """A bad message raises the record error the other readers raise."""
         with pytest.raises(MalformedRecordError):
-            _load(raw)
-
-    def test_rejects_a_json_object_that_is_not_an_array(self) -> None:
-        """A .json file must hold an array of messages."""
-        with pytest.raises(MalformedRecordError):
-            _load('{"role": "user", "content": "a"}', extension=".json")
+            _load(raw, extension=extension)

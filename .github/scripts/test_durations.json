@@ -73,14 +73,6 @@
           "seconds": 0.009,
           "tests": 2
         },
-        "tests.integration.agents.mcp_server.test_graph_owner.TestSharedOwner": {
-          "seconds": 0.006,
-          "tests": 1
-        },
-        "tests.integration.agents.mcp_server.test_graph_owner.TestStdioRefusal": {
-          "seconds": 0.538,
-          "tests": 1
-        },
         "tests.integration.agents.mcp_server.test_graph_owner.TestWaitingJobs": {
           "seconds": 0.023,
           "tests": 5
@@ -96,10 +88,6 @@
         "tests.integration.agents.mcp_server.test_jobs.TestJobLeases": {
           "seconds": 10.865,
           "tests": 3
-        },
-        "tests.integration.agents.mcp_server.test_jobs.TestJobResults": {
-          "seconds": 4.53,
-          "tests": 1
         },
         "tests.integration.agents.mcp_server.test_jobs.TestJobScope": {
           "seconds": 6.758,
@@ -120,10 +108,6 @@
         "tests.integration.agents.mcp_server.test_schema_preview.TestMcpSchemaPreview": {
           "seconds": 14.96,
           "tests": 3
-        },
-        "tests.integration.agents.mcp_server.test_scoped_candidates.TestMcpScopedCandidates": {
-          "seconds": 26.414,
-          "tests": 5
         },
         "tests.integration.agents.mcp_server.test_server.TestCancellation": {
           "seconds": 0.001,
@@ -229,10 +213,6 @@
           "seconds": 14.301,
           "tests": 2
         },
-        "tests.integration.agents.test_agent_integration.TestLedgerIntegration": {
-          "seconds": 0.012,
-          "tests": 4
-        },
         "tests.integration.agents.test_agent_resume_integration.TestAgentResumeIntegration": {
           "seconds": 25.594,
           "tests": 6
@@ -293,10 +273,6 @@
           "seconds": 0.473,
           "tests": 7
         },
-        "tests.integration.retrieval.evidence.test_cached_embedder.TestCachedEmbedderInSearch": {
-          "seconds": 8.535,
-          "tests": 1
-        },
         "tests.integration.retrieval.evidence.test_entities.TestExplore": {
           "seconds": 42.075,
           "tests": 10
@@ -316,10 +292,6 @@
         "tests.integration.retrieval.evidence.test_fetch.TestExactFetch": {
           "seconds": 23.534,
           "tests": 7
-        },
-        "tests.integration.retrieval.evidence.test_fetch.TestFetchScopeAndLimits": {
-          "seconds": 16.798,
-          "tests": 5
         },
         "tests.integration.retrieval.evidence.test_fetch.TestHeadedChunkSpans": {
           "seconds": 14.72,
@@ -387,10 +359,6 @@
           "seconds": 19.511,
           "tests": 4
         },
-        "tests.integration.retrieval.evidence.test_search.TestHistory": {
-          "seconds": 4.972,
-          "tests": 1
-        },
         "tests.integration.retrieval.evidence.test_search.TestHybridSearch": {
           "seconds": 4.79,
           "tests": 1
@@ -441,10 +409,6 @@
       "total_seconds": 549.689,
       "tests": 287,
       "classes": {
-        "tests.integration.cypher.test_builder_equivalence_candidates.TestCandidateBuilderEquivalence": {
-          "seconds": 0.01,
-          "tests": 10
-        },
         "tests.integration.cypher.test_entities_history_builders.TestEntitiesHistoryBuilders": {
           "seconds": 0.006,
           "tests": 6
@@ -456,14 +420,6 @@
         "tests.integration.cypher.test_communities_for_entities_overlap_integration.TestCommunitiesForEntitiesOverlapIntegration": {
           "seconds": 2.563,
           "tests": 1
-        },
-        "tests.integration.cypher.test_cutover_lease_ms.TestCutoverLeaseMillis": {
-          "seconds": 0.004,
-          "tests": 4
-        },
-        "tests.integration.cypher.test_cutover_lease_ms.TestLegacyLeaseQueriesAgree": {
-          "seconds": 0.003,
-          "tests": 2
         },
         "tests.integration.cypher.test_delete_communities_batch_integration.TestDeleteCommunitiesBatchIntegration": {
           "seconds": 0.838,
@@ -517,10 +473,6 @@
           "seconds": 4.098,
           "tests": 2
         },
-        "tests.integration.graphdb.history.test_resume.TestResumeAfterInterruption": {
-          "seconds": 0.871,
-          "tests": 1
-        },
         "tests.integration.graphdb.history.test_retention.TestHistoryRetention": {
           "seconds": 38.939,
           "tests": 17
@@ -532,34 +484,6 @@
         "tests.integration.graphdb.history.test_steps.TestTaskView": {
           "seconds": 14.842,
           "tests": 9
-        },
-        "tests.integration.graphdb.test_candidate_record": {
-          "seconds": 0.027,
-          "tests": 5
-        },
-        "tests.integration.graphdb.test_candidate_review.TestCandidateReview": {
-          "seconds": 49.456,
-          "tests": 18
-        },
-        "tests.integration.graphdb.test_candidate_review.TestRenamedRelationReview": {
-          "seconds": 1.014,
-          "tests": 1
-        },
-        "tests.integration.graphdb.test_candidate_search.TestSearchCandidates": {
-          "seconds": 1.245,
-          "tests": 1
-        },
-        "tests.integration.graphdb.test_candidate_store_writes": {
-          "seconds": 2.315,
-          "tests": 3
-        },
-        "tests.integration.graphdb.test_candidate_visibility.TestCandidateVisibility": {
-          "seconds": 1.294,
-          "tests": 1
-        },
-        "tests.integration.graphdb.test_candidates.TestCandidateStore": {
-          "seconds": 3.549,
-          "tests": 4
         },
         "tests.integration.graphdb.test_entities.TestLoadEntitiesIntegration": {
           "seconds": 1.27,
@@ -617,10 +541,6 @@
           "seconds": 14.757,
           "tests": 18
         },
-        "tests.integration.retrieval.test_has_part_filtering.TestHasPartFiltering": {
-          "seconds": 9.674,
-          "tests": 2
-        },
         "tests.integration.retrieval.test_vector_search_integration.TestVectorSearchGraphStorePath": {
           "seconds": 4.111,
           "tests": 5
@@ -637,10 +557,6 @@
         },
         "tests.integration.ingestion.test_ancestor_labels_integration.TestApplyMergeAncestorLabelsIntegration": {
           "seconds": 1.156,
-          "tests": 1
-        },
-        "tests.integration.ingestion.test_candidate_conversion.TestCandidateConversionIntegration": {
-          "seconds": 1.488,
           "tests": 1
         },
         "tests.integration.ingestion.test_chunk_content_hash.TestChunkContentHash": {
@@ -662,10 +578,6 @@
         "tests.integration.ingestion.test_community_detection_integration.TestCommunityDetectionIntegration": {
           "seconds": 29.863,
           "tests": 18
-        },
-        "tests.integration.ingestion.test_community_detection_integration.TestCommunityReportConfiguration": {
-          "seconds": 0.08,
-          "tests": 2
         },
         "tests.integration.ingestion.test_concurrent_adds.TestConcurrentAdds": {
           "seconds": 88.778,
@@ -779,10 +691,6 @@
           "seconds": 27.597,
           "tests": 1
         },
-        "tests.integration.ingestion.test_merge_integration.TestApplyMergeAliasConflictIntegration": {
-          "seconds": 1.188,
-          "tests": 1
-        },
         "tests.integration.ingestion.test_merge_integration.TestRelationProvenanceIntegration": {
           "seconds": 1.6,
           "tests": 2
@@ -803,25 +711,9 @@
           "seconds": 78.925,
           "tests": 10
         },
-        "tests.integration.ingestion.test_resolve_integration.TestFetchPersistedNeighborsIntegration": {
-          "seconds": 0.915,
-          "tests": 1
-        },
-        "tests.integration.ingestion.test_resolve_integration.TestFuzzyMatchIntegration": {
-          "seconds": 0.011,
-          "tests": 2
-        },
-        "tests.integration.ingestion.test_resolve_integration.TestResolverIntegration": {
-          "seconds": 0.009,
-          "tests": 1
-        },
         "tests.integration.ingestion.test_resolved_entities_integration.TestMatchRebuildIntegration": {
           "seconds": 11.057,
           "tests": 9
-        },
-        "tests.integration.ingestion.test_resolved_entities_integration.TestMergeStageRejections": {
-          "seconds": 1.065,
-          "tests": 1
         },
         "tests.integration.ingestion.test_schema_change_update.TestSchemaChangeUpdate": {
           "seconds": 96.086,
@@ -937,14 +829,6 @@
           "seconds": 0.014,
           "tests": 2
         },
-        "tests.integration.agents.mcp_server.test_graph_owner.TestSharedOwner": {
-          "seconds": 0.013,
-          "tests": 1
-        },
-        "tests.integration.agents.mcp_server.test_graph_owner.TestStdioRefusal": {
-          "seconds": 0.809,
-          "tests": 1
-        },
         "tests.integration.agents.mcp_server.test_graph_owner.TestWaitingJobs": {
           "seconds": 0.025,
           "tests": 5
@@ -960,10 +844,6 @@
         "tests.integration.agents.mcp_server.test_jobs.TestJobLeases": {
           "seconds": 201.105,
           "tests": 3
-        },
-        "tests.integration.agents.mcp_server.test_jobs.TestJobResults": {
-          "seconds": 66.969,
-          "tests": 1
         },
         "tests.integration.agents.mcp_server.test_jobs.TestJobScope": {
           "seconds": 133.628,
@@ -984,10 +864,6 @@
         "tests.integration.agents.mcp_server.test_schema_preview.TestMcpSchemaPreview": {
           "seconds": 199.727,
           "tests": 3
-        },
-        "tests.integration.agents.mcp_server.test_scoped_candidates.TestMcpScopedCandidates": {
-          "seconds": 339.14,
-          "tests": 5
         },
         "tests.integration.agents.mcp_server.test_server.TestCancellation": {
           "seconds": 44.396,
@@ -1093,10 +969,6 @@
           "seconds": 79.617,
           "tests": 2
         },
-        "tests.integration.agents.test_agent_integration.TestLedgerIntegration": {
-          "seconds": 0.015,
-          "tests": 4
-        },
         "tests.integration.agents.test_agent_resume_integration.TestAgentResumeIntegration": {
           "seconds": 302.778,
           "tests": 6
@@ -1171,10 +1043,6 @@
       "total_seconds": 2489.358,
       "tests": 68,
       "classes": {
-        "tests.integration.cypher.test_builder_equivalence_candidates.TestCandidateBuilderEquivalence": {
-          "seconds": 362.29,
-          "tests": 10
-        },
         "tests.integration.cypher.test_entities_history_builders.TestEntitiesHistoryBuilders": {
           "seconds": 242.953,
           "tests": 6
@@ -1186,14 +1054,6 @@
         "tests.integration.cypher.test_communities_for_entities_overlap_integration.TestCommunitiesForEntitiesOverlapIntegration": {
           "seconds": 50.646,
           "tests": 1
-        },
-        "tests.integration.cypher.test_cutover_lease_ms.TestCutoverLeaseMillis": {
-          "seconds": 126.585,
-          "tests": 4
-        },
-        "tests.integration.cypher.test_cutover_lease_ms.TestLegacyLeaseQueriesAgree": {
-          "seconds": 73.473,
-          "tests": 2
         },
         "tests.integration.cypher.test_delete_communities_batch_integration.TestDeleteCommunitiesBatchIntegration": {
           "seconds": 41.444,
@@ -1211,10 +1071,6 @@
           "seconds": 35.734,
           "tests": 1
         },
-        "tests.integration.retrieval.test_has_part_filtering.TestHasPartFiltering": {
-          "seconds": 136.178,
-          "tests": 2
-        },
         "tests.integration.retrieval.test_vector_search_integration.TestVectorSearchGraphStorePath": {
           "seconds": 130.602,
           "tests": 5
@@ -1228,10 +1084,6 @@
         "tests.integration.retrieval.evidence.test_cached_embedder.TestCachedEmbedder": {
           "seconds": 0.329,
           "tests": 7
-        },
-        "tests.integration.retrieval.evidence.test_cached_embedder.TestCachedEmbedderInSearch": {
-          "seconds": 57.065,
-          "tests": 1
         },
         "tests.integration.retrieval.evidence.test_entities.TestExplore": {
           "seconds": 595.314,
@@ -1252,10 +1104,6 @@
         "tests.integration.retrieval.evidence.test_fetch.TestExactFetch": {
           "seconds": 376.16,
           "tests": 7
-        },
-        "tests.integration.retrieval.evidence.test_fetch.TestFetchScopeAndLimits": {
-          "seconds": 256.343,
-          "tests": 5
         },
         "tests.integration.retrieval.evidence.test_fetch.TestHeadedChunkSpans": {
           "seconds": 224.773,
@@ -1322,10 +1170,6 @@
         "tests.integration.retrieval.evidence.test_search.TestHeadingPaths": {
           "seconds": 67.534,
           "tests": 4
-        },
-        "tests.integration.retrieval.evidence.test_search.TestHistory": {
-          "seconds": 9.708,
-          "tests": 1
         },
         "tests.integration.retrieval.evidence.test_search.TestHybridSearch": {
           "seconds": 10.81,
@@ -1413,10 +1257,6 @@
           "seconds": 100.859,
           "tests": 2
         },
-        "tests.integration.graphdb.history.test_resume.TestResumeAfterInterruption": {
-          "seconds": 53.403,
-          "tests": 1
-        },
         "tests.integration.graphdb.history.test_retention.TestHistoryRetention": {
           "seconds": 839.746,
           "tests": 17
@@ -1428,34 +1268,6 @@
         "tests.integration.graphdb.history.test_steps.TestTaskView": {
           "seconds": 482.856,
           "tests": 9
-        },
-        "tests.integration.graphdb.test_candidate_record": {
-          "seconds": 0.05,
-          "tests": 5
-        },
-        "tests.integration.graphdb.test_candidate_review.TestCandidateReview": {
-          "seconds": 951.951,
-          "tests": 18
-        },
-        "tests.integration.graphdb.test_candidate_review.TestRenamedRelationReview": {
-          "seconds": 50.839,
-          "tests": 1
-        },
-        "tests.integration.graphdb.test_candidate_search.TestSearchCandidates": {
-          "seconds": 52.0,
-          "tests": 1
-        },
-        "tests.integration.graphdb.test_candidate_store_writes": {
-          "seconds": 119.57,
-          "tests": 3
-        },
-        "tests.integration.graphdb.test_candidate_visibility.TestCandidateVisibility": {
-          "seconds": 59.422,
-          "tests": 1
-        },
-        "tests.integration.graphdb.test_candidates.TestCandidateStore": {
-          "seconds": 196.328,
-          "tests": 4
         },
         "tests.integration.graphdb.test_entities.TestLoadEntitiesIntegration": {
           "seconds": 79.558,
@@ -1525,10 +1337,6 @@
         },
         "tests.integration.ingestion.test_ancestor_labels_integration.TestApplyMergeAncestorLabelsIntegration": {
           "seconds": 42.15,
-          "tests": 1
-        },
-        "tests.integration.ingestion.test_candidate_conversion.TestCandidateConversionIntegration": {
-          "seconds": 56.057,
           "tests": 1
         },
         "tests.integration.ingestion.test_chunk_content_hash.TestChunkContentHash": {
@@ -1631,10 +1439,6 @@
           "seconds": 152.501,
           "tests": 1
         },
-        "tests.integration.ingestion.test_merge_integration.TestApplyMergeAliasConflictIntegration": {
-          "seconds": 43.551,
-          "tests": 1
-        },
         "tests.integration.ingestion.test_merge_integration.TestRelationProvenanceIntegration": {
           "seconds": 85.702,
           "tests": 2
@@ -1655,25 +1459,9 @@
           "seconds": 642.846,
           "tests": 10
         },
-        "tests.integration.ingestion.test_resolve_integration.TestFetchPersistedNeighborsIntegration": {
-          "seconds": 45.495,
-          "tests": 1
-        },
-        "tests.integration.ingestion.test_resolve_integration.TestFuzzyMatchIntegration": {
-          "seconds": 0.024,
-          "tests": 2
-        },
-        "tests.integration.ingestion.test_resolve_integration.TestResolverIntegration": {
-          "seconds": 0.007,
-          "tests": 1
-        },
         "tests.integration.ingestion.test_resolved_entities_integration.TestMatchRebuildIntegration": {
           "seconds": 457.74,
           "tests": 9
-        },
-        "tests.integration.ingestion.test_resolved_entities_integration.TestMergeStageRejections": {
-          "seconds": 36.641,
-          "tests": 1
         },
         "tests.integration.ingestion.test_schema_change_update.TestSchemaChangeUpdate": {
           "seconds": 1519.316,
@@ -1693,10 +1481,6 @@
           "seconds": 35.423,
           "tests": 4
         },
-        "tests.integration.embedding.test_embedder_tracing.TestEmbedderTracing": {
-          "seconds": 14.961,
-          "tests": 1
-        },
         "tests.integration.embedding.test_model_readiness.TestEmbeddingModelState": {
           "seconds": 0.031,
           "tests": 2
@@ -1712,10 +1496,6 @@
         "tests.integration.ingestion.test_community_detection_integration.TestCommunityDetectionIntegration": {
           "seconds": 641.474,
           "tests": 18
-        },
-        "tests.integration.ingestion.test_community_detection_integration.TestCommunityReportConfiguration": {
-          "seconds": 0.021,
-          "tests": 2
         },
         "tests.integration.ingestion.test_concurrent_adds.TestConcurrentAdds": {
           "seconds": 646.018,
@@ -1761,17 +1541,9 @@
           "seconds": 2.584,
           "tests": 1
         },
-        "tests.integration.llm.test_llm_span_contract.TestMerge": {
-          "seconds": 1.029,
-          "tests": 2
-        },
         "tests.integration.llm.test_llm_span_contract.TestNoSecretsInSpans": {
           "seconds": 1.137,
           "tests": 3
-        },
-        "tests.integration.llm.test_llm_span_contract.TestResolution": {
-          "seconds": 0.524,
-          "tests": 1
         },
         "tests.integration.llm.test_llm_span_nesting.TestFallback": {
           "seconds": 1.441,
@@ -1788,10 +1560,6 @@
         "tests.integration.llm.test_llm_span_nesting.TestRetries": {
           "seconds": 2.225,
           "tests": 4
-        },
-        "tests.integration.llm.test_llm_span_nesting.TestThreadWithCopiedContext": {
-          "seconds": 0.534,
-          "tests": 1
         },
         "tests.integration.llm.test_offline_environment": {
           "seconds": 4.175,
@@ -2009,10 +1777,6 @@
       "total_seconds": 1764.593,
       "tests": 39,
       "classes": {
-        "tests.integration.e2e.test_candidates_e2e.TestCandidatesE2E": {
-          "seconds": 638.58,
-          "tests": 20
-        },
         "tests.integration.e2e.test_corpus_ingestion_e2e": {
           "seconds": 206.956,
           "tests": 4
@@ -2020,10 +1784,6 @@
         "tests.integration.e2e.test_document_lifecycle_e2e.TestDocumentLifecycleE2E": {
           "seconds": 379.215,
           "tests": 7
-        },
-        "tests.integration.e2e.test_resolution_merge_e2e.TestKnownDefects": {
-          "seconds": 138.948,
-          "tests": 2
         },
         "tests.integration.e2e.test_resolution_merge_e2e.TestResolutionMerge": {
           "seconds": 302.481,

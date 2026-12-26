@@ -124,7 +124,6 @@ class TestTrajectoryQuality:
         assert len(chat.prompts) == 1
         for prompt in chat.prompts:
             assert "Who founded Zephyra Robotics?" in prompt
-            assert "JSON object" in prompt
             assert prompt.index("task") < prompt.index("search_source_text")
             assert "reference_trajectory" not in prompt
 

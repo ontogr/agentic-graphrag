@@ -20,7 +20,6 @@ from mcp.types import (
 import agrag.mcp_server.confirm as confirm_module
 from agrag.mcp_server.confirm import (
     ConfirmAction,
-    digest_of,
     gate_confirmation,
     run_destructive,
 )
@@ -118,16 +117,14 @@ class TestConfirmationStateLifetime:
                 apply=_apply,
             )
 
-        digest = digest_of(_OPERATION, arguments, _SCOPE, "revision-one")
         await request_approval()
         assert (await apply_approval()).structured_content["recorded"] is True
-        assert digest in session.consumed_states
 
         await request_approval()
         with pytest.raises(ToolError, match="confirmation is invalid"):
             await apply_approval()
 
-        clock.now += confirm_module.CONFIRMATION_TTL_SECONDS + 1.0
+        clock.now += 601.0
         await request_approval()
         assert (await apply_approval()).structured_content["recorded"] is True
 

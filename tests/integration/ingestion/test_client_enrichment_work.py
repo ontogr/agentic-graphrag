@@ -20,7 +20,6 @@ from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
-from agrag.ingestion import match_questions as match_questions_module
 from agrag.ingestion import name_groups as name_groups_module
 from agrag.ingestion.client_work.communities import (
     apply_community_report,
@@ -387,7 +386,7 @@ class TestClientEnrichmentWork:
             original_transaction = store.run_in_transaction
 
             async def pause_close(work: Any) -> Any:
-                if work.__name__ == "close_alone":
+                if not reached.is_set():
                     reached.set()
                     await release.wait()
                 return await original_transaction(work)
@@ -447,7 +446,7 @@ class TestClientEnrichmentWork:
                 return await original_match_write(*args, **kwargs)
 
             async def pause_close(work: Any) -> Any:
-                if work.__name__ == "close_alone":
+                if not entered_write.is_set():
                     entered_write.set()
                     await release_write.wait()
                 return await original_transaction(work)
@@ -845,65 +844,6 @@ class TestClientEnrichmentWork:
             await vector_store.delete_collection(VectorKind.RESOLVED_ENTITY)
             await vector_store.close()
 
-    async def test_applied_report_reaches_the_external_vector_store(self) -> None:
-        """A client report is also written to the external community vectors."""
-        store = build_test_store()
-        await store.connect()
-        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
-        await vector_store.initialize()
-        await vector_store.ensure_collection(
-            VectorKind.COMMUNITY,
-            dimensions=FAKE_EMBEDDING_DIMENSIONS,
-            distance=Distance.COSINE,
-        )
-        sync = VectorSync(
-            store=vector_store, embedder=_FixedEmbedder(), graph_store=store
-        )
-        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        schema = _schema(label)
-        member = Entity(id=uuid4(), label=label, name="Ada")
-        community = Community(
-            id=uuid4(),
-            title="",
-            summary="",
-            rating=0.0,
-            rating_explanation="",
-            member_ids=[member.id],
-            internal_weight=7.0,
-            report_source="pending",
-            embedding=[0.9] * FAKE_EMBEDDING_DIMENSIONS,
-        )
-        try:
-            await store.upsert_nodes(label, [member.to_node_record()])
-            await store.upsert_nodes(COMMUNITY_LABEL, [community.to_node_record()])
-            items = await list_pending_communities(store, limit=8, schema=schema)
-            outcome = await apply_community_report(
-                store,
-                item_id=items[0]["item_id"],
-                content_version=items[0]["content_version"],
-                output={
-                    "title": "A new report",
-                    "summary": "Ada works here",
-                    "rating": 5.0,
-                    "rating_explanation": "small group",
-                    "findings": [],
-                },
-                embedder=_FixedEmbedder(),
-                schema=schema,
-                vector_sync=sync,
-            )
-            assert outcome["status"] == "applied"
-            hits = await vector_store.search(
-                VectorKind.COMMUNITY, [0.25] * FAKE_EMBEDDING_DIMENSIONS, limit=10
-            )
-            assert community.id in [hit.id for hit in hits]
-        finally:
-            await vector_store.delete_collection(VectorKind.COMMUNITY)
-            await vector_store.close()
-            await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
-            await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
-            await store.close()
-
     async def test_retried_community_report_syncs_the_external_vector(self) -> None:
         """A retry after a failed vector sync repairs the external community vector."""
         store = build_test_store()
@@ -1041,20 +981,12 @@ class TestClientEnrichmentWork:
             await store.close()
 
     async def test_client_mode_add_skips_resolution_llm_during_cleanup(
-        self, monkeypatch
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Client-mode cleanup leaves ambiguous pairs for client review."""
         store = build_test_store()
         await store.connect()
-        llm_calls: list[str] = []
-
-        def _fail_if_called() -> None:
-            llm_calls.append("resolution")
-            raise RuntimeError("the server LLM must not be called in client mode")
-
-        monkeypatch.setattr(
-            match_questions_module, "load_extraction_llm_settings", _fail_if_called
-        )
+        model = configure_server_model(monkeypatch, join_first_two)
         label = validate_identifier(f"Person_{uuid4().hex[:8]}")
         run = uuid4().hex[:8]
         key = f"enrichment://{run}"
@@ -1074,7 +1006,7 @@ class TestClientEnrichmentWork:
                 ]
             )
 
-            assert llm_calls == []
+            assert model.asked == []
             pending = await _group_items(store, label)
             assert len(pending) == 1
             cards = cast(list[dict[str, object]], pending[0]["input"]["mentions"])

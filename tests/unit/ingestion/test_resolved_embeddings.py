@@ -53,15 +53,16 @@ class TestEmbedResolvedEntities:
     async def test_failed_graph_write_clears_embedding_and_marks_failed(self) -> None:
         """A failed write is reported, clears the vector, and marks it failed."""
         entity = _entity()
+        write_failures = [RuntimeError("graph store down")]
+
+        async def execute_write(*_: object, **__: object) -> list[dict[str, object]]:
+            if write_failures:
+                raise write_failures.pop()
+            return [{"id": str(entity.id), "written": True}]
+
         graph_store = SimpleNamespace(
             vector_value=lambda expression: expression,
-            execute_write=AsyncMock(
-                side_effect=[
-                    RuntimeError("graph store down"),
-                    [{"id": str(entity.id), "written": True}],
-                    [{"id": str(entity.id), "written": True}],
-                ]
-            ),
+            execute_write=execute_write,
         )
 
         failures = await embed_resolved_entities(

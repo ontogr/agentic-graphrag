@@ -28,18 +28,22 @@ class TestServices:
 
         manager.up("fake")
 
-        assert calls[0][:4] == ["docker", "compose", "-f", str(COMPOSE_FILE)]
-        assert calls[0][4:] == ["up", "-d", "--wait", "fake"]
+        (command,) = calls
+        assert command[:2] == ["docker", "compose"]
+        assert command[command.index("-f") + 1] == str(COMPOSE_FILE)
+        assert {"up", "--wait", "fake"} <= set(command)
 
     def test_stop_keeps_the_volume_and_remove_deletes_it(self):
-        """Stop keeps the volume and remove deletes it."""
+        """Stop keeps the volume, and remove deletes that of one service only."""
         manager, calls = _services()
 
         manager.stop("fake")
         manager.remove("fake")
 
-        assert calls[0][4:] == ["stop", "fake"]
-        assert calls[1][4:] == ["down", "-v", "fake"]
+        stop, remove = calls
+        assert {"stop", "fake"} <= set(stop)
+        assert not {"down", "-v", "--volumes"} & set(stop)
+        assert {"down", "-v", "fake"} <= set(remove)
 
     def test_connection_settings_use_the_loopback_address_and_the_service_port(
         self, monkeypatch

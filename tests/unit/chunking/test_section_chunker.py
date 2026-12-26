@@ -1,6 +1,7 @@
 """Tests for the section chunker: packing, splitting, merging and tables."""
 
 import hashlib
+from functools import cache
 from types import SimpleNamespace
 
 import pytest
@@ -42,7 +43,9 @@ def _span(page_no: int) -> PageSpan:
     return PageSpan(page_no=page_no, bbox=BoundingBox(x0=0, y0=0, x1=1, y1=1))
 
 
+@cache
 def _chunker(size: int = 50, min_size: int = 10) -> Chunker:
+    """Return one shared chunker per setting, so its tokenizer loads once."""
     return Chunker(size=size, min_size=min_size)
 
 
@@ -63,14 +66,17 @@ class TestSettings:
         with pytest.raises(ValueError, match=match):
             Chunker(**kwargs)
 
-    def test_default_min_size_is_a_quarter_of_the_size(self) -> None:
-        """The default min size is a quarter of the size."""
-        assert Chunker(size=100).effective_min_size == 25
-        assert Chunker(size=100).settings()["min_size"] == 25
+    @pytest.mark.parametrize(
+        ("min_size", "expected"), [(None, 25), (0, 0)], ids=["default", "zero"]
+    )
+    def test_min_size_defaults_to_a_quarter_of_the_size(
+        self, min_size: int | None, expected: int
+    ) -> None:
+        """An unset min size is a quarter of the size, and an explicit zero stays."""
+        chunker = Chunker(size=100, min_size=min_size)
 
-    def test_an_explicit_zero_min_size_is_kept(self) -> None:
-        """An explicit zero min size is kept."""
-        assert Chunker(size=100, min_size=0).effective_min_size == 0
+        assert chunker.effective_min_size == expected
+        assert chunker.settings()["min_size"] == expected
 
     def test_equal_settings_give_equal_fingerprints(self) -> None:
         """Equal settings give equal fingerprints."""
@@ -118,7 +124,7 @@ class TestSplit:
             "_recursive_splitter",
             lambda *_: _SplitterThatReturns([wrong]),
         )
-        chunker = Chunker(size=40, min_size=10)
+        chunker = _chunker(40, 10)
 
         with pytest.raises(ChunkingError, match="offsets"):
             chunker.split("ab")
@@ -137,7 +143,7 @@ class TestSplit:
         self, text: str
     ) -> None:
         """Text with no usable break is cut into pieces that each fit the budget."""
-        chunker = Chunker()
+        chunker = _chunker(400, 10)
 
         pieces = chunker.split(text, token_budget=40)
 
@@ -161,7 +167,7 @@ class TestSplit:
         self, text: str, budget: int
     ) -> None:
         """A piece of two or more characters never costs more than the budget."""
-        chunker = Chunker()
+        chunker = _chunker(400, 10)
 
         pieces = chunker.split(text, token_budget=budget)
 
@@ -178,7 +184,7 @@ class TestSplit:
             "electroencephalography",
         ]
         text = " ".join(words * 20)
-        chunker = Chunker()
+        chunker = _chunker(400, 10)
 
         pieces = chunker.split(text, token_budget=8)
 
@@ -193,7 +199,7 @@ class TestSplit:
         """Each character that costs more than the budget is its own piece."""
         text = "\U0001f9ec\U0001f9ec"
 
-        pieces = Chunker(size=1, min_size=0).split(text)
+        pieces = _chunker(1, 0).split(text)
 
         assert [piece.text for piece in pieces] == ["\U0001f9ec", "\U0001f9ec"]
 
@@ -551,11 +557,18 @@ class TestTables:
         assert isinstance(provenance, PageProvenance)
         assert provenance.page_spans == [span]
 
-    def test_split_table_groups_claim_no_pages(self) -> None:
-        """Split table groups claim no pages."""
+    def test_split_table_groups_claim_no_pages_or_lines(self) -> None:
+        """Row groups do not claim the pages or the line range of the whole table."""
         span = PageSpan(page_no=2, bbox=BoundingBox(x0=0, y0=0, x1=1, y1=1))
         rows = [["k", "v"], *[[f"row{i}", "x"] for i in range(30)]]
-        table = Unit(kind=UnitKind.TABLE, text="", rows=rows, pages=[span])
+        table = Unit(
+            kind=UnitKind.TABLE,
+            text="",
+            rows=rows,
+            pages=[span],
+            line_start=1,
+            line_end=31,
+        )
         section = DocumentSection(heading="", depth=0, units=[table])
 
         result = _chunker(size=30).chunk(sectioned_document([section]))
@@ -564,6 +577,8 @@ class TestTables:
         for chunk in result.chunks:
             assert isinstance(chunk.provenance, PageProvenance)
             assert chunk.provenance.page_spans == []
+            assert chunk.provenance.line_start is None
+            assert chunk.provenance.line_end is None
 
 
 class TestRecords:
@@ -649,17 +664,6 @@ class TestIds:
 class TestLineRanges:
     """A chunk reports line bounds only when they describe its whole text."""
 
-    def test_a_chunk_of_one_whole_unit_keeps_its_line_range(self) -> None:
-        """A unit that fits one chunk keeps its line range."""
-        unit = Unit(
-            kind=UnitKind.PARAGRAPH, text="alpha beta", line_start=4, line_end=6
-        )
-        section = DocumentSection(heading="", depth=0, units=[unit])
-
-        [chunk] = _chunker().chunk(sectioned_document([section])).chunks
-
-        assert (chunk.provenance.line_start, chunk.provenance.line_end) == (4, 6)
-
     def test_a_packed_heading_keeps_the_line_range_of_its_body(self) -> None:
         """A heading packed into a chunk does not remove its body's line range."""
         unit = Unit(
@@ -672,13 +676,20 @@ class TestLineRanges:
         assert chunk.text == "Alpha\n\nbeta gamma"
         assert (chunk.provenance.line_start, chunk.provenance.line_end) == (4, 4)
 
-    def test_pieces_of_a_split_unit_claim_no_line_range(self) -> None:
-        """Pieces of a unit split by size do not claim the unit's whole range."""
+    @pytest.mark.parametrize(
+        ("line_end", "expected"),
+        [(3, (None, None)), (1, (1, 1))],
+        ids=["several-lines-claim-none", "one-line-is-kept"],
+    )
+    def test_pieces_of_a_split_unit_claim_only_a_single_line(
+        self, line_end: int, expected: tuple[int | None, int | None]
+    ) -> None:
+        """Pieces cannot claim a range of lines, only a line that holds them all."""
         unit = Unit(
             kind=UnitKind.PARAGRAPH,
             text=_words(60, "w"),
             line_start=1,
-            line_end=3,
+            line_end=line_end,
         )
         section = DocumentSection(heading="", depth=0, units=[unit])
 
@@ -688,36 +699,7 @@ class TestLineRanges:
 
         assert len(chunks) > 1
         for chunk in chunks:
-            assert chunk.provenance.line_start is None
-            assert chunk.provenance.line_end is None
-
-    def test_pieces_of_a_split_single_line_unit_keep_that_line(self) -> None:
-        """Pieces of a unit on one source line all claim that line."""
-        unit = Unit(
-            kind=UnitKind.PARAGRAPH, text=_words(60, "w"), line_start=7, line_end=7
-        )
-        section = DocumentSection(heading="", depth=0, units=[unit])
-
-        chunks = (
-            _chunker(size=20, min_size=5).chunk(sectioned_document([section])).chunks
-        )
-
-        assert len(chunks) > 1
-        for chunk in chunks:
-            assert (chunk.provenance.line_start, chunk.provenance.line_end) == (7, 7)
-
-    def test_split_table_groups_claim_no_line_range(self) -> None:
-        """Row groups of a table split by size do not claim the table's range."""
-        rows = [["k", "v"], *[[f"row{i}", "x"] for i in range(30)]]
-        table = Unit(kind=UnitKind.TABLE, text="", rows=rows, line_start=1, line_end=31)
-        section = DocumentSection(heading="", depth=0, units=[table])
-
-        result = _chunker(size=30).chunk(sectioned_document([section]))
-
-        assert len(result.chunks) > 1
-        for chunk in result.chunks:
-            assert chunk.provenance.line_start is None
-            assert chunk.provenance.line_end is None
+            assert (chunk.provenance.line_start, chunk.provenance.line_end) == expected
 
     def test_a_chunk_with_a_unit_that_has_no_line_range_has_none(self) -> None:
         """A chunk that holds a unit without line bounds has no line range."""

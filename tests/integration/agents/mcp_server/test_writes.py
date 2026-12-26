@@ -1022,7 +1022,7 @@ class TestMcpDestructiveConfirmation:
             }
             preview = await client.call_tool("agrag_reject_decision", arguments)
             token = preview.structured_content["confirmation_token"]
-            clock.now += confirm_module.CONFIRMATION_TTL_SECONDS + 1.0
+            clock.now += 601.0
             expired = await client.call_tool(
                 "agrag_reject_decision", {**arguments, "confirmation_token": token}
             )
@@ -1033,10 +1033,14 @@ class TestMcpDestructiveConfirmation:
                 )
             ).structured_content["decision"]["state"] == "active"
 
+    @pytest.mark.parametrize("mode", ["auto", "legacy"])
     async def test_elicitation_accept_performs_the_action(
-        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+        self,
+        evidence_env: EvidenceEnv,
+        history_identity: tuple[str, str],
+        mode: str,
     ) -> None:
-        """A client with form elicitation performs the action on accept."""
+        """A client that accepts the prompt performs the action, in either mode."""
         project_id, agent_id = history_identity
         settings = McpServerSettings(
             project_id=project_id, agent_id=agent_id, read_only=False
@@ -1046,7 +1050,7 @@ class TestMcpDestructiveConfirmation:
         async def accept(_context: Any, _params: Any) -> ElicitResult:
             return ElicitResult(action="accept", content={"confirm": True})
 
-        async with Client(server, elicitation_callback=accept) as client:
+        async with Client(server, elicitation_callback=accept, mode=mode) as client:
             decision_id = await self._decision_id(client, "elicited-reject")
             rejected = await client.call_tool(
                 "agrag_reject_decision",
@@ -1057,6 +1061,10 @@ class TestMcpDestructiveConfirmation:
                 },
             )
             assert rejected.structured_content["recorded"] is True
+            persisted = await client.call_tool(
+                "agrag_get_decision", {"decision_id": decision_id}
+            )
+            assert persisted.structured_content["decision"]["state"] == "rejected"
 
     async def test_elicitation_decline_changes_nothing(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
@@ -1146,35 +1154,6 @@ class TestMcpDestructiveConfirmation:
 
             release_second_prompt.set()
             await asyncio.wait_for(second_call, timeout=30)
-
-    async def test_legacy_elicitation_accept_performs_the_action(
-        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
-    ) -> None:
-        """A legacy client accepting through ctx.elicit performs the action."""
-        project_id, agent_id = history_identity
-        settings = McpServerSettings(
-            project_id=project_id, agent_id=agent_id, read_only=False
-        )
-        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
-
-        async def accept(_context: Any, _params: Any) -> ElicitResult:
-            return ElicitResult(action="accept", content={"confirm": True})
-
-        async with Client(server, elicitation_callback=accept, mode="legacy") as client:
-            decision_id = await self._decision_id(client, "legacy-reject")
-            rejected = await client.call_tool(
-                "agrag_reject_decision",
-                {
-                    "decision_id": decision_id,
-                    "reason": "No longer accepted.",
-                    "request_id": "legacy-reject-once",
-                },
-            )
-            assert rejected.structured_content["recorded"] is True
-            persisted = await client.call_tool(
-                "agrag_get_decision", {"decision_id": decision_id}
-            )
-            assert persisted.structured_content["decision"]["state"] == "rejected"
 
     async def test_token_is_refused_when_previewed_state_changes(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]

@@ -155,12 +155,26 @@ def _sectioned(text: str, spans: list[tuple[int, int]]) -> Document:
 class TestSectionSpanOrder:
     """Unit spans run in reading order inside the document text."""
 
-    def test_rejects_spans_outside_the_text(self) -> None:
-        """A span past the end of the text raises."""
-        with pytest.raises(ValidationError, match="outside the document text"):
-            _sectioned("hello world", [(0, 5), (6, 60)])
-
-    def test_rejects_spans_out_of_reading_order(self) -> None:
-        """A span starting before the previous unit ends raises."""
-        with pytest.raises(ValidationError, match="before the previous unit ends"):
-            _sectioned("one two", [(4, 7), (0, 3)])
+    @pytest.mark.parametrize(
+        ("text", "spans", "message"),
+        [
+            pytest.param(
+                "hello world",
+                [(0, 5), (6, 60)],
+                "outside the document text",
+                id="past-the-end",
+            ),
+            pytest.param(
+                "one two",
+                [(4, 7), (0, 3)],
+                "before the previous unit ends",
+                id="out-of-order",
+            ),
+        ],
+    )
+    def test_rejects_spans_that_break_reading_order(
+        self, text: str, spans: list[tuple[int, int]], message: str
+    ) -> None:
+        """A span outside the text or before the previous unit raises."""
+        with pytest.raises(ValidationError, match=message):
+            _sectioned(text, spans)

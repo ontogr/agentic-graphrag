@@ -61,7 +61,6 @@ class _FakeCutoverStore:
         """Create the fake with an empty job table and no tagged nodes."""
         self.jobs: dict[str, dict[str, Any]] = {}
         self.nodes: list[dict[str, Any]] = []
-        self.transactions: list[list[tuple[str, dict[str, Any]]]] = []
         self.fail_on: set[str] = set()
         self.executed: list[str] = []
         self.raise_after_applying: str | None = None
@@ -96,7 +95,7 @@ class _FakeCutoverStore:
             acquire_lease_query(track_holder=True): self._acquire,
             steal_terminal_job_query(track_holder=True): self._steal,
             begin_commit_query(): lambda p: self._transition(p, "pending", "pending"),
-            commit_job_query(): lambda p: self._transition(p, "pending", "committed"),
+            commit_job_query(): self._commit,
             start_cleaning_query(): lambda p: self._transition(
                 p, "committed", "cleaning"
             ),
@@ -184,6 +183,13 @@ class _FakeCutoverStore:
                 job["state"] = nxt
                 return [{"id": job["id"]}]
         return []
+
+    def _commit(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        rows = self._transition(params, "pending", "committed")
+        for job in self.jobs.values():
+            if rows and job["id"] == rows[0]["id"]:
+                job["component_seed_ids"] = params["component_seed_ids"]
+        return rows
 
     def _renew(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         """Extend the lease of the job holding the caller's token."""
@@ -298,12 +304,10 @@ class _FakeCutoverStore:
             async def execute_write(
                 self, query: str, parameters: dict[str, Any] | None = None
             ) -> list[dict[str, Any]]:
-                runner.transactions[-1].append((query, parameters or {}))
                 if query == close_has_part_query():
                     return runner._close_edges(parameters or {})
                 return await runner.execute_write(query, parameters)
 
-        runner.transactions.append([])
         snapshot = (copy.deepcopy(runner.jobs), copy.deepcopy(runner.nodes))
         try:
             result = await work(_Txn())
@@ -337,12 +341,10 @@ class _CommitBlockingStore(_FakeCutoverStore):
             async def execute_write(
                 self, query: str, parameters: dict[str, Any] | None = None
             ) -> list[dict[str, Any]]:
-                runner.transactions[-1].append((query, parameters or {}))
                 if query == close_has_part_query():
                     return runner._close_edges(parameters or {})
                 return await runner.execute_write(query, parameters)
 
-        runner.transactions.append([])
         result = await work(_Txn())
         runner.commit_started.set()
         await runner.release_commit.wait()
@@ -489,43 +491,16 @@ class TestRunCutoverJobLeaseRenewal:
 
         assert store.jobs["doc-1"]["state"] == "done"
 
-    async def test_lost_lease_cancels_pending_write_and_rolls_back(self) -> None:
-        """An empty renewal result stops a pending write before it can continue."""
+    @pytest.mark.parametrize("renewal", ["refused", "raises"])
+    async def test_unrenewable_lease_cancels_pending_write_and_rolls_back(
+        self, renewal: str
+    ) -> None:
+        """A failed renewal stops the writer and removes what it wrote."""
         store = _FakeCutoverStore()
-        store._renew = lambda params: []  # type: ignore[method-assign]
-        pending_started = asyncio.Event()
-        pending_cancelled = False
-
-        async def pending(job_id: UUID) -> None:
-            nonlocal pending_cancelled
-            store.nodes.append(_tag_node(job_id))
-            pending_started.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                pending_cancelled = True
-
-        with pytest.raises(CutoverJobLeaseError, match="lost its lease"):
-            await asyncio.wait_for(
-                run_cutover_job(
-                    **_write_job(
-                        pending,
-                        graph_store=store,
-                        settings=CutoverJobSettings(lease_ttl_seconds=1),
-                    )
-                ),
-                timeout=2,
-            )
-
-        assert pending_started.is_set()
-        assert pending_cancelled
-        assert store.nodes == []
-        assert store.jobs == {}
-
-    async def test_renewal_error_cancels_pending_write_and_rolls_back(self) -> None:
-        """Renewal errors that last until the lease expires stop and roll back."""
-        store = _FakeCutoverStore()
-        store.fail_on.add(renew_lease_query())
+        if renewal == "refused":
+            store._renew = lambda params: []  # type: ignore[method-assign]
+        else:
+            store.fail_on.add(renew_lease_query())
         pending_cancelled = False
 
         async def pending(job_id: UUID) -> None:
@@ -536,7 +511,7 @@ class TestRunCutoverJobLeaseRenewal:
             finally:
                 pending_cancelled = True
 
-        with pytest.raises(CutoverJobLeaseError, match="before it expired"):
+        with pytest.raises(CutoverJobLeaseError, match="lease"):
             await asyncio.wait_for(
                 run_cutover_job(
                     **_write_job(
@@ -631,35 +606,36 @@ class TestRunCutoverJobRollback:
             for node in store.nodes
         )
 
-    async def test_pending_write_failure_deletes_tagged_writes(self) -> None:
-        """A pending-write failure deletes tagged nodes and the job record."""
+    @pytest.mark.parametrize("failure", ["pending_write", "commit"])
+    async def test_failure_before_commit_deletes_tagged_writes(
+        self, failure: str
+    ) -> None:
+        """A job that never commits leaves no rows and runs no cleanup."""
         store = _FakeCutoverStore()
+        if failure == "commit":
+            store.fail_on.add(commit_job_query())
+        cleaned = False
 
         async def pending(job_id: UUID) -> None:
             store.nodes.append(_tag_node(job_id))
-            raise RuntimeError("extraction blew up")
+            if failure == "pending_write":
+                raise RuntimeError("injected failure")
 
-        with pytest.raises(RuntimeError, match="extraction blew up"):
-            await run_cutover_job(**_write_job(pending, graph_store=store))
-
-        assert store.nodes == []
-        assert "doc-1" not in store.jobs
-        # Cleanup never ran: the job never committed.
-        assert commit_job_query() not in store.executed
-
-    async def test_commit_transaction_failure_rolls_back(self) -> None:
-        """A failure inside the commit transaction rolls the pending writes back too."""
-        store = _FakeCutoverStore()
-        store.fail_on.add(commit_job_query())
-
-        async def pending(job_id: UUID) -> None:
-            store.nodes.append(_tag_node(job_id))
+        async def cleanup(
+            affected: list[UUID],
+            seeds: list[UUID],
+            created: list[UUID],
+            _vector_work: VectorWork,
+        ) -> None:
+            nonlocal cleaned
+            cleaned = True
 
         with pytest.raises(RuntimeError, match="injected failure"):
-            await run_cutover_job(**_write_job(pending, graph_store=store))
+            await run_cutover_job(**_write_job(pending, cleanup, graph_store=store))
 
         assert store.nodes == []
         assert "doc-1" not in store.jobs
+        assert not cleaned
 
     async def test_rollback_errors_are_suppressed(self) -> None:
         """A failing rollback still lets the original error propagate."""
@@ -792,10 +768,11 @@ class TestAmbiguousCommit:
 
         async def pending(job_id: UUID) -> None:
             store.nodes.append(_tag_node(job_id))
+            store.jobs["doc-1"]["parts_closed"] = 7
 
         result = await run_cutover_job(**_write_job(pending, graph_store=store))
 
-        assert result[2] == 0
+        assert result[2] == 7
         assert store.jobs["doc-1"]["state"] == "done"
         assert rollback_job_query() not in store.executed
 
@@ -827,7 +804,7 @@ class TestRunCutoverJobComponentSeeds:
     """The commit records which components the cleanup phase must rebuild."""
 
     async def test_commit_records_one_seed_per_component(self) -> None:
-        """The commit stores each component's lowest member id, and cleanup gets it."""
+        """The job keeps the lowest id of each component for cleanup and recovery."""
         store = _FakeCutoverStore()
         low, high, other_low, other_high = sorted(uuid4() for _ in range(4))
         components = [
@@ -858,15 +835,8 @@ class TestRunCutoverJobComponentSeeds:
             )
         )
 
-        committed = [
-            params
-            for transaction in store.transactions
-            for query, params in transaction
-            if query == commit_job_query()
-        ]
         expected = sorted([low, other_low], key=str)
-        assert len(committed) == 1
-        assert sorted(committed[0]["component_seed_ids"]) == [
+        assert sorted(store.jobs["doc-1"]["component_seed_ids"]) == [
             str(seed) for seed in expected
         ]
         assert len(received) == 1

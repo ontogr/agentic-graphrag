@@ -99,21 +99,8 @@ class TestVectorSearchGraphStorePath:
         return entities
 
     async def test_limit_caps_result_count(self) -> None:
-        """The limit parameter caps the number of results."""
-        await self._seed_entities(
-            [
-                "A",
-                "B",
-                "C",
-                "D",
-                "E",
-                "F",
-                "G",
-                "H",
-                "I",
-                "J",
-            ]
-        )
+        """A search returns as many stored entities as the limit allows."""
+        entities = await self._seed_entities(list("ABCDEFGHIJ"))
 
         hits = await vector_search(
             "test",
@@ -124,22 +111,5 @@ class TestVectorSearchGraphStorePath:
             filters=None,
         )
 
-        assert len(hits) <= 3
-
-    async def test_hit_carries_id_and_payload(self) -> None:
-        """Each VectorHit carries an id and payload dict."""
-        entities = await self._seed_entities(["Alice"])
-
-        hits = await vector_search(
-            "Alice",
-            embedder=self.embedder,
-            graph_store=self.store,
-            labels=[self.label],
-            limit=5,
-            filters=None,
-        )
-
-        assert len(hits) >= 1
-        hit = hits[0]
-        assert hit.id == entities[0].id
-        assert isinstance(hit.payload, dict)
+        assert len(hits) == 3
+        assert {hit.id for hit in hits} <= {entity.id for entity in entities}

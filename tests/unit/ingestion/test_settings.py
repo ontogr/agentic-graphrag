@@ -55,8 +55,9 @@ class TestExtractionSettings:
         assert settings.mode == "gliner"
 
     def test_reads_overrides_from_dotenv(self, tmp_path: Path) -> None:
-        """A working-directory .env file supplies extraction configuration."""
+        """A .env file supplies extraction settings beside LLM client entries."""
         (tmp_path / ".env").write_text(
+            "EXTRACTION_LLM_STRATEGY=fallback\n"
             "EXTRACTION_ENTITY_THRESHOLD=0.7\n"
             'EXTRACTION_LABEL_THRESHOLDS={"Person": 0.8}\n'
         )
@@ -96,33 +97,14 @@ class TestExtractionSettings:
             {"mode": ""},
             {"mode": "llm_only"},
             {"mode": "all"},
+            {"relation_floor": 0.8, "relation_threshold": 0.7},
+            {"band_floor": 0.6, "entity_threshold": 0.5},
         ],
     )
     def test_rejects_invalid_values(self, overrides: dict[str, object]) -> None:
         """Out-of-range numbers and unknown choices are rejected."""
         with pytest.raises(ValidationError):
             ExtractionSettings(**overrides)
-
-    def test_rejects_relation_floor_above_threshold(self) -> None:
-        """The minimum returned relation score cannot exceed the keep threshold."""
-        with pytest.raises(ValidationError, match="relation_floor"):
-            ExtractionSettings(relation_floor=0.8, relation_threshold=0.7)
-
-    def test_rejects_band_floor_above_entity_threshold(self) -> None:
-        """The lower entity band cannot exceed the keep threshold."""
-        with pytest.raises(ValidationError, match="band_floor"):
-            ExtractionSettings(band_floor=0.6, entity_threshold=0.5)
-
-    def test_ignores_extraction_llm_variables_in_dotenv(self, tmp_path: Path) -> None:
-        """LLM-prefixed .env entries are ignored while extraction entries load."""
-        (tmp_path / ".env").write_text(
-            "EXTRACTION_LLM_STRATEGY=fallback\nEXTRACTION_ENTITY_THRESHOLD=0.7\n"
-        )
-
-        settings = ExtractionSettings()
-
-        assert settings.entity_threshold == 0.7
-        assert set(settings.model_dump()) == set(ExtractionSettings.model_fields)
 
 
 class TestEffectiveMode:

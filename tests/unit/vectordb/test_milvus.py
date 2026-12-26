@@ -49,25 +49,20 @@ class TestMilvusSettings:
         assert "query strings or fragments" in str(error.value)
         assert "private-uri-value" not in str(error.value)
 
-    def test_remote_token_is_not_in_error(self) -> None:
-        """Validation output omits both token fields and other env settings."""
-        token = "test-token-not-a-real-credential"
-        with pytest.raises(ValidationError) as error:
+    @pytest.mark.parametrize(
+        "token",
+        ["test-token-not-a-real-credential", None],
+        ids=["with-token", "without-token"],
+    )
+    def test_rejects_plaintext_remote_without_echoing_the_token(
+        self, token: str | None
+    ) -> None:
+        """Plaintext is rejected for every non-local host, with or without a token."""
+        with pytest.raises(ValidationError, match="unencrypted|encryption") as error:
             MilvusSettings(
                 _env_file=None,
                 uri="http://milvus.example.org:19530",
                 token=token,
                 collection_prefix="test",
             )
-        assert "unencrypted" in str(error.value)
-        assert token not in str(error.value)
-
-    def test_rejects_plaintext_remote_without_token(self) -> None:
-        """Plaintext is rejected for every non-local host, with or without a token."""
-        with pytest.raises(ValidationError, match="encryption is required"):
-            MilvusSettings(
-                _env_file=None,
-                uri="http://milvus.example.org:19530",
-                token=None,
-                collection_prefix="test",
-            )
+        assert token is None or token not in str(error.value)

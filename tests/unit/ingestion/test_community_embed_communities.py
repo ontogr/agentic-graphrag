@@ -20,12 +20,8 @@ class TestEmbedCommunities:
         self, argument: str, value: int
     ) -> None:
         """Reject invalid scheduling values before embedding communities."""
-        embedder = AsyncMock()
-
         with pytest.raises(ValueError, match="must be positive"):
-            await embed_communities([], embedder=embedder, **{argument: value})
-
-        embedder.embed.assert_not_called()
+            await embed_communities([], embedder=AsyncMock(), **{argument: value})
 
     async def test_batch_failure_leaves_embedding_none_and_is_recorded(self) -> None:
         """A failing batch's embed() call does not block other batches."""

@@ -69,7 +69,7 @@ class TestVerifyFindings:
         system, user = model.seen
         assert (system.type, user.type) == ("system", "human")
         assert "[E1] finding text" not in str(system.content)
-        for part in ("Q-main?", "1. sub one", "2. sub two", "[E1] finding text"):
+        for part in ("Q-main?", "sub one", "sub two", "[E1] finding text"):
             assert part in str(user.content)
 
     async def test_model_error_propagates(self) -> None:

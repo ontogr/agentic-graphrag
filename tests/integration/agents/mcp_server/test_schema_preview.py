@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from mcp import Client
 
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
@@ -36,31 +37,18 @@ class TestMcpSchemaPreview:
         )
         return Client(build_server(evidence_env.store, BagOfWordsEmbedder(), settings))
 
+    @pytest.mark.parametrize("through_extends", [False, True])
     async def test_preview_refuses_a_local_schema_file(
-        self, evidence_env: EvidenceEnv, tmp_path: Path
+        self, evidence_env: EvidenceEnv, tmp_path: Path, through_extends: bool
     ) -> None:
-        """A client cannot turn an in-memory preview into a host file read."""
+        """Neither a host path nor inline ``extends`` reads a host file."""
         label = f"HostOnly{uuid4().hex[:10]}"
         path = _schema_file(tmp_path / "host-schema.json", label)
-
-        async with self._client(evidence_env) as client:
-            previewed = await client.call_tool(
-                "agrag_preview_schema_source",
-                {"source_type": "canonical", "schema_source": str(path)},
+        source = str(path)
+        if through_extends:
+            source = json.dumps(
+                {"name": "child", "version": "1", "entities": [], "extends": source}
             )
-
-            assert previewed.is_error is True
-            assert label not in str(previewed)
-
-    async def test_preview_refuses_a_file_in_extends(
-        self, evidence_env: EvidenceEnv, tmp_path: Path
-    ) -> None:
-        """Inline JSON cannot reach a host file through extends."""
-        label = f"ExtendedOnly{uuid4().hex[:10]}"
-        path = _schema_file(tmp_path / "base-schema.json", label)
-        source = json.dumps(
-            {"name": "child", "version": "1", "entities": [], "extends": str(path)}
-        )
 
         async with self._client(evidence_env) as client:
             previewed = await client.call_tool(

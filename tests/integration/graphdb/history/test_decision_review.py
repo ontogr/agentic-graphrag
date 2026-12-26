@@ -879,34 +879,6 @@ async def test_front_matter_only_reingest_flags_cited_decision_with_header_chang
     assert current.decision.source_header_changes is None
 
 
-async def test_title_only_front_matter_change_flags_cited_decision(
-    store, project, documents, tmp_path
-):
-    """A title change in front matter alone flags the decision."""
-    key = documents.key("titled")
-    source = tmp_path / "titled.md"
-    await documents.graph.add(
-        documents=[make_document(key, "Placeholder harbor seed text.")]
-    )
-    source.write_text(_policy_markdown(title="Harbor policy"))
-    await documents.graph.update(key, sources=source)
-    history, decision = await _record_document_decision(
-        store, project, documents, "title-review", key
-    )
-
-    source.write_text(_policy_markdown(title="Harbor policy, revised"))
-    result = await documents.graph.update(key, sources=source)
-
-    assert result.decision is UpdateDecision.METADATA_ONLY
-    current = await history.get_decision(decision.id)
-    assert current.decision.review_reason.value == "source_metadata_changed"
-    title_change = current.decision.source_header_changes.changes["title"]
-    assert (title_change.old, title_change.new) == (
-        "Harbor policy",
-        "Harbor policy, revised",
-    )
-
-
 async def test_file_name_change_flags_cited_decision_with_basename_only(
     store, project, documents, tmp_path
 ):

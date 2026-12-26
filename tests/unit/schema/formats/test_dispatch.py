@@ -15,17 +15,16 @@ class Gadget(BaseModel):
 class TestLoadSchemaDispatch:
     """``load_schema`` reads Pydantic classes and keeps its other rules."""
 
-    def test_pydantic_class_list_loads(self) -> None:
-        """A list of Pydantic classes gives a schema named custom."""
-        schema = load_schema([Gadget])
+    @pytest.mark.parametrize("source", [[Gadget], Gadget], ids=["list", "class"])
+    def test_pydantic_classes_load(
+        self, source: type[BaseModel] | list[type[BaseModel]]
+    ) -> None:
+        """A class or a list of classes gives a schema named custom."""
+        schema = load_schema(source)
 
         assert schema.name == "custom"
         assert schema.entities[0].label == "Gadget"
         assert schema.entities[0].properties["serial"].required is True
-
-    def test_single_class_loads(self) -> None:
-        """One class, not in a list, also loads."""
-        assert load_schema(Gadget).entities[0].label == "Gadget"
 
     def test_class_schema_can_be_extended(self) -> None:
         """A schema read from classes works as the base of ``extends``."""

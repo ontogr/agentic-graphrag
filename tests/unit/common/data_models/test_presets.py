@@ -33,15 +33,13 @@ class TestPresetApply:
             name="custom",
             entities=[EntityType(label="Widget", description="A manufactured item.")],
         )
+        base_before = base.model_dump()
         result = preset.apply(base)
 
         result.entities[0].description = "Changed in the result."
         result.relations[0].patterns.clear()
 
-        assert base.entities[0].description == (
-            "A person, real or fictional, including gods and legendary people."
-        )
-        assert base.relations[0].patterns == [("Person", "Person")]
+        assert base.model_dump() == base_before
         assert preset.entities[0].description == "A manufactured item."
 
     def test_rejects_reapplying_preset_to_existing_label(self) -> None:

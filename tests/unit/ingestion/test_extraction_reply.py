@@ -76,33 +76,6 @@ class TestConvertReply:
             ("entity", "Product", "unknown_label", 1),
         ]
 
-    def test_rejected_pair_is_counted(self) -> None:
-        """A declared relation with a reversed endpoint pair is counted."""
-        chunk = _chunk("Alice works at Acme.")
-
-        result = convert_reply(
-            ExtractionReply(
-                entities=[
-                    ReplyEntity(label="Person", text="Alice"),
-                    ReplyEntity(label="Organization", text="Acme"),
-                ],
-                relations=[
-                    ReplyRelation(
-                        label="WORKS_AT",
-                        source_text="Alice",
-                        target_text="Acme",
-                    )
-                ],
-            ),
-            chunk,
-            _SCHEMA,
-        )
-
-        assert result.relations == []
-        assert [(item.kind, item.reason, item.count) for item in result.dropped] == [
-            ("relation", "off_pattern", 1)
-        ]
-
     def test_names_that_differ_only_in_case_keep_both_relations(self) -> None:
         """Two entities spelled alike each keep their own relation."""
         schema = GraphSchema(
@@ -147,8 +120,11 @@ class TestConvertReply:
         ) == ["Person", "Plant"]
         assert result.dropped == []
 
-    def test_one_rejected_pair_in_two_spellings_is_counted_once(self) -> None:
-        """Spellings of the same rejected pair are counted once."""
+    @pytest.mark.parametrize(
+        "names", [("Alice",), ("Alice", "alice")], ids=["once", "two-spellings"]
+    )
+    def test_rejected_pair_is_counted_once(self, names: tuple[str, ...]) -> None:
+        """A reversed endpoint pair is dropped and counted once in any spelling."""
         chunk = _chunk("Alice works at Acme.")
 
         result = convert_reply(
@@ -161,15 +137,16 @@ class TestConvertReply:
                     ReplyRelation(
                         label="WORKS_AT", source_text=name, target_text="Acme"
                     )
-                    for name in ("Alice", "alice")
+                    for name in names
                 ],
             ),
             chunk,
             _SCHEMA,
         )
 
-        assert [(item.reason, item.count) for item in result.dropped] == [
-            ("off_pattern", 1)
+        assert result.relations == []
+        assert [(item.kind, item.reason, item.count) for item in result.dropped] == [
+            ("relation", "off_pattern", 1)
         ]
 
     def test_missing_entity_fields_are_counted(self) -> None:

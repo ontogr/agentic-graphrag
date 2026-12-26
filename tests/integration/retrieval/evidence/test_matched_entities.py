@@ -370,7 +370,7 @@ class TestMatchedEntitySearch:
 
         [hit] = result.hits
         evidence_ids = [passage.evidence_id for passage in hit.support]
-        assert len(evidence_ids) == len(set(evidence_ids))
+        assert len(evidence_ids) == len(set(evidence_ids)) == 3
 
     async def test_group_is_one_hit_shown_by_its_member_with_most_passages(
         self, matched_env: MatchedEnv
@@ -398,27 +398,10 @@ class TestMatchedEntitySearch:
             matched_env.asa_fever_note,
         }
 
-    async def test_search_for_one_member_name_finds_the_group(
-        self, matched_env: MatchedEnv
-    ) -> None:
-        """A search for Aspirin returns the group that holds it, shown by ASA."""
-        result = await entity_search(
-            matched_env.store,
-            _FixedEmbedder(),
-            "Aspirin",
-            scope=matched_env.scope,
-            labels=[matched_env.drug],
-            mode=EvidenceSearchMode.LEXICAL,
-        )
-
-        [hit] = result.hits
-        assert hit.entity_id == matched_env.asa_id
-        assert hit.name == "ASA"
-
     async def test_member_without_passage_in_scope_adds_no_name(
         self, matched_env: MatchedEnv
     ) -> None:
-        """ASA has no passage in scope, so the hit does not name it."""
+        """ASA has no passage in scope, so it names no hit and finds none."""
         result = await entity_search(
             matched_env.store,
             _FixedEmbedder(),
@@ -435,12 +418,7 @@ class TestMatchedEntitySearch:
         assert {passage.document_key for passage in hit.support} == {
             matched_env.aspirin_note
         }
-
-    async def test_out_of_scope_alias_cannot_return_its_visible_group(
-        self, matched_env: MatchedEnv
-    ) -> None:
-        """An alias without scoped support cannot rank its group's search hit."""
-        result = await entity_search(
+        by_alias = await entity_search(
             matched_env.store,
             _FixedEmbedder(),
             "ASA",
@@ -448,8 +426,7 @@ class TestMatchedEntitySearch:
             labels=[matched_env.drug],
             mode=EvidenceSearchMode.LEXICAL,
         )
-
-        assert result.hits == []
+        assert by_alias.hits == []
 
     async def test_properties_come_from_every_member_in_scope(
         self, matched_env: MatchedEnv
@@ -695,12 +672,12 @@ class TestMatchedExploration:
             matched_env.store,
             matched_env.aspirin_id,
             scope=matched_env.scope,
-            relation_types=[matched_env.links],
+            relation_types=[matched_env.links, matched_env.treats],
         )
 
         assert result.status is ExplorationStatus.OK
-        assert result.nodes == []
-        assert result.edges == []
+        assert {node.name for node in result.nodes} == {"Headache", "Fever"}
+        assert {edge.relation_type for edge in result.edges} == {matched_env.treats}
 
     async def test_out_of_scope_member_adds_no_name_and_no_edge(
         self, matched_env: MatchedEnv
@@ -762,7 +739,7 @@ class TestMatchedExploration:
         """Searching and exploring leave the node and relation counts unchanged."""
         before = await _graph_size(matched_env.store)
 
-        await entity_search(
+        found = await entity_search(
             matched_env.store,
             _FixedEmbedder(),
             "Aspirin ASA",
@@ -771,8 +748,9 @@ class TestMatchedExploration:
             limit=1,
             mode=EvidenceSearchMode.LEXICAL,
         )
-        await explore_relationships(
+        explored = await explore_relationships(
             matched_env.store, matched_env.resolved_id, scope=matched_env.scope
         )
 
+        assert found.hits and explored.edges
         assert await _graph_size(matched_env.store) == before

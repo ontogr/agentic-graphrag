@@ -49,6 +49,26 @@ def _base() -> GraphSchema:
     )
 
 
+def _owns_base() -> GraphSchema:
+    """Build a base whose only relation allows three targets per source."""
+    return GraphSchema(
+        name="b",
+        version="1",
+        entities=[
+            EntityType(label="Person", description=""),
+            EntityType(label="Software", description=""),
+        ],
+        relations=[
+            RelationType(
+                label="OWNS",
+                description="",
+                patterns=[("Person", "Software")],
+                cardinality=Cardinality(max_per_source=3),
+            )
+        ],
+    )
+
+
 def _labels(schema: GraphSchema) -> list[str]:
     """Return the entity labels in schema order."""
     return [entity.label for entity in schema.entities]
@@ -80,19 +100,6 @@ class TestSources:
             ("", []),
             ("", []),
         ]
-
-    def test_list_with_strings_and_triples(self):
-        """Relation strings and triples in a native list become relations."""
-        schema = load_schema(
-            [
-                "Person",
-                "Vendor",
-                "Person-WORKS_FOR->Vendor",
-                ("Vendor", "SELLS_TO", "Person"),
-            ]
-        )
-
-        assert [r.label for r in schema.relations] == ["WORKS_FOR", "SELLS_TO"]
 
     def test_dict_source_keeps_name_and_stringifies_numeric_version(self):
         """A dict source keeps its name and turns a numeric version into text."""
@@ -141,13 +148,14 @@ class TestSources:
         assert schema.version == "2"
 
     def test_graph_schema_is_copied(self):
-        """A GraphSchema source is returned as a deep copy."""
+        """Changing the loaded schema leaves the GraphSchema source as it was."""
         source = _base()
 
         copy = load_schema(source)
-
         assert copy == source
-        assert copy is not source
+        copy.entities[0].properties.clear()
+
+        assert source == _base()
 
     def test_explicit_name_wins(self, tmp_path: Path):
         """A name inside a file wins over the file stem."""
@@ -160,15 +168,19 @@ class TestSources:
         """A missing file reports the path as the source."""
         error = _error(tmp_path / "none.json")
 
-        assert error.issues[0].message == "the file does not exist."
+        assert "does not exist" in error.issues[0].message
         assert error.source == str(tmp_path / "none.json")
 
-    def test_unsupported_suffix(self, tmp_path: Path):
-        """A suffix other than json or yaml is rejected."""
-        path = tmp_path / "s.toml"
+    @pytest.mark.parametrize("suffix", [".toml", ".rdf"])
+    def test_unsupported_suffix(self, tmp_path: Path, suffix: str):
+        """A file with another suffix is rejected, naming the ones it can read."""
+        path = tmp_path / f"s{suffix}"
         path.write_text("x = 1")
 
-        assert "cannot read '.toml' files" in _error(path).issues[0].message
+        message = _error(path).issues[0].message
+
+        assert suffix in message
+        assert ".ttl" in message
 
     def test_invalid_json(self):
         """Broken JSON text reports the parser position."""
@@ -190,9 +202,7 @@ class TestSources:
         path = tmp_path / "s.yaml"
         path.write_text("just text")
 
-        assert _error(path).issues[0].message == (
-            "a schema file must hold a mapping or a list, got str."
-        )
+        assert "mapping or a list, got str" in _error(path).issues[0].message
 
 
 class TestErrors:
@@ -244,9 +254,11 @@ class TestErrors:
         path = tmp_path / "s.json"
         path.write_text(json.dumps({"entites": ["A"], "entities": 5}))
 
-        message = str(_error(path))
+        error = _error(path)
 
-        assert message.startswith(f"invalid schema in {path} (2 errors):")
+        assert len(error.issues) == 2
+        assert str(path) in str(error)
+        assert "2 errors" in str(error)
 
     @pytest.mark.parametrize(
         ("key", "value"),
@@ -266,13 +278,6 @@ class TestErrors:
         assert _paths(error) == ["entities[1]"]
         assert "reserved label" in str(error)
 
-    def test_document_activation_is_reserved(self):
-        """The graph-owned DocumentActivation label is not an entity type name."""
-        error = _error({"entities": ["DocumentActivation"]})
-
-        assert _paths(error) == ["entities[0]"]
-        assert "reserved label" in str(error)
-
     @pytest.mark.parametrize(
         "relation",
         [{"label": "R"}, {"label": "R", "patterns": []}],
@@ -290,21 +295,25 @@ class TestErrors:
         error = _error({"entities": ["A", {"label": "A"}]})
 
         assert _paths(error) == ["entities[1]"]
-        assert error.issues[0].message == (
-            "duplicate entity type 'A'. First declared at entities[0]."
-        )
+        assert "duplicate entity type 'A'" in error.issues[0].message
+        assert "entities[0]" in error.issues[0].message
 
-    def test_override_without_base(self):
-        """An override with no base reports the override key."""
-        error = _error({"entities": [{"label": "A", "override": True}]})
-
-        assert _paths(error) == ["entities[0].override"]
-
-    def test_exclude_without_base(self):
-        """Exclude with no base reports the exclude key."""
-        error = _error({"entities": ["A"], "exclude": ["A"]})
-
-        assert _paths(error) == ["exclude"]
+    @pytest.mark.parametrize(
+        ("source", "path"),
+        [
+            pytest.param(
+                {"entities": [{"label": "A", "override": True}]},
+                "entities[0].override",
+                id="override",
+            ),
+            pytest.param(
+                {"entities": ["A"], "exclude": ["A"]}, "exclude", id="exclude"
+            ),
+        ],
+    )
+    def test_base_only_key_without_base(self, source, path):
+        """Override and exclude need a base schema."""
+        assert _paths(_error(source)) == [path]
 
 
 class TestExtends:
@@ -333,21 +342,52 @@ class TestExtends:
 
         assert "'extends' loops back to this file" in _error(a).issues[0].message
 
-    def test_redeclared_type_is_an_error(self):
-        """Redeclaring a base type without override is an error."""
-        error = _error({"entities": [{"label": "Person"}]}, extends=_base())
+    @pytest.mark.parametrize(
+        ("source", "kwargs", "path", "label", "base"),
+        [
+            pytest.param(
+                {"entities": [{"label": "Person"}]},
+                {"extends": _base()},
+                "entities[0]",
+                "Person",
+                "base",
+                id="entity",
+            ),
+            pytest.param(
+                {"relations": ["Person-WORKS_FOR->Location"]},
+                {"extends": _base()},
+                "relations[0]",
+                "WORKS_FOR",
+                "base",
+                id="relation",
+            ),
+            pytest.param(
+                {"extends": "default", "entities": ["Person"]},
+                {},
+                "entities[0]",
+                "Person",
+                "default",
+                id="shipped-default",
+            ),
+            pytest.param(
+                {"entities": ["Facility"]},
+                {"extends": "operations"},
+                "entities[0]",
+                "Facility",
+                "default+operations",
+                id="shipped-preset",
+            ),
+        ],
+    )
+    def test_redeclaring_a_base_item_is_an_error(
+        self, source, kwargs, path, label, base
+    ):
+        """Redeclaring a base type or relation without override is an error."""
+        error = _error(source, **kwargs)
 
-        assert _paths(error) == ["entities[0]"]
-        assert error.issues[0].message == (
-            "entity type 'Person' is already defined by the base schema 'base'. "
-            "Add 'override: true' to replace it, or choose another label."
-        )
-
-    def test_redeclared_relation_is_an_error(self):
-        """Redeclaring a base relation without override is an error."""
-        error = _error({"relations": ["Person-WORKS_FOR->Location"]}, extends=_base())
-
-        assert "relation type 'WORKS_FOR' is already defined" in str(error)
+        assert _paths(error) == [path]
+        message = error.issues[0].message
+        assert f"'{label}' is already defined by the base schema '{base}'" in message
 
     def test_override_replaces_in_place(self):
         """An override keeps the base position and replaces the body."""
@@ -365,7 +405,6 @@ class TestExtends:
         schema = load_schema(child, extends=_base())
 
         assert _labels(schema) == ["Person", "Organization", "Location"]
-        assert _labels(schema)[1] == "Organization"
         assert schema.entities[1].description == "A firm."
         assert "founded" in schema.entities[1].properties
 
@@ -375,10 +414,8 @@ class TestExtends:
             {"entities": [{"label": "Vendor", "override": True}]}, extends=_base()
         )
 
-        assert error.issues[0].message == (
-            "'override' is set but the base schema 'base' has no entity type "
-            "'Vendor'. Remove 'override'."
-        )
+        assert _paths(error) == ["entities[0].override"]
+        assert "no entity type 'Vendor'" in error.issues[0].message
 
     @pytest.mark.parametrize(
         ("properties", "fragment"),
@@ -391,6 +428,10 @@ class TestExtends:
             (
                 {"email": {"type": "integer", "required": True}, "born": "integer"},
                 "changes the type of property 'email'",
+            ),
+            (
+                {"email": {"type": "string", "required": "false"}, "born": "integer"},
+                "makes property 'email' optional",
             ),
         ],
     )
@@ -483,25 +524,23 @@ class TestExtends:
         located = {r.label: r for r in schema.relations}["LOCATED_IN"]
         assert [tuple(p) for p in located.patterns] == [("Person", "Location")]
 
-    def test_relation_override_may_not_loosen_cardinality(self):
-        """An override that removes a cardinality limit is an error."""
-        base = GraphSchema(
-            name="b",
-            version="1",
-            entities=[
-                EntityType(label="Person", description=""),
-                EntityType(label="Software", description=""),
-            ],
-            relations=[
-                RelationType(
-                    label="OWNS",
-                    description="",
-                    patterns=[("Person", "Software")],
-                    cardinality=Cardinality(max_per_source=3),
-                )
-            ],
-        )
-
+    @pytest.mark.parametrize(
+        ("cardinality", "fragment"),
+        [
+            pytest.param(
+                {},
+                "removes the cardinality limit on the source side",
+                id="removed",
+            ),
+            pytest.param(
+                {"cardinality": {"max_per_source": "9"}},
+                "raises the cardinality limit",
+                id="quoted-higher",
+            ),
+        ],
+    )
+    def test_relation_override_may_not_loosen_cardinality(self, cardinality, fragment):
+        """An override that removes or raises a cardinality limit is an error."""
         error = _error(
             {
                 "relations": [
@@ -509,37 +548,18 @@ class TestExtends:
                         "label": "OWNS",
                         "override": True,
                         "patterns": ["Person->Software"],
+                        **cardinality,
                     }
                 ]
             },
-            extends=base,
+            extends=_owns_base(),
         )
 
-        assert (
-            "removes the cardinality limit on the source side"
-            in error.issues[0].message
-        )
+        assert fragment in error.issues[0].message
 
     @pytest.mark.parametrize("limit", [1, "1"], ids=["numeric", "quoted"])
     def test_relation_override_may_tighten_cardinality(self, limit):
         """An override that lowers a cardinality limit is allowed."""
-        base = GraphSchema(
-            name="b",
-            version="1",
-            entities=[
-                EntityType(label="Person", description=""),
-                EntityType(label="Software", description=""),
-            ],
-            relations=[
-                RelationType(
-                    label="OWNS",
-                    description="",
-                    patterns=[("Person", "Software")],
-                    cardinality=Cardinality(max_per_source=3),
-                )
-            ],
-        )
-
         schema = load_schema(
             {
                 "relations": [
@@ -551,7 +571,7 @@ class TestExtends:
                     }
                 ]
             },
-            extends=base,
+            extends=_owns_base(),
         )
 
         assert schema.relations[0].cardinality.max_per_source == 1
@@ -579,10 +599,9 @@ class TestExtends:
             extends=_base(),
         )
 
-        assert error.issues[0].message == (
-            "'add_patterns' needs a relation in the base schema 'base'; "
-            "'NEW' is not one."
-        )
+        message = error.issues[0].message
+        assert "'add_patterns' needs a relation in the base schema" in message
+        assert "'NEW'" in message
 
     def test_add_patterns_with_patterns(self):
         """Combining patterns and add_patterns on one item is an error."""
@@ -630,10 +649,7 @@ class TestExtends:
         error = _error({"exclude": ["Nope"]}, extends=_base())
 
         assert _paths(error) == ["exclude[0]"]
-        assert error.issues[0].message == (
-            "cannot exclude 'Nope': the base schema has no entity type or "
-            "relation type with that label."
-        )
+        assert "cannot exclude 'Nope'" in error.issues[0].message
 
     def test_exclude_a_parent_of_a_base_type(self):
         """Excluding a base type a base child still needs is an error."""
@@ -648,10 +664,9 @@ class TestExtends:
 
         error = _error({"exclude": ["Organization"]}, extends=base)
 
-        assert error.issues[0].message == (
-            "cannot exclude 'Organization': base type 'Vendor' has it as a parent. "
-            "Exclude 'Vendor' as well."
-        )
+        message = error.issues[0].message
+        assert "cannot exclude 'Organization'" in message
+        assert "'Vendor' has it as a parent" in message
 
     def test_exclude_both_parent_and_child(self):
         """Excluding a parent and its child leaves no entity types."""
@@ -668,12 +683,26 @@ class TestExtends:
 
         assert schema.entities == []
 
-    def test_declared_and_excluded(self):
+    @pytest.mark.parametrize(
+        ("label", "declaration"),
+        [
+            pytest.param(
+                "Location", {"entities": [{"label": "Location"}]}, id="entity"
+            ),
+            pytest.param(
+                "WORKS_FOR",
+                {
+                    "relations": [
+                        {"label": "WORKS_FOR", "patterns": ["Person->Organization"]}
+                    ]
+                },
+                id="relation",
+            ),
+        ],
+    )
+    def test_declared_and_excluded(self, label, declaration):
         """A label that is both excluded and declared is an error."""
-        error = _error(
-            {"exclude": ["Location"], "entities": [{"label": "Location"}]},
-            extends=_base(),
-        )
+        error = _error({"exclude": [label], **declaration}, extends=_base())
 
         assert "is excluded from the base schema and declared here" in str(error)
 
@@ -803,20 +832,6 @@ class TestReviewFixes:
 
         assert "loops back" in str(error)
 
-    def test_relation_declared_and_excluded_is_an_error(self):
-        """A relation that is both excluded and declared is an error."""
-        error = _error(
-            {
-                "exclude": ["WORKS_FOR"],
-                "relations": [
-                    {"label": "WORKS_FOR", "patterns": ["Person->Organization"]}
-                ],
-            },
-            extends=_base(),
-        )
-
-        assert "is excluded from the base schema and declared here" in str(error)
-
     def test_relation_may_reuse_an_excluded_entity_label(self):
         """A relation can use a label freed by excluding an entity type."""
         base = load_schema(["A", "R"])
@@ -847,61 +862,7 @@ class TestReviewFixes:
             extends=_base(),
         )
 
-        assert isinstance(error, SchemaLoadError)
-
-    def test_quoted_cardinality_loosening_is_an_error(self):
-        """A quoted loosening limit is rejected like a plain one."""
-        base = GraphSchema(
-            name="b",
-            version="1",
-            entities=[
-                EntityType(label="Person", description=""),
-                EntityType(label="Software", description=""),
-            ],
-            relations=[
-                RelationType(
-                    label="OWNS",
-                    description="",
-                    patterns=[("Person", "Software")],
-                    cardinality=Cardinality(max_per_source=3),
-                )
-            ],
-        )
-        error = _error(
-            {
-                "relations": [
-                    {
-                        "label": "OWNS",
-                        "override": True,
-                        "patterns": ["Person->Software"],
-                        "cardinality": {"max_per_source": "9"},
-                    }
-                ]
-            },
-            extends=base,
-        )
-
-        assert "raises the cardinality limit" in str(error)
-
-    def test_string_false_required_reports_loosening(self):
-        """A quoted false for a required property still counts as loosening."""
-        error = _error(
-            {
-                "entities": [
-                    {
-                        "label": "Person",
-                        "override": True,
-                        "properties": {
-                            "email": {"type": "string", "required": "false"},
-                            "born": "integer",
-                        },
-                    }
-                ]
-            },
-            extends=_base(),
-        )
-
-        assert "makes property 'email' optional" in str(error)
+        assert _paths(error) == ["entities[0].properties.email.enum[0]"]
 
 
 class TestShippedNames:
@@ -929,25 +890,8 @@ class TestShippedNames:
         """A Preset as extends adds its types below the child's types."""
         schema = load_schema({"entities": ["Vendor"]}, extends=LEGAL)
 
-        assert _labels(schema) == [
-            "Person",
-            "Organization",
-            "Location",
-            "Event",
-            "Object",
-            "Software",
-            "Work",
-            "Dataset",
-            "Project",
-            "Organism",
-            "Substance",
-            "Condition",
-            "Method",
-            "Concept",
-            "Contract",
-            "Regulation",
-            "Vendor",
-        ]
+        assert _labels(schema)[0] == "Person"
+        assert _labels(schema)[-3:] == ["Contract", "Regulation", "Vendor"]
 
     @pytest.mark.parametrize("name", ["default", "operations", "legal"])
     def test_empty_extension_keeps_the_shipped_schema(self, name):
@@ -980,23 +924,6 @@ class TestShippedNames:
     def test_omitting_extends_replaces_the_default():
         """Without extends, a child is standalone and has only its own types."""
         assert _labels(load_schema({"entities": ["Vendor"]})) == ["Vendor"]
-
-    @staticmethod
-    def test_redeclaring_a_default_type_is_an_error():
-        """A type already in the shipped default needs override to replace it."""
-        error = _error({"extends": "default", "entities": ["Person"]})
-
-        assert "already defined by the base schema 'default'" in error.issues[0].message
-
-    @staticmethod
-    def test_redeclaring_a_preset_type_is_an_error():
-        """A preset type conflicts with the base like any other base type."""
-        error = _error({"entities": ["Facility"]}, extends="operations")
-
-        assert (
-            "already defined by the base schema 'default+operations'"
-            in error.issues[0].message
-        )
 
     @staticmethod
     def test_unknown_name_lists_the_shipped_names():

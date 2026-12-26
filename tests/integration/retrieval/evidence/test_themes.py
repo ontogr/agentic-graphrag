@@ -409,13 +409,8 @@ class TestSearchThemes:
 
         assert result.status is EvidenceSearchStatus.OK
         assert result.themes
+        assert "LLM" not in result.model_dump_json()
         for theme in result.themes:
-            assert set(theme.model_dump()) == {
-                "theme_id",
-                "score",
-                "entities",
-                "passages",
-            }
             assert theme.passages
             assert len(theme.entities) <= 5
         members = [member for theme in result.themes for member in theme.entities]
@@ -513,7 +508,7 @@ class TestSearchThemes:
             for theme in result.themes
             for passage in theme.passages
         }
-        assert themes_env.offsite_key not in document_keys
+        assert document_keys == {themes_env.team_key}
 
     async def test_superseded_text_disappears_without_rerunning_detection(
         self, themes_env: ThemesEnv
@@ -530,7 +525,7 @@ class TestSearchThemes:
         )
 
         passages = [passage for theme in result.themes for passage in theme.passages]
-        assert all(passage.document_key != themes_env.team_key for passage in passages)
+        assert {p.document_key for p in passages} == {themes_env.offsite_key}
 
     async def test_rebuilt_theme_shows_its_retained_parent_type(
         self, themes_env: ThemesEnv
@@ -676,6 +671,7 @@ class TestThemeFreshness:
             scope=themes_env.scope,
         )
 
+        assert first.themes
         assert [theme.theme_id for theme in first.themes] == [
             theme.theme_id for theme in second.themes
         ]

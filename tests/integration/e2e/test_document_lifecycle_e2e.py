@@ -430,7 +430,8 @@ class TestDocumentLifecycleE2E:
         # Step 2: add one document again with no change. add() has no
         # unchanged flag, so the graph must stay the same, and update()
         # with the same text must report a no-op.
-        await env.graph.add(documents=[_document(key_a, text_a1)])
+        readded = await env.graph.add(documents=[_document(key_a, text_a1)])
+        assert readded.storage.nodes_written == 0
         assert await env.snapshot() == added
         unchanged = await env.graph.update(key_a, text=text_a1)
         assert unchanged.no_op is True

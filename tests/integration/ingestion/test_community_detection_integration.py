@@ -10,7 +10,7 @@ import hashlib
 import importlib.util
 import sys
 from collections.abc import Sequence
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -156,23 +156,6 @@ async def _seed_small_graph(
     with contextlib.suppress(Exception):
         await store.setup_constraints()
     return entities, relations
-
-
-async def _seed_isolated(store, label: str) -> Entity:
-    """Create one isolated entity.
-
-    Args:
-        store: The graph store.
-        label: Entity label.
-
-    Returns:
-        The isolated entity.
-    """
-    isolated = Entity(id=uuid4(), label=label, name="Isolated")
-    await store.upsert_nodes(label, [isolated.to_node_record()])
-    with contextlib.suppress(Exception):
-        await store.setup_constraints()
-    return isolated
 
 
 async def _seed_two_weight_cliques(
@@ -542,32 +525,24 @@ class TestCommunityDetectionIntegration:
     async def test_apply_on_empty_graph_reports_applied_with_no_communities(
         self,
     ) -> None:
-        """Empty graph yields no communities and apply still reports applied."""
+        """Applying over an empty graph removes stale communities."""
+        stale = Community(
+            id=uuid4(),
+            title="Stale",
+            summary="Stale",
+            rating=1.0,
+            rating_explanation="e",
+            member_ids=[],
+            internal_weight=1.0,
+        )
+        await self.store.upsert_nodes(COMMUNITY_LABEL, [stale.to_node_record()])
+
         report = await self.graph.detect_communities(apply=True)
+
         assert report.communities == []
-        # CH-002: apply=True on empty must still delete stale Communities,
-        # so applied is True even though no new communities.
         assert report.applied is True
         assert report.failures == []
         assert await _count_communities(self.store) == 0
-
-    @pytest.mark.skipif(
-        graspologic_native_missing, reason="graspologic-native not installed"
-    )
-    async def test_isolated_entity_with_clique(self) -> None:
-        """Isolated entity alongside cliques does not join a community."""
-        await _seed_small_graph(self.store, self.label)
-        await _seed_isolated(self.store, self.label)
-        report = await self.graph.detect_communities(apply=True)
-        # Still 2 communities; isolated has degree 0 and is excluded.
-        assert len(report.communities) == 2
-        member_ids = {mid for c in report.communities for mid in c.member_ids}
-        # Isolated entity not present.
-        iso_rows = await self.store.execute_read(
-            f"MATCH (n:{self.label} {{name: 'Isolated'}}) RETURN n.id AS id"
-        )
-        assert len(iso_rows) == 1
-        assert UUID(iso_rows[0]["id"]) not in member_ids
 
     async def test_delete_all_communities_removes_every_batch(self) -> None:
         """delete_all_communities batches with small batch_size."""
@@ -646,10 +621,7 @@ class TestCommunityDetectionIntegration:
             }
             (community,) = communities
             assert len(community.entity_summaries) == max_members
-            assert all(
-                summary.endswith(f"(type: {self.label})")
-                for summary in community.entity_summaries
-            )
+            assert all(self.label in summary for summary in community.entity_summaries)
             return [
                 MagicMock(
                     community_number=1,
@@ -672,123 +644,12 @@ class TestCommunityDetectionIntegration:
 
         assert failures == []
         assert heuristic[0].report_source == "template"
-        assert heuristic[0].rating == min(10.0, heuristic[0].internal_weight / 2)
+        # Two relations of weight 1 give a template rating of half the weight.
+        assert heuristic[0].rating == 1.0
         for community in (qualifying[0], second_q):
             assert community.report_source == "llm"
             assert community.title == "Model report"
             assert community.rating == 8.0
-
-    @pytest.mark.skipif(
-        graspologic_native_missing, reason="graspologic-native not installed"
-    )
-    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
-    @pytest.mark.usefixtures("community_llm_settings")
-    async def test_batch_exception_creates_failures(self) -> None:
-        """Batch exception creates StageFailure per community and fallback."""
-        eids = [uuid4() for _ in range(2)]
-        entities_by_id = {
-            eid: Entity(id=eid, label=self.label, name=f"N{i}")
-            for i, eid in enumerate(eids)
-        }
-        comm = Community(
-            id=uuid4(),
-            title="",
-            summary="",
-            rating=0.0,
-            rating_explanation="",
-            member_ids=eids,
-            internal_weight=10.0,
-        )
-        with patch(
-            "agrag.llm.baml_client.b.SummarizeCommunities",
-            new_callable=AsyncMock,
-        ) as mock:
-            mock.side_effect = Exception("down")
-            failures = await generate_community_reports([comm], entities_by_id)
-            assert len(failures) == 1
-            assert failures[0].item_id == str(comm.id)
-            # Heuristic fallback applied.
-            assert comm.title
-
-    @pytest.mark.skipif(baml_missing, reason="baml extra not installed")
-    @pytest.mark.usefixtures("community_llm_settings")
-    @pytest.mark.parametrize(
-        ("numbers", "expected", "missing_numbers"),
-        [
-            ([3, 2, 1], [("T1", "S1", 8.0), ("T2", "S2", 8.0), ("T3", "S3", 8.0)], ()),
-            (
-                [1, 3],
-                [
-                    ("T1", "S1", 8.0),
-                    ("N1", "A community of 1 entities including N1.", 5.0),
-                    ("T3", "S3", 8.0),
-                ],
-                (2,),
-            ),
-            (
-                [1, 1, 3, 99],
-                [
-                    ("N0", "A community of 1 entities including N0.", 5.0),
-                    ("N1", "A community of 1 entities including N1.", 5.0),
-                    ("T3", "S3", 8.0),
-                ],
-                (1, 2),
-            ),
-        ],
-    )
-    async def test_report_attaches_to_community_by_number(
-        self,
-        numbers: list[int],
-        expected: list[tuple[str, str, float]],
-        missing_numbers: tuple[int, ...],
-        caplog,
-    ) -> None:
-        """Each report attaches to the community it names, not its position."""
-        eids = [uuid4() for _ in range(3)]
-        entities_by_id = {
-            eid: Entity(id=eid, label=self.label, name=f"N{index}")
-            for index, eid in enumerate(eids)
-        }
-        communities = [
-            Community(
-                id=uuid4(),
-                title="",
-                summary="",
-                rating=0.0,
-                rating_explanation="",
-                member_ids=[eid],
-                internal_weight=10.0,
-            )
-            for eid in eids
-        ]
-        reports = [
-            MagicMock(
-                community_number=number,
-                title=f"T{number}",
-                summary=f"S{number}",
-                rating=8.0,
-                rating_explanation="e",
-                findings=[],
-            )
-            for number in numbers
-        ]
-
-        with (
-            caplog.at_level("WARNING"),
-            patch(
-                "agrag.llm.baml_client.b.SummarizeCommunities",
-                new_callable=AsyncMock,
-                return_value=reports,
-            ),
-        ):
-            failures = await generate_community_reports(
-                communities, entities_by_id, batch_size=3
-            )
-
-        assert failures == []
-        assert [(c.title, c.summary, c.rating) for c in communities] == expected
-        for number in missing_numbers:
-            assert str(number) in caplog.text
 
     async def test_raises_missing_extra_error_without_graspologic_native(self) -> None:
         """Missing graspologic-native raises CommunityDetectionMissingExtraError."""

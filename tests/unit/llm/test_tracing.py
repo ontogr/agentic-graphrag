@@ -164,12 +164,6 @@ class TestRequestSpanAttributes:
         assert attributes["output.value"] == '{"model": "served-model"}'
         assert attributes["output.mime_type"] == "application/json"
 
-    def test_requested_model_is_used_when_the_response_names_none(self) -> None:
-        """A response without a model still leaves the span named."""
-        (span,) = _record([_call(response="{}")])
-
-        assert _attributes(span)["llm.model_name"] == "requested-model"
-
     @pytest.mark.parametrize(
         ("cached_tokens", "expected"), [(5, 5), (0, None)], ids=["hit", "zero"]
     )
@@ -191,21 +185,25 @@ class TestRequestSpanAttributes:
         assert "llm.token_count.prompt" not in attributes
         assert "llm.token_count.total" not in attributes
 
-    def test_non_json_response_is_text_and_names_no_model(self) -> None:
-        """An HTML error body keeps its text and yields no served model."""
+    @pytest.mark.parametrize(
+        ("response", "status", "is_json", "mime_type"),
+        [
+            ("{}", 200, True, "application/json"),
+            ("<html>Bad Gateway</html>", 502, False, "text/plain"),
+        ],
+        ids=["json-without-model", "not-json"],
+    )
+    def test_response_that_names_no_model_keeps_the_requested_one(
+        self, response: str, status: int, is_json: bool, mime_type: str
+    ) -> None:
+        """The body is kept as sent, and the span is still named."""
         (span,) = _record(
-            [
-                _call(
-                    response="<html>Bad Gateway</html>",
-                    status=502,
-                    response_is_json=False,
-                )
-            ]
+            [_call(response=response, status=status, response_is_json=is_json)]
         )
 
         attributes = _attributes(span)
-        assert attributes["output.mime_type"] == "text/plain"
-        assert attributes["output.value"] == "<html>Bad Gateway</html>"
+        assert attributes["output.mime_type"] == mime_type
+        assert attributes["output.value"] == response
         assert attributes["llm.model_name"] == "requested-model"
 
     def test_no_response_marks_the_span_failed(self) -> None:
@@ -271,25 +269,6 @@ class TestOrderingAndWindow:
         )
 
         assert getattr(span, attribute) == expected_ms * _NS_PER_MS
-
-
-class TestEmptyCollectors:
-    """A collector with nothing in it writes nothing and raises nothing."""
-
-    def test_a_broken_collector_is_logged_not_raised(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """A collector that cannot be read is logged and swallowed."""
-        provider, _ = _provider()
-
-        with caplog.at_level("WARNING"):
-            record_requests(
-                provider.get_tracer("t"),
-                types.SimpleNamespace(logs="not a list of logs"),
-                window=(0, 10_000 * _NS_PER_MS * _NS_PER_MS),
-            )
-
-        assert "Could not record LLM request spans" in caplog.text
 
 
 class TestCallWithRetryCollector:

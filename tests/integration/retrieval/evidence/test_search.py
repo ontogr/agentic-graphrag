@@ -8,6 +8,7 @@ gold passage when its chunk range contains the gold range.
 
 import itertools
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -28,9 +29,9 @@ from agrag.common.data_models.evidence import (
     EvidenceSearchStatus,
     FetchStatus,
     IndexState,
-    LegFailure,
 )
 from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.index_record import IndexInfo
 from agrag.cypher.document_runs import runs_progress_query
 from agrag.cypher.schema import (
     FULLTEXT_COPY_PREFIX,
@@ -38,6 +39,7 @@ from agrag.cypher.schema import (
     vector_index_name,
 )
 from agrag.evidence import SearchCursorError, fetch_evidence, search_evidence
+from agrag.graphdb.base import GraphStore
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.relate import RelateGraphStore
 from agrag.ingestion.graph import Graph
@@ -63,10 +65,6 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 _QUERY = "do you keep and upload my activity to your database"
 _GOLD_START, _GOLD_END = locate(KEEP_TEXT, GOLD_SENTENCE)
-_EMBEDDING_MISMATCH = (
-    "the query embedding model does not match the stored vectors; set the same "
-    "EMBEDDING_* settings that ingestion used or use lexical mode"
-)
 
 
 def _covers_gold(hit: EvidenceSearchHit, keep_key: str) -> bool:
@@ -89,44 +87,34 @@ def _gold_positions(hits: list[EvidenceSearchHit], keep_key: str) -> list[int]:
 
 
 def _hide_index(
-    store: Neo4jGraphStore,
+    store: GraphStore,
     monkeypatch: pytest.MonkeyPatch,
     *,
     name: str,
-    state: str,
-    replacement_name: str | None = None,
+    change: dict[str, Any] | None,
 ) -> None:
-    """Make SHOW INDEXES report one index in a given state, or leave it out.
+    """Make the store list one index with changed fields, or leave it out.
 
     A test database shares one set of indexes across parallel workers, so the
     readiness check is exercised by changing what the store reports for one
     index. The real index is never dropped.
     """
-    original_execute_read = store.execute_read
+    original_list_indexes = store.list_indexes
 
-    async def execute_read(
-        query: str,
-        parameters: Mapping[str, Any] | None = None,
-        *,
-        timeout: float | None = None,
-    ) -> list[dict[str, Any]]:
-        rows = await original_execute_read(query, parameters, timeout=timeout)
-        if "SHOW INDEXES" not in query:
-            return rows
-        if state == "missing":
-            return [row for row in rows if row["name"] != name]
+    async def list_indexes(*, timeout: float | None = None) -> list[IndexInfo]:
+        indexes = await original_list_indexes(timeout=timeout)
+        assert name in {index.name for index in indexes}
         return [
-            {
-                **row,
-                "name": replacement_name or row["name"],
-                "state": state,
-            }
-            if row["name"] == name
-            else row
-            for row in rows
+            index if index.name != name else replace(index, **(change or {}))
+            for index in indexes
+            if index.name != name or change is not None
         ]
 
-    monkeypatch.setattr(store, "execute_read", execute_read)
+    monkeypatch.setattr(store, "list_indexes", list_indexes)
+
+
+_FULLTEXT_INDEX = fulltext_index_name("Chunk", CHUNK_FULLTEXT_PROPERTIES)
+_VECTOR_INDEX = vector_index_name("Chunk", "embedding")
 
 
 @pytest.fixture
@@ -251,13 +239,6 @@ class TestHeadingPaths:
         assert text is not None
         assert text.startswith("| item | price |")
         assert "Bravo" not in text
-
-        rows = await evidence_env.store.execute_read(
-            "MATCH (:Document {document_key: $key})-[:HAS_PART]->(c:Chunk) "
-            "WHERE c.text IS NOT NULL RETURN c.text AS text",
-            {"key": key},
-        )
-        assert all(not row["text"].endswith("Bravo Pricing") for row in rows)
 
     async def test_keyword_search_finds_a_heading_longer_than_the_chunk_size(
         self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
@@ -441,9 +422,7 @@ class TestHybridSearch:
         )
 
         assert result.status is EvidenceSearchStatus.PARTIAL
-        assert result.failures == [
-            LegFailure(leg=EvidenceSearchLeg.SEMANTIC, message="search leg failed")
-        ]
+        assert [f.leg for f in result.failures] == [EvidenceSearchLeg.SEMANTIC]
         positions = _gold_positions(result.hits, evidence_env.keep)
         assert len(positions) == 1
         assert result.hits[positions[0]].legs == [EvidenceSearchLeg.LEXICAL]
@@ -712,31 +691,42 @@ class TestScope:
 class TestIndexReadiness:
     """Search reports index_not_ready instead of an empty list."""
 
-    @pytest.mark.parametrize("state", ["POPULATING", "missing"])
-    async def test_lexical_reports_index_not_ready(
+    @pytest.mark.parametrize(
+        ("mode", "name", "change"),
+        [
+            pytest.param(mode, name, change, id=f"{mode.value}-{label}")
+            for mode, name in (
+                (EvidenceSearchMode.LEXICAL, _FULLTEXT_INDEX),
+                (EvidenceSearchMode.SEMANTIC, _VECTOR_INDEX),
+            )
+            for label, change in (
+                ("populating", {"state": "POPULATING"}),
+                ("missing", None),
+                ("renamed", {"name": "unexpected_index"}),
+                ("other_label", {"labels": ["Document"]}),
+            )
+        ],
+    )
+    async def test_reports_index_not_ready(
         self,
         evidence_env: EvidenceEnv,
         embedder: BagOfWordsEmbedder,
         monkeypatch: pytest.MonkeyPatch,
-        state: str,
+        *,
+        mode: EvidenceSearchMode,
+        name: str,
+        change: dict[str, Any] | None,
     ) -> None:
-        """A full-text index that is not ONLINE gives the not-ready status."""
+        """An index that cannot serve the search call gives the not-ready status."""
         store = evidence_env.store
-        assert isinstance(store, Neo4jGraphStore)
-        _hide_index(
-            store,
-            monkeypatch,
-            name=fulltext_index_name("Chunk", CHUNK_FULLTEXT_PROPERTIES),
-            state=state,
-        )
-
+        _hide_index(store, monkeypatch, name=name, change=change)
         wrong = evidence_env.key("does-not-exist")
 
         result = await search_evidence(
             store,
             embedder,
             _QUERY,
-            mode=EvidenceSearchMode.LEXICAL,
+            mode=mode,
             limit=5,
             scope=frozenset({evidence_env.keep, wrong}),
         )
@@ -745,79 +735,6 @@ class TestIndexReadiness:
         assert result.index_state is IndexState.NOT_READY
         assert result.hits == []
         assert result.unmatched_scope == [wrong]
-
-    @pytest.mark.parametrize(
-        ("mode", "index_name"),
-        [
-            (
-                EvidenceSearchMode.LEXICAL,
-                fulltext_index_name("Chunk", CHUNK_FULLTEXT_PROPERTIES),
-            ),
-            (EvidenceSearchMode.SEMANTIC, vector_index_name("Chunk", "embedding")),
-        ],
-    )
-    async def test_reports_renamed_index_not_ready(
-        self,
-        evidence_env: EvidenceEnv,
-        embedder: BagOfWordsEmbedder,
-        monkeypatch: pytest.MonkeyPatch,
-        mode: EvidenceSearchMode,
-        index_name: str,
-    ) -> None:
-        """A differently named index cannot satisfy the search call."""
-        store = evidence_env.store
-        assert isinstance(store, Neo4jGraphStore)
-        _hide_index(
-            store,
-            monkeypatch,
-            name=index_name,
-            state="ONLINE",
-            replacement_name="unexpected_index",
-        )
-
-        result = await search_evidence(
-            store,
-            embedder,
-            _QUERY,
-            mode=mode,
-            limit=5,
-            scope=frozenset({evidence_env.keep}),
-        )
-
-        assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
-        assert result.index_state is IndexState.NOT_READY
-        assert result.hits == []
-
-    @pytest.mark.parametrize("state", ["POPULATING", "missing"])
-    async def test_semantic_reports_index_not_ready(
-        self,
-        evidence_env: EvidenceEnv,
-        embedder: BagOfWordsEmbedder,
-        monkeypatch: pytest.MonkeyPatch,
-        state: str,
-    ) -> None:
-        """A vector index that is not ONLINE gives the not-ready status."""
-        store = evidence_env.store
-        assert isinstance(store, Neo4jGraphStore)
-        _hide_index(
-            store,
-            monkeypatch,
-            name=vector_index_name("Chunk", "embedding"),
-            state=state,
-        )
-
-        result = await search_evidence(
-            store,
-            embedder,
-            _QUERY,
-            mode=EvidenceSearchMode.SEMANTIC,
-            limit=5,
-            scope=frozenset({evidence_env.keep}),
-        )
-
-        assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
-        assert result.index_state is IndexState.NOT_READY
-        assert result.hits == []
 
 
 class TestLegacyChunkIndex:
@@ -903,30 +820,6 @@ class TestLegacyChunkIndex:
         )
 
 
-class TestHistory:
-    """Search returns only current text after a document update."""
-
-    async def test_after_update_only_new_text_is_found_and_limit_is_filled(
-        self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
-    ) -> None:
-        """Superseded chunks do not take result slots; the new chunks fill the limit."""
-        await evidence_env.graph.update(evidence_env.harbor, text=HARBOR_TEXT_V2)
-
-        result: EvidenceSearchResult = await search_evidence(
-            evidence_env.store,
-            embedder,
-            "lighthouse",
-            mode=EvidenceSearchMode.LEXICAL,
-            limit=3,
-            scope=frozenset({evidence_env.harbor}),
-        )
-
-        assert result.status is EvidenceSearchStatus.OK
-        assert len(result.hits) == 3
-        current_hash = sha256_of(HARBOR_TEXT_V2)
-        assert {hit.content_hash for hit in result.hits} == {current_hash}
-
-
 class TestSearchFailures:
     """Read errors stay inside search's contract."""
 
@@ -939,19 +832,11 @@ class TestSearchFailures:
     ) -> None:
         """A failed index read gives the failed status and no error text."""
         store = evidence_env.store
-        original_execute_read = store.execute_read
 
-        async def execute_read(
-            query: str,
-            parameters: Mapping[str, Any] | None = None,
-            *,
-            timeout: float | None = None,
-        ) -> list[dict[str, Any]]:
-            if "SHOW INDEXES" in query:
-                raise RuntimeError("connection reset by peer at 10.0.0.9")
-            return await original_execute_read(query, parameters, timeout=timeout)
+        async def list_indexes(*, timeout: float | None = None) -> list[IndexInfo]:
+            raise RuntimeError("connection reset by peer at 10.0.0.9")
 
-        monkeypatch.setattr(store, "execute_read", execute_read)
+        monkeypatch.setattr(store, "list_indexes", list_indexes)
 
         result = await search_evidence(
             store,
@@ -1011,47 +896,6 @@ class TestSearchFailures:
             EvidenceSearchLeg.RUN_STATUS
         ]
         assert "10.0.0.9" not in result.model_dump_json()
-
-    @pytest.mark.neo4j_only
-    async def test_index_with_the_right_name_but_another_label_is_not_ready(
-        self,
-        evidence_env: EvidenceEnv,
-        embedder: BagOfWordsEmbedder,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """A same-named index on another label is not used for search."""
-        store = evidence_env.store
-        assert isinstance(store, Neo4jGraphStore)
-        original_execute_read = store.execute_read
-        name = fulltext_index_name("Chunk", CHUNK_FULLTEXT_PROPERTIES)
-
-        async def execute_read(
-            query: str,
-            parameters: Mapping[str, Any] | None = None,
-            *,
-            timeout: float | None = None,
-        ) -> list[dict[str, Any]]:
-            rows = await original_execute_read(query, parameters, timeout=timeout)
-            if "SHOW INDEXES" not in query:
-                return rows
-            return [
-                {**row, "labelsOrTypes": ["Document"]} if row["name"] == name else row
-                for row in rows
-            ]
-
-        monkeypatch.setattr(store, "execute_read", execute_read)
-
-        result = await search_evidence(
-            store,
-            embedder,
-            _QUERY,
-            mode=EvidenceSearchMode.LEXICAL,
-            limit=5,
-            scope=frozenset({evidence_env.keep}),
-        )
-
-        assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
-        assert result.index_state is IndexState.NOT_READY
 
 
 class TestReAddedDocument:
@@ -1151,9 +995,9 @@ class TestDimensionMismatch:
         )
 
         assert result.status is EvidenceSearchStatus.PARTIAL
-        assert result.failures == [
-            LegFailure(leg=EvidenceSearchLeg.SEMANTIC, message=_EMBEDDING_MISMATCH)
-        ]
+        [failure] = result.failures
+        assert failure.leg is EvidenceSearchLeg.SEMANTIC
+        assert "EMBEDDING_" in failure.message
         positions = _gold_positions(result.hits, evidence_env.keep)
         assert positions
         assert result.hits[positions[0]].legs == [EvidenceSearchLeg.LEXICAL]
@@ -1175,9 +1019,9 @@ class TestDimensionMismatch:
         assert result.status is EvidenceSearchStatus.FAILED
         assert result.hits == []
         assert result.coverage is EvidenceCoverage.UNKNOWN
-        assert result.failures == [
-            LegFailure(leg=EvidenceSearchLeg.SEMANTIC, message=_EMBEDDING_MISMATCH)
-        ]
+        [failure] = result.failures
+        assert failure.leg is EvidenceSearchLeg.SEMANTIC
+        assert "EMBEDDING_" in failure.message
 
 
 class TestStaleHitsFillTheWindow:
@@ -1233,6 +1077,8 @@ class TestDocumentScopeGrammar:
         self, evidence_env: EvidenceEnv, embedder: BagOfWordsEmbedder
     ) -> None:
         """A prefix selects every document under it, and ``*`` selects all."""
+        outside = f"elsewhere://{evidence_env.run}/copy"
+        await evidence_env.graph.add(documents=[make_document(outside, KEEP_TEXT)])
         prefix = evidence_env.key("")
         prefixed = await search_evidence(
             evidence_env.store,

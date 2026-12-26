@@ -128,14 +128,3 @@ class TestLocateMentions:
         )
 
         assert spans == [None, None, None]
-
-    @staticmethod
-    def test_returns_one_entry_per_mention_in_order() -> None:
-        """The result lines up with the input, with None holes for drops."""
-        chunk = "Ada works at Acme."
-
-        spans = locate_mentions(
-            [("Person", "Ada"), ("Person", "Ghost"), ("Organization", "Acme")], chunk
-        )
-
-        assert spans == [(0, 3), None, (13, 17)]

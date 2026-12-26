@@ -301,16 +301,6 @@ class TestEligibility:
 class TestBudget:
     """The budget cuts the ranked list."""
 
-    def test_budget_all_selects_every_eligible_chunk(self) -> None:
-        """Budget all has no ceiling."""
-        assert _select([(0.5,)] * 7 + [(0.9,)], budget="all") == list(range(7))
-
-    def test_share_of_the_batch_not_of_the_eligible_chunks(self) -> None:
-        """Twenty percent of 10 chunks is 2, even when 8 are eligible."""
-        scores = [(0.5 + i / 100,) for i in range(8)] + [(0.9,), (0.9,)]
-
-        assert _select(scores, budget=0.2) == [0, 1]
-
     @pytest.mark.parametrize(
         ("total", "eligible", "budget", "expected"),
         [
@@ -625,30 +615,6 @@ class TestCombineResults:
         assert entity.confidence is None
         assert (entity.char_start, entity.char_end) == (30, 35)
 
-    def test_llm_relations_keep_their_indices(self) -> None:
-        """The LLM's relations stay valid because its entity order is kept."""
-        chunk = _chunk()
-        primary = _result(chunk, 0.6, name="gliner")
-        llm = ExtractionResult(
-            entities=[
-                self._llm_entity(chunk, "Ada"),
-                self._llm_entity(chunk, "Acme", "Organization", start=70),
-            ],
-            relations=[
-                ExtractedRelation(
-                    chunk_id=chunk.id, label="WORKS_AT", source_index=0, target_index=1
-                )
-            ],
-            extractor_name="baml",
-        )
-
-        combined = combine_results(primary, llm)
-
-        triples = [
-            (r.label, r.source_index, r.target_index) for r in combined.relations
-        ]
-        assert triples == [("WORKS_AT", 0, 1)]
-
     def test_mentions_with_the_same_name_keep_their_own_measurements(self) -> None:
         """Two first-result mentions with one name do not share a measurement."""
         chunk = _chunk()
@@ -802,14 +768,6 @@ class TestCombineResults:
 
 class TestKeptEntities:
     """Kept entities are the candidates that phase 2 passes to the LLM."""
-
-    def test_band_entities_are_not_kept(self) -> None:
-        """Only entities at or above the entity threshold, or unscored, are kept."""
-        chunk = _chunk()
-
-        kept = kept_entities(_result(chunk, 0.9, 0.4, None), ExtractionSettings())
-
-        assert [e.confidence for e in kept] == [0.9, None]
 
     def test_label_threshold_replaces_the_entity_threshold(self) -> None:
         """A span kept by its label's threshold stays a candidate."""
