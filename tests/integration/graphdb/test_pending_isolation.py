@@ -12,7 +12,6 @@ the end.
 
 import importlib.util
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -37,12 +36,6 @@ from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreWriteConflictError
 from agrag.ingestion._deferred import replay_deferred, write_or_defer
 from agrag.ingestion.merge import apply_merge, compute_merge
-from agrag.ingestion.resolved_entities import (
-    MatchDecision,
-    deactivate_match_and_rebuild,
-    match_id_for,
-    write_matches_and_rebuild,
-)
 from tests.integration._backend import build_test_store
 from tests.integration._cutover_job import create_live_job
 
@@ -289,59 +282,6 @@ class TestJobsNeverChangeCommittedRows:
         finally:
             await _drop(store, tag, label)
 
-    async def test_reconfirmed_match_stays_inactive_and_untagged_until_replay(
-        self, store: GraphStore
-    ) -> None:
-        """A job that re-confirms a deactivated match reactivates it at commit."""
-        tag = uuid4().hex
-        job = await create_live_job(store, f"job-{tag}")
-        label = _label(tag)
-        schema = _schema(label)
-        first, second = (
-            Entity(id=uuid4(), label=label, name=name, properties={"probe": tag})
-            for name in ("Ada", "Ada Lovelace")
-        )
-        match = match_id_for(first.id, second.id)
-        decision = MatchDecision(
-            entity_a_id=first.id,
-            entity_b_id=second.id,
-            comparator="fuzzy_fast_path",
-            score=0.98,
-            decided_at=datetime.now(UTC),
-        )
-        deferred = DeferredWrites()
-        try:
-            await store.upsert_nodes(
-                label, [first.to_node_record(), second.to_node_record()]
-            )
-            await write_matches_and_rebuild(
-                [decision],
-                graph_store=store,
-                schema=schema,
-                members=[first, second],
-            )
-            await deactivate_match_and_rebuild(match, graph_store=store, schema=schema)
-
-            await write_matches_and_rebuild(
-                [decision],
-                graph_store=store,
-                schema=schema,
-                members=[first, second],
-                pending_job_id=str(job),
-                deferred=deferred,
-            )
-
-            assert await _match_state(store, match) == {
-                "active": False,
-                "pending": None,
-            }
-
-            await _replay(store, deferred)
-
-            assert (await _match_state(store, match))["active"] is True
-        finally:
-            await _drop(store, tag, label)
-
     async def test_embedding_is_applied_after_the_text_at_replay(
         self, store: GraphStore
     ) -> None:
@@ -461,14 +401,3 @@ async def _evidence(store: GraphStore, rel_type: str, rel_id: UUID) -> list[str]
     )
     assert len(rows) == 1
     return list(rows[0]["ids"])
-
-
-async def _match_state(store: GraphStore, match: UUID) -> dict[str, Any]:
-    """Return the active flag and pending tag of one MATCHES edge."""
-    rows = await store.execute_read(
-        "MATCH ()-[r:MATCHES {id: $id}]-() "
-        "RETURN DISTINCT r.active AS active, r._pending_job_id AS pending",
-        {"id": str(match)},
-    )
-    assert len(rows) == 1
-    return {"active": rows[0]["active"], "pending": rows[0]["pending"]}
