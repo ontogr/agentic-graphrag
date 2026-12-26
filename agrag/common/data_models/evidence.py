@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field, computed_field, field_validator, model_va
 
 from agrag.common.data_models.document_run import DocumentRunStatus
 from agrag.common.data_models.mcp_job import McpJobState
-from agrag.common.data_models.owner_readiness import OwnerReadinessState
 
 
 CONTENT_HASH_PREFIX_LENGTH = 16
@@ -373,16 +372,6 @@ class EvidenceSearchResult(BaseModel):
     failures: list[LegFailure] = Field(default_factory=list)
     reranked: bool = False
     unmatched_scope: list[str] = Field(default_factory=list)
-
-
-class EvidenceSearchReply(EvidenceSearchResult):
-    """A search result as a tool reply, with the owner's embedding readiness.
-
-    Attributes:
-        embedding: The embedding readiness of the owner that ran the search.
-    """
-
-    embedding: OwnerReadinessState
 
 
 class FetchStatus(StrEnum):

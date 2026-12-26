@@ -27,7 +27,7 @@ Each entry is an exact document key, a folder prefix that ends in `/`, or `*` fo
 
 The scope does not limit crash recovery. A write that opens the graph, which is the first write and the first write after the stored schema changes, finishes or rolls back every unfinished write job, including jobs for documents outside the scope. Recovery only completes work that was already started, returns nothing to the caller, and a recovery error does not fail the write.
 
-A document whose add stopped partway is searchable. Its `agrag_search_evidence` hits and its `agrag_list_documents` entry include a `run` field with the state and the number of chunks done, left and failed. The field is `null` once the document is complete. In an `agrag_search_evidence` reply, `run` is also `null` when the server could not read the run status, and `failures` then lists the leg `run_status`.
+A document whose add stopped partway is searchable. Its `agrag_list_documents` entry includes a `run` field with the state and the number of chunks done, left and failed. The field is `null` once the document is complete.
 
 The server refuses to start when the list holds no key. Blank entries and entries that hold only spaces do not count. The server writes this line to stderr and exits with status 2:
 
@@ -55,11 +55,11 @@ Add an entry like this one to the MCP configuration of your client:
 
 Set `RELATE_GRAPH_DIR` when the server starts outside the project directory. For Neo4j, set `MCP_GRAPH_STORE=neo4j` and the `NEO4J_*` variables. For FalkorDB, set `MCP_GRAPH_STORE=falkordb` and `FALKORDB_URL`. Set `FALKORDB_GRAPH` if you use a custom graph name. Keep `EMBEDDING_MODEL_NAME` consistent with ingestion.
 
-If ingestion uses Qdrant, also install the `qdrant` extra and set `MCP_VECTOR_STORE=qdrant`, `QDRANT_URL`, and `QDRANT_COLLECTION_PREFIX` to the ingestion values. Set `QDRANT_API_KEY` for an authenticated endpoint. MCP checks recorded placement before serving requests. [Choose where vectors live](./choose-where-vectors-live.mdx) describes collection configuration and repair. Hybrid evidence searches use one internally fused Qdrant leg, reported as `semantic`; lexical-only search still uses graph full-text indexes.
+If ingestion uses Qdrant, also install the `qdrant` extra and set `MCP_VECTOR_STORE=qdrant`, `QDRANT_URL`, and `QDRANT_COLLECTION_PREFIX` to the ingestion values. Set `QDRANT_API_KEY` for an authenticated endpoint. MCP checks recorded placement before serving requests. [Choose where vectors live](./choose-where-vectors-live.mdx) describes collection configuration and repair.
 
-For Milvus, install the `milvus` extra instead and set `MCP_VECTOR_STORE=milvus`, `MILVUS_URI`, and `MILVUS_COLLECTION_PREFIX` to the ingestion values. Supply `MILVUS_TOKEN` privately for authenticated endpoints. The same placement checks and internally fused hybrid-search behavior apply.
+For Milvus, install the `milvus` extra instead and set `MCP_VECTOR_STORE=milvus`, `MILVUS_URI`, and `MILVUS_COLLECTION_PREFIX` to the ingestion values. Supply `MILVUS_TOKEN` privately for authenticated endpoints. The same placement checks apply.
 
-The server loads the embedding model on the first semantic or hybrid search. Logs go to stderr, and stdout carries only protocol messages.
+The owner prepares the embedding model in the background when it starts. Logs go to stderr, and stdout carries only protocol messages.
 
 ## Share a graph between sessions
 
@@ -77,7 +77,7 @@ The first session waits for the graph store to open. Once it opens, the client c
 | Owner state | What the client can do |
 | --- | --- |
 | `starting`, `opening_store` | Wait for the connection to open. |
-| `model_preparing` | Run lexical searches, list documents, fetch evidence, read job status, or list pending work. Schema additions and document adds return a waiting job. Other operations that need embeddings report that the model is still preparing. |
+| `model_preparing` | List documents, fetch evidence, read job status, or list pending work. Schema additions and document adds return a waiting job. Other operations that need embeddings report that the model is still preparing. |
 | `placement_mismatch` | Keep reading without embeddings. Embedding operations report why the model or vector store differs from the graph's recorded placement. |
 | `failed` | Keep reading without embeddings. Embedding operations report the preparation failure. A new owner tries again. |
 | `ready` | Use both lexical and embedding operations. The owner has resumed unfinished document runs and processed the waiting jobs in order. |
@@ -119,16 +119,13 @@ These tools work with only a document scope. Each tool reads the documents you l
 
 | Tool | What it does | Call it when |
 | --- | --- | --- |
-| `agrag_search_evidence` | Finds passages by full-text search, semantic search, or both. Each hit has an evidence id and the whole passage text. | You have a question and no passage yet. |
 | `agrag_fetch_evidence` | Returns the exact text for evidence ids, with the title, source, and version status. | You are about to quote or cite a passage. |
-| `agrag_navigate_document_tree` | Moves from a passage to its parent section, the other passages under the same parent, sibling sections, the previous or next passage, or table context. | You need the section or the table rows around a hit. |
-| `agrag_entity_search` | Finds entities by name or meaning, each with up to three passages that mention it. | The question names a person, product, clause, or other thing from the schema. |
-| `agrag_explore_relationships` | Follows the relations of an entity out to two steps. Each relation is an assertion that a passage states, or a path that no passage states. | The question asks how things connect. |
+| `agrag_search_themes` | Matches a broad question to community themes and returns the passages that mention their entities. | The question is broad and asks about the main topics. |
 | `agrag_check_citations` | Checks citations in a draft and renders the answer with its sources. | Your answer cites evidence and you want to confirm each citation before you return it. |
 
-`agrag_search_evidence` returns 5 passages by default. Pass `limit` to ask for more, up to `MCP_MAX_HITS`. The server caps a larger `limit` and sets `truncated` to `true`. If the reply is larger than `MCP_MAX_RESPONSE_CHARS`, the server drops the lowest-ranked passages from the end and sets `truncated` to `true`. When `has_more` is true, pass `next_cursor` as `cursor` with the same query and mode to [read the passages that follow](../tools/passage-search.mdx#read-the-next-page). After a drop, those start after the last passage in the reply. If not even the first passage fits, the call returns a tool error that names the passage and says to raise `MCP_MAX_RESPONSE_CHARS` or ingest the document with smaller chunks. `agrag_fetch_evidence` follows the same rule. Its error also says that the other ids can be fetched without the one that does not fit.
+If the reply is larger than `MCP_MAX_RESPONSE_CHARS`, `agrag_fetch_evidence` drops the trailing outcomes and sets `truncated` to `true`. If not even the first outcome fits, the call returns a tool error. The error says to raise `MCP_MAX_RESPONSE_CHARS` or ingest the document with smaller chunks, and that the other ids can be fetched without the one that does not fit.
 
-A typical session starts with `agrag_search_evidence`, fetches the best hits with `agrag_fetch_evidence`, and then writes an answer that cites the fetched ids. When the question names an entity, start with `agrag_entity_search` and `agrag_explore_relationships`, then fetch the passages on the edges you use. Pass the question and the whole draft to `agrag_check_citations`. Use its rendered answer and check the summary for uncited sentences.
+Theme search returns no themes until `agrag_apply_communities` has written communities. A typical session starts with `agrag_search_themes` for a broad question, fetches the passages it returns with `agrag_fetch_evidence`, and then writes an answer that cites the fetched ids. Pass the question and the whole draft to `agrag_check_citations`. Use its rendered answer and check the summary for uncited sentences.
 
 If `agrag_check_citations` reports a problem, follow the returned next step and check the revised draft. The server validates citations against complete fetches from the current session. [Check citations](../tools/check-citations.mdx#on-the-mcp-server) describes the response and how to map local sources to web links.
 
@@ -160,7 +157,7 @@ The approval check covers writes that go through the server. A process that writ
 
 Some operations return a job ID while work runs in the background. Call `agrag_get_job` with that ID for status and progress. You can wait up to 20 seconds in one call with `wait_seconds`. Larger values wait 20 seconds. Use `agrag_cancel_job` to request cancellation at the next safe point.
 
-Job replies, and the replies of `agrag_search_evidence`, `agrag_list_documents` and `agrag_submit_work_results`, include `embedding`. It is the embedding readiness of the server, such as `ready` or `model_preparing`. A job reply also lists the `runs` of the documents it names. Each run gives `chunks_total`, `chunks_done`, `chunks_left` and `chunks_failed`.
+Job replies, and the replies of `agrag_list_documents` and `agrag_submit_work_results`, include `embedding`. It is the embedding readiness of the server, such as `ready` or `model_preparing`. A job reply also lists the `runs` of the documents it names. Each run gives `chunks_total`, `chunks_done`, `chunks_left` and `chunks_failed`.
 
 The finished job of `agrag_add_document`, `agrag_add_file`, `agrag_update_document` and `agrag_submit_work_results` for extraction work carries `report` in its result. Read it from the job that `agrag_get_job` returns. `report` gives `entities_saved`, `relations_saved`, `entities_removed`, `relations_removed`, `removed_by_reason` and `top_removed_labels`. The counts cover extracted items, so a low removed count does not mean the model found everything. A fixed schema removes what it does not declare, so the report shows what the schema left out.
 
@@ -196,7 +193,7 @@ The server caps what it returns. A result states when it left items out.
 
 Client extraction batches keep their own limits: a list returns 5 items by default and at most 10, and a submission accepts at most 20 results.
 
-A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `agrag_search_evidence`, `agrag_fetch_evidence`, and `agrag_check_citations`, which drop trailing hits, fetch outcomes or source entries. Search and fetch set `truncated` to true. Citation checks return the number of dropped sources. Every other tool returns an error that starts with `Nothing was returned` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
+A result over `MCP_MAX_RESPONSE_CHARS` is shortened for `agrag_fetch_evidence` and `agrag_check_citations`, which drop trailing fetch outcomes or source entries. Fetch sets `truncated` to true. Citation checks return the number of dropped sources. Every other tool returns an error that starts with `Nothing was returned` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
 
 The [Configuration reference](../reference/configuration.mdx#mcp-server) lists every variable.
 
@@ -211,8 +208,6 @@ The [tools reference](../reference/tools.mdx#graph-writes) lists the graph write
 ## Read a graph with Weaviate vectors
 
 Install the `weaviate` extra beside the graph extra. Set `MCP_VECTOR_STORE=weaviate` and the same `WEAVIATE_MODE`, `WEAVIATE_URL`, `WEAVIATE_COLLECTION_PREFIX`, and credentials used for ingestion. Custom deployments also need `WEAVIATE_GRPC_PORT`. The server validates placement before serving requests. A different prefix, store, or embedding configuration cannot read that graph's vectors.
-
-Store-hybrid hits report `legs=["semantic"]` because Weaviate fuses dense and lexical results internally. Lexical-only evidence search still uses the graph's full-text index.
 
 ## Let the client's model do the LLM work
 

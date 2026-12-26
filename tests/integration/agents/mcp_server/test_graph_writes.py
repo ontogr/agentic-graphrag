@@ -12,6 +12,12 @@ from typing import Any
 import pytest
 from mcp import Client
 
+from agrag.common.data_models.entity_search import ExplorationStatus
+from agrag.common.data_models.evidence import (
+    EvidenceSearchMode,
+    EvidenceSearchResult,
+)
+from agrag.evidence import entity_search, explore_relationships, search_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.schema.loader import load_schema
 from tests.integration._backend import isolated_test_store
@@ -22,6 +28,7 @@ from tests.integration.agents.mcp_server._graph_client import (
     text_of,
 )
 from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
     NoEntityExtractor,
 )
 
@@ -32,6 +39,19 @@ _INLINE_SCHEMA = {
     "entities": [],
     "relations": [],
 }
+
+
+async def _lexical_hits(
+    store: GraphStore, query: str, document_key: str
+) -> EvidenceSearchResult:
+    """Run a lexical search over one document, reading the store directly."""
+    return await search_evidence(
+        store,
+        BagOfWordsEmbedder(),
+        query,
+        mode=EvidenceSearchMode.LEXICAL,
+        scope=frozenset({document_key}),
+    )
 
 
 def _item_for(items: list[dict[str, Any]], text: str) -> dict[str, Any]:
@@ -92,9 +112,6 @@ class TestMcpGraphWrites:
             listed = await client.call_tool(
                 "agrag_list_documents", {"document_key": key}
             )
-            found = await client.call_tool(
-                "agrag_search_evidence", {"query": "Ada", "mode": "lexical"}
-            )
 
         [run] = added["runs"]
         assert "Ada met Bob in Paris." in item["input"]["text"]
@@ -107,7 +124,6 @@ class TestMcpGraphWrites:
         assert submitted["embedding"] == "ready"
         assert listed.structured_content["state"] == "current"
         assert listed.structured_content["run"]["state"] == "complete"
-        assert found.structured_content["embedding"] == "ready"
 
     async def test_get_job_accepts_a_wait_outside_the_allowed_range(
         self, empty_store: GraphStore
@@ -200,26 +216,33 @@ class TestMcpGraphWrites:
             remaining = await client.call_tool(
                 "agrag_list_pending_work", {"kind": "extraction"}
             )
+            scope = frozenset(texts)
             hits = {
                 name: {
-                    hit["name"]
+                    hit.name
                     for hit in (
-                        await client.call_tool(
-                            "agrag_entity_search", {"query": name, "mode": "lexical"}
+                        await entity_search(
+                            empty_store,
+                            BagOfWordsEmbedder(),
+                            name,
+                            scope=scope,
+                            mode=EvidenceSearchMode.LEXICAL,
                         )
-                    ).structured_content["hits"]
+                    ).hits
                 }
                 for name in ("Ada", "Bob", "Atlantis")
             }
             ada_hits = (
-                await client.call_tool(
-                    "agrag_entity_search", {"query": "Ada", "mode": "lexical"}
+                await entity_search(
+                    empty_store,
+                    BagOfWordsEmbedder(),
+                    "Ada",
+                    scope=scope,
+                    mode=EvidenceSearchMode.LEXICAL,
                 )
-            ).structured_content["hits"]
-            ada_id = next(hit["entity_id"] for hit in ada_hits if hit["name"] == "Ada")
-            explored = await client.call_tool(
-                "agrag_explore_relationships", {"entity_id": ada_id}
-            )
+            ).hits
+            ada_id = next(hit.entity_id for hit in ada_hits if hit.name == "Ada")
+            explored = await explore_relationships(empty_store, ada_id, scope=scope)
             shoe_size_rows = await empty_store.execute_read(
                 "MATCH (n) WHERE n.shoe_size IS NOT NULL RETURN count(n) AS count",
                 {},
@@ -253,14 +276,10 @@ class TestMcpGraphWrites:
         assert "Ada" in hits["Ada"]
         assert "Bob" in hits["Bob"]
         assert "Atlantis" not in hits["Atlantis"]
-        assert explored.is_error is False, text_of(explored)
-        [knows] = [
-            edge
-            for edge in explored.structured_content["edges"]
-            if edge["relation_type"] == "KNOWS"
-        ]
-        [passage] = knows["evidence"]
-        assert passage["quote"] == "Ada met Bob"
+        assert explored.status is ExplorationStatus.OK
+        [knows] = [edge for edge in explored.edges if edge.relation_type == "KNOWS"]
+        [passage] = knows.evidence
+        assert passage.quote == "Ada met Bob"
 
     async def test_malformed_result_is_returned_and_the_others_are_saved(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch
@@ -364,14 +383,12 @@ class TestMcpGraphWrites:
                 },
             )
             stored = await client.call_tool("agrag_get_schema", {})
-            found = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
-            )
+            found = await _lexical_hits(empty_store, "lighthouse", "notes/harbor.txt")
 
         assert added["state"] == "done"
         assert added["result"]["schema"] == default_name
         assert stored.structured_content["schema"]["name"] == default_name
-        assert found.structured_content["hits"]
+        assert found.hits
 
     async def test_readding_a_document_key_replaces_its_text(
         self, empty_store: GraphStore
@@ -389,16 +406,12 @@ class TestMcpGraphWrites:
                 "agrag_add_document",
                 {"document_key": key, "text": "The harbor closed for repairs."},
             )
-            old = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
-            )
-            new = await client.call_tool(
-                "agrag_search_evidence", {"query": "repairs", "mode": "lexical"}
-            )
+            old = await _lexical_hits(empty_store, "lighthouse", key)
+            new = await _lexical_hits(empty_store, "repairs", key)
 
         assert readded["state"] == "done"
-        assert old.structured_content["hits"] == []
-        assert len(new.structured_content["hits"]) == 1
+        assert old.hits == []
+        assert len(new.hits) == 1
 
     async def test_inline_note_under_a_path_key_is_not_linked_as_a_local_file(
         self, empty_store: GraphStore
@@ -411,14 +424,12 @@ class TestMcpGraphWrites:
                 "agrag_add_document",
                 {"document_key": key, "text": "The lighthouse logged ferry signals."},
             )
-            found = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
-            )
-            [hit] = found.structured_content["hits"]
+            found = await _lexical_hits(empty_store, "lighthouse", key)
+            [hit] = found.hits
             await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
+                "agrag_fetch_evidence", {"evidence_ids": [hit.evidence_id]}
             )
-            draft = f"The lighthouse logged ferry signals [{hit['evidence_id']}]."
+            draft = f"The lighthouse logged ferry signals [{hit.evidence_id}]."
             checked = await client.call_tool(
                 "agrag_check_citations",
                 {"question": "What did the lighthouse log?", "draft": draft},
@@ -430,34 +441,6 @@ class TestMcpGraphWrites:
         assert "inline://" not in answer
         assert source["link"] is None
         assert "### Sources" in answer
-
-    async def test_search_evidence_returns_a_long_chunk_whole(
-        self, empty_store: GraphStore
-    ) -> None:
-        """MCP search returns a chunk longer than 1200 characters whole."""
-        key = "notes/long-lighthouse.txt"
-        text = "lighthouse " * 149 + "lighthouse"
-
-        async with Client(graph_server(empty_store)) as client:
-            added = await run_job(
-                client, "agrag_add_document", {"document_key": key, "text": text}
-            )
-            assert added["state"] == "done"
-            found = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
-            )
-            assert found.is_error is False, text_of(found)
-            [hit] = found.structured_content["hits"]
-            fetched = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
-            )
-
-        assert fetched.is_error is False, text_of(fetched)
-        [passage] = fetched.structured_content["outcomes"]
-        assert passage["text"] == text
-        assert passage["source_path"] is None
-        assert len(text) > 1200
-        assert hit["text"] == text
 
     async def test_concurrent_schema_setup_and_first_add_leave_one_schema(
         self, empty_store: GraphStore
@@ -518,10 +501,8 @@ class TestMcpGraphWrites:
             assert [
                 row["document_key"] for row in listed.structured_content["documents"]
             ] == [key]
-            found = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
-            )
-            assert found.structured_content["hits"]
+            found = await _lexical_hits(empty_store, "lighthouse", key)
+            assert found.hits
 
             updated = await run_job(
                 client,
@@ -529,15 +510,11 @@ class TestMcpGraphWrites:
                 {"document_key": key, "text": "The harbor log lists tide tables."},
             )
             assert updated["state"] == "done"
-            stale = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
-            )
-            fresh = await client.call_tool(
-                "agrag_search_evidence", {"query": "tide", "mode": "lexical"}
-            )
+            stale = await _lexical_hits(empty_store, "lighthouse", key)
+            fresh = await _lexical_hits(empty_store, "tide", key)
 
-        assert stale.structured_content["hits"] == []
-        assert fresh.structured_content["hits"]
+        assert stale.hits == []
+        assert fresh.hits
 
     @pytest.mark.parametrize(
         ("narrow_settings", "reason"),

@@ -6,7 +6,7 @@ description: The names, parameters, and limits of the evidence, task, decision, 
 
 # Tools
 
-The evidence tools search, read, and cite your documents. The task and decision tools record and read an agent's work. The built-in agent and the MCP server expose both groups under the names below. The graph tools read and change the graph, and only the MCP server offers them. Python exposes the evidence operations as functions in `agrag.evidence`.
+The evidence tools search, read, and cite your documents. The task and decision tools record and read an agent's work. The built-in agent exposes both groups under the names below. The MCP server exposes the names in the MCP column, and `none` means it does not offer that operation. The graph tools read and change the graph, and only the MCP server offers them. Python exposes the evidence operations as functions in `agrag.evidence`.
 
 ## Tool names
 
@@ -16,11 +16,11 @@ The MCP server prefixes each tool name with `agrag_`. The Python and built-in ag
 
 | Operation | Python function and agent tool | MCP tool |
 |---|---|---|
-| Passage search | `search_evidence` | `agrag_search_evidence` |
+| Passage search | `search_evidence` | none |
 | Fetch exact text | `fetch_evidence` | `agrag_fetch_evidence` |
-| Document tree navigation | `navigate_document_tree` | `agrag_navigate_document_tree` |
-| Entity search | `entity_search` | `agrag_entity_search` |
-| Relationship exploration | `explore_relationships` | `agrag_explore_relationships` |
+| Document tree navigation | `navigate_document_tree` | none |
+| Entity search | `entity_search` | none |
+| Relationship exploration | `explore_relationships` | none |
 | Theme search | `search_themes` | `agrag_search_themes` |
 | Citation check | `check_citations` | `agrag_check_citations` |
 | Numbered references | `render_citations` | `agrag_check_citations` returns the rendered answer and sources. |
@@ -86,12 +86,8 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 
 | Tool | Group | On the agent | Notes |
 | --- | --- | --- | --- |
-| `agrag_search_evidence` | Evidence | Yes | Passage search. |
 | `agrag_fetch_evidence` | Evidence | Yes | Returns the whole text of each id. On MCP, trailing outcomes are dropped to fit `MCP_MAX_RESPONSE_CHARS`. |
 | `agrag_check_citations` | Evidence | Yes | Checks citations in the whole draft and returns the rendered answer, sources and summary. |
-| `agrag_entity_search` | Evidence | Yes | |
-| `agrag_explore_relationships` | Evidence | Yes | |
-| `agrag_navigate_document_tree` | Evidence | Yes | |
 | `agrag_search_themes` | Evidence | Yes | |
 | `agrag_get_schema` | Schema read | No | Returns the stored schema in canonical JSON, JSON Schema, JSON-LD, or SHACL format. |
 | `agrag_preview_schema_source` | Schema read | No | Checks an inline or built-in schema. |
@@ -163,7 +159,7 @@ Searches the text of current document versions in scope and returns ranked passa
 |---|---|---|---|
 | `query` | string | required | Plain words. Query syntax has no effect. |
 | `mode` | `lexical`, `semantic`, or `hybrid` | `hybrid` | `hybrid` runs both searches and fuses them. |
-| `limit` | integer | 10 (MCP 5) | Agent 1 to 50. MCP at least 1, capped at `MCP_MAX_HITS` (default 10). Python any positive integer. |
+| `limit` | integer | 10 | Agent 1 to 50. Python any positive integer. |
 | `cursor` | string | none | The `next_cursor` of an earlier result with the same query, mode, and scope. `limit` can differ. A [refused cursor](../tools/passage-search.mdx#read-the-next-page) is an error. |
 
 Returns an `EvidenceSearchResult` with `status`, `hits`, `has_more`, `next_cursor`, `coverage`, `truncated`, `index_state`, and `failures`. A hit has `evidence_id`, `document_key`, `title`, `content_hash`, `version_id`, `location`, `text`, `score`, and `legs`. `text` is the whole passage.
@@ -197,10 +193,10 @@ Finds entities by name or meaning, each with up to three mentioning passages. [E
 
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
-| `query` | string | required | MCP accepts 1 to 1000 characters. |
-| `labels` | list of strings | all entity labels | MCP accepts up to 20 labels. |
+| `query` | string | required | |
+| `labels` | list of strings | all entity labels | |
 | `mode` | `lexical`, `semantic`, or `hybrid` | `hybrid` | As in passage search. |
-| `limit` | integer | 10 | 1 to 50. MCP also caps it at `MCP_MAX_HITS`. |
+| `limit` | integer | 10 | 1 to 50. |
 | `include_derived` | boolean | true | Include derived relationships adjacent to each hit. |
 
 Python adds `support_limit`, the most passages listed for each entity, with a default of 3. Returns an `EntityResult` with `status`, `hits`, `truncated`, `index_state`, and `failures`. A hit has `entity_id`, `label`, `name`, `other_names`, `properties`, `kind`, `score`, `legs`, `support`, and `derived_relationships`. A matched group is one hit, and `other_names` lists the other names of its members. The result sets `derived_relationships_failed` if it could not read the derived relationships.
@@ -211,9 +207,9 @@ Follows the relations around one entity. [Explore relationships](../tools/explor
 
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
-| `entity_id` | string | required | A canonical lowercase UUID from `agrag_entity_search`. |
+| `entity_id` | string | required | A canonical lowercase UUID from entity search. |
 | `depth` | integer | 1 | 1 or 2. |
-| `relation_types` | list of strings | all schema relation types | MCP accepts up to 20 types. |
+| `relation_types` | list of strings | all schema relation types | |
 | `max_nodes` | integer | 25 | 1 to 200. |
 | `max_edges` | integer | 50 | 1 to 200. |
 | `include_derived` | boolean | true | Include derived relationships in the traversal and result. |
@@ -407,6 +403,4 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 | Tool calls in one run | `max_tool_calls`, default 20 | none |
 | Steps in one run | `recursion_limit`, default 50 | none |
 
-Search accepts a `limit` of up to 50 hits, subject to `MCP_MAX_HITS`. Each hit holds a whole passage, so a large search can exceed a lowered reply budget. The server drops the lowest-ranked hits until the reply fits, and sets `truncated` to true. `next_cursor` then continues after the last hit in the reply.
-
-Search, fetch, and check-citations results count their JSON twice, once for each copy the SDK sends, and set `truncated` when they drop trailing items to fit `MCP_MAX_RESPONSE_CHARS`. If not even the first hit or outcome fits, search and fetch return a tool error that names the passage. Raise `MCP_MAX_RESPONSE_CHARS`, or ingest the document with smaller chunks. For fetch, the other ids in the call can still be fetched. The other MCP tools count the UTF-8 bytes of one JSON copy, although the result arrives both as structured content and as text, so it can take about twice the limit. Their results are not cut, so a result over the limit returns an error. [Agent loop](../concepts/agent-loop.mdx#limits) describes the agent settings, and the [configuration reference](./configuration.mdx#mcp-server) lists the MCP variables.
+Fetch and check-citations results count their JSON twice, once for each copy the SDK sends, and set `truncated` when they drop trailing items to fit `MCP_MAX_RESPONSE_CHARS`. If not even the first outcome fits, fetch returns a tool error that names the passage. Raise `MCP_MAX_RESPONSE_CHARS`, or ingest the document with smaller chunks. For fetch, the other ids in the call can still be fetched. The other MCP tools count the UTF-8 bytes of one JSON copy, although the result arrives both as structured content and as text, so it can take about twice the limit. Their results are not cut, so a result over the limit returns an error. [Agent loop](../concepts/agent-loop.mdx#limits) describes the agent settings, and the [configuration reference](./configuration.mdx#mcp-server) lists the MCP variables.

@@ -17,23 +17,16 @@ import pytest
 from mcp import Client
 
 from agrag.chunking import Chunker
-from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.evidence import (
     CheckedAnswer,
     CitationVerdict,
-    EvidenceSearchHit,
-    EvidenceSearchLeg,
     EvidenceSearchMode,
-    EvidenceSearchReply,
-    EvidenceSearchResult,
-    EvidenceSearchStatus,
     FetchOutcome,
     FetchResult,
     FetchStatus,
 )
-from agrag.cypher.document_runs import runs_progress_query
-from agrag.cypher.schema import fulltext_index_name, vector_index_name
+from agrag.common.data_models.theme_search import ThemeResult
 from agrag.embedding.base import Embedder
 from agrag.evidence import check_citations, fetch_evidence, search_evidence
 from agrag.graphdb.neo4j import Neo4jGraphStore
@@ -48,7 +41,6 @@ from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     HARBOR_TEXT,
     KEEP_TEXT,
-    VECTOR_DIMENSIONS,
     VIBER_TEXT,
     BagOfWordsEmbedder,
     NoEntityExtractor,
@@ -60,7 +52,6 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
 _LEXICAL_QUERY = "keep upload activity database"
-_HYBRID_QUERY = "do you keep and upload my activity to your database"
 _COUNT_QUERY = (
     "MATCH (d:Document) WHERE d.document_key STARTS WITH $prefix "
     "OPTIONAL MATCH (d)-[r]->(c) "
@@ -72,7 +63,7 @@ _GOLD_START, _GOLD_END = locate(KEEP_TEXT, GOLD_SENTENCE)
 
 
 class _HookedStore(Neo4jGraphStore):
-    """A Neo4j store whose reads can be delayed, failed or filtered.
+    """A Neo4j store whose reads can be delayed or failed.
 
     Reads, writes and connections go through the wrapped store, which the test
     corpus was written with. The server's startup job recovery writes through
@@ -80,32 +71,16 @@ class _HookedStore(Neo4jGraphStore):
 
     Args:
         inner: The store that answers the reads.
-        hide_lexical_index: When True, SHOW INDEXES omits the chunk full-text
-            index, as if it were missing.
-        vector_dimensions: The dimension reported by the vector index metadata,
-            or None to report that the vector index is absent.
 
     Attributes:
         before_read: Awaited before each read. It can block or raise. Tests set
             it after the server connects, so the startup reads still succeed.
     """
 
-    def __init__(
-        self,
-        inner: Neo4jGraphStore,
-        *,
-        hide_lexical_index: bool = False,
-        vector_dimensions: int | None = VECTOR_DIMENSIONS,
-    ) -> None:
+    def __init__(self, inner: Neo4jGraphStore) -> None:
         super().__init__(settings=Neo4jSettings())
         self._inner = inner
         self.before_read: Callable[[], Awaitable[None]] | None = None
-        self.vector_dimensions = vector_dimensions
-        self._hidden_index = (
-            fulltext_index_name(CHUNK_LABEL, CHUNK_FULLTEXT_PROPERTIES)
-            if hide_lexical_index
-            else None
-        )
 
     async def connect(self) -> None:
         """Connect the wrapped store."""
@@ -127,25 +102,7 @@ class _HookedStore(Neo4jGraphStore):
         """Run a read on the wrapped store, after the hook."""
         if self.before_read is not None:
             await self.before_read()
-        rows = await self._inner.execute_read(query, parameters, timeout=timeout)
-        if "SHOW INDEXES" not in query:
-            return rows
-        name = vector_index_name(CHUNK_LABEL, "embedding")
-        if self.vector_dimensions is None:
-            rows = [row for row in rows if row["name"] != name]
-        else:
-            rows = [
-                {
-                    **row,
-                    "options": {
-                        "indexConfig": {"vector.dimensions": self.vector_dimensions}
-                    },
-                }
-                if row["name"] == name
-                else row
-                for row in rows
-            ]
-        return [row for row in rows if row["name"] != self._hidden_index]
+        return await self._inner.execute_read(query, parameters, timeout=timeout)
 
 
 class _BlockFirstRead:
@@ -231,14 +188,10 @@ class TestToolListing:
 
         evidence_names = {
             "agrag_check_citations",
-            "agrag_explore_relationships",
             "agrag_fetch_evidence",
-            "agrag_entity_search",
             "agrag_get_schema",
             "agrag_list_matches",
-            "agrag_navigate_document_tree",
             "agrag_preview_communities",
-            "agrag_search_evidence",
             "agrag_search_themes",
         }
         names = sorted(tool.name for tool in listing.tools)
@@ -267,17 +220,17 @@ class TestToolListing:
         assert evidence_env.viber not in keys
         assert status["document_key"] == evidence_env.keep
 
-    async def test_unknown_label_is_reported_as_a_tool_error(
+    async def test_wrong_argument_type_is_reported_as_a_tool_error(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """A schema argument error reaches the client with the valid names."""
+        """A schema argument error reaches the client and names the argument."""
         async with Client(_server(evidence_env.store, evidence_env)) as client:
             response = await client.call_tool(
-                "agrag_entity_search", {"query": "harbor", "labels": ["Company"]}
+                "agrag_fetch_evidence", {"evidence_ids": "not-a-list"}
             )
 
         assert response.is_error
-        assert "Company" in str(response.content)
+        assert "evidence_ids" in str(response.content)
 
 
 class TestEquivalenceWithDirectCalls:
@@ -339,76 +292,6 @@ class TestEquivalenceWithDirectCalls:
                 "valid",
                 "not_fetched",
             ]
-
-    @pytest.mark.parametrize(
-        ("mode", "query"),
-        [
-            (EvidenceSearchMode.LEXICAL, _LEXICAL_QUERY),
-            (EvidenceSearchMode.HYBRID, _HYBRID_QUERY),
-        ],
-    )
-    async def test_search_result_equals_direct_search_evidence(
-        self, evidence_env: EvidenceEnv, mode: EvidenceSearchMode, query: str
-    ) -> None:
-        """Return the same hits and status as a direct search call."""
-        env = evidence_env
-        scope = _settings(env).scope
-        direct = await search_evidence(
-            env.store,
-            BagOfWordsEmbedder(),
-            query,
-            mode=mode,
-            limit=5,
-            scope=scope,
-        )
-
-        async with Client(_server(env.store, env)) as client:
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": query, "mode": mode.value, "limit": 5},
-            )
-
-        assert direct.status is EvidenceSearchStatus.OK
-        result = EvidenceSearchResult.model_validate(structured)
-        assert result.hits
-        assert all(hit.score > 0 for hit in result.hits)
-        # Parallel corpus writes change full-text scores between the two calls.
-        exclude = {"hits": {"__all__": {"score"}}}
-        assert result.model_dump(exclude=exclude) == direct.model_dump(exclude=exclude)
-
-    async def test_failed_run_status_read_is_not_a_failed_search(
-        self, evidence_env: EvidenceEnv, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Return the hits of a good search when only the run status is lost."""
-        env = evidence_env
-        original_execute_read = env.store.execute_read
-
-        async def execute_read(
-            query: str,
-            parameters: Mapping[str, Any] | None = None,
-            *,
-            timeout: float | None = None,
-        ) -> list[dict[str, Any]]:
-            if query == runs_progress_query():
-                raise TimeoutError("run status read timed out")
-            return await original_execute_read(query, parameters, timeout=timeout)
-
-        async with Client(_server(env.store, env)) as client:
-            monkeypatch.setattr(env.store, "execute_read", execute_read)
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": _LEXICAL_QUERY, "mode": "lexical"},
-            )
-
-        result = EvidenceSearchResult.model_validate(structured)
-        assert result.status is EvidenceSearchStatus.OK
-        assert result.hits
-        assert all(hit.run is None for hit in result.hits)
-        assert [failure.leg for failure in result.failures] == [
-            EvidenceSearchLeg.RUN_STATUS
-        ]
 
     async def test_fetch_returns_gold_text_and_treats_out_of_scope_like_missing(
         self, evidence_env: EvidenceEnv
@@ -538,32 +421,6 @@ class TestEquivalenceWithDirectCalls:
         assert "fetch" in problem.next_step
 
 
-class TestSharedEvidenceTools:
-    """Navigation and exploration keep reads inside the configured scope."""
-
-    async def test_navigation_and_exploration_keep_trusted_scope(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Hide a valid out-of-scope passage and report a malformed entity id."""
-        env = evidence_env
-        outside_id = span_evidence_id(env.viber, VIBER_TEXT, 0, 40)
-
-        async with Client(_server(env.store, env)) as client:
-            navigation = await client.call_tool(
-                "agrag_navigate_document_tree",
-                {"evidence_id": outside_id, "relation": "next", "limit": 5},
-            )
-            assert not navigation.is_error, navigation.content
-            assert navigation.structured_content["status"] == "unavailable"
-
-            exploration = await client.call_tool(
-                "agrag_explore_relationships",
-                {"entity_id": "not-an-entity-id", "include_derived": False},
-            )
-            assert not exploration.is_error, exploration.content
-            assert exploration.structured_content["status"] == "malformed"
-
-
 class TestOutputLimits:
     """Server caps apply whatever the caller asks for, and results say so."""
 
@@ -600,31 +457,6 @@ class TestOutputLimits:
         assert capped.checks == complete.checks
         assert 2 * len(capped.model_dump_json()) <= budget
 
-    @pytest.mark.parametrize(
-        ("limit", "expected_truncated"),
-        [(None, False), (10, True), (50, True)],
-    )
-    async def test_only_explicitly_capped_requests_are_marked_truncated(
-        self,
-        evidence_env: EvidenceEnv,
-        limit: int | None,
-        expected_truncated: bool,
-    ) -> None:
-        """Only explicit over-limit requests are marked truncated by the cap."""
-        env = evidence_env
-        arguments: dict[str, str | int] = {
-            "query": GOLD_SENTENCE,
-            "mode": "lexical",
-        }
-        if limit is not None:
-            arguments["limit"] = limit
-        async with Client(_server(env.store, env, max_hits=2)) as client:
-            structured = await _structured(client, "agrag_search_evidence", arguments)
-
-        result = EvidenceSearchResult.model_validate(structured)
-        assert len(result.hits) == 2
-        assert result.truncated is expected_truncated
-
     async def test_too_many_ids_is_a_correctable_tool_error(
         self, evidence_env: EvidenceEnv
     ) -> None:
@@ -639,105 +471,40 @@ class TestOutputLimits:
         assert result.is_error is True
         assert "at most 2" in _text(result)
 
-    async def test_result_over_the_size_limit_drops_hits_and_marks_truncated(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Drop hits over the size limit, and reach every one of them by cursor."""
-        env = evidence_env
-        arguments = {"query": "lighthouse", "mode": "lexical", "limit": 10}
-        async with Client(_server(env.store, env)) as client:
-            full = EvidenceSearchReply.model_validate(
-                await _structured(client, "agrag_search_evidence", arguments)
-            )
-            one = EvidenceSearchReply.model_validate(
-                await _structured(
-                    client, "agrag_search_evidence", {**arguments, "limit": 1}
-                )
-            )
-
-        def size_of_reply_with(hit: EvidenceSearchHit) -> int:
-            reply = full.model_copy(
-                update={
-                    "hits": [hit],
-                    "has_more": True,
-                    "next_cursor": one.next_cursor,
-                    "truncated": False,
-                }
-            )
-            return 2 * len(reply.model_dump_json())
-
-        # The budget fits exactly the first hit, so the rest must be dropped.
-        budget = size_of_reply_with(full.hits[0])
-
-        async with Client(_server(env.store, env, max_response_chars=budget)) as client:
-            structured = await _structured(client, "agrag_search_evidence", arguments)
-
-        capped = EvidenceSearchReply.model_validate(structured)
-        assert [h.evidence_id for h in capped.hits] == [full.hits[0].evidence_id]
-        assert capped.hits == full.hits[:1]
-        assert capped.truncated is True
-        assert full.has_more is False
-        assert full.next_cursor is None
-        assert capped.has_more is True
-        assert capped.next_cursor is not None
-        assert 2 * len(capped.model_dump_json()) <= budget
-
-        # Room for any one hit, so every page can be served. The margin covers
-        # a cursor that grows with its position.
-        budget = max(size_of_reply_with(hit) for hit in full.hits) + 100
-        read: list[EvidenceSearchHit] = []
-        cursor = None
-        dropped = False
-        async with Client(_server(env.store, env, max_response_chars=budget)) as client:
-            for _ in full.hits:
-                page = EvidenceSearchReply.model_validate(
-                    await _structured(
-                        client,
-                        "agrag_search_evidence",
-                        {**arguments, "limit": 3, "cursor": cursor},
-                    )
-                )
-                assert 2 * len(page.model_dump_json()) <= budget
-                read.extend(page.hits)
-                dropped = dropped or page.truncated
-                cursor = page.next_cursor
-                if cursor is None:
-                    break
-
-        assert dropped is True
-        assert cursor is None
-        assert read == full.hits
-
     async def test_passage_too_large_for_the_budget_is_a_named_error(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Name the id of a passage too big for the budget; empty results still fit."""
+        """Name the id of a passage too big for the budget, and keep small ones."""
         env = evidence_env
         passage = "The observatory records calibration measurements. " * 40
         await env.graph.add(documents=[make_document(env.keep, passage)])
-        search = {"query": "observatory", "mode": "lexical"}
-        no_match = {"query": "unknown", "mode": "lexical"}
-        async with Client(_server(env.store, env)) as client:
-            full = EvidenceSearchResult.model_validate(
-                await _structured(client, "agrag_search_evidence", search)
-            )
-            empty = await _structured(client, "agrag_search_evidence", no_match)
-        first_id = full.hits[0].evidence_id
+        found = await search_evidence(
+            env.store,
+            BagOfWordsEmbedder(),
+            "observatory",
+            mode=EvidenceSearchMode.LEXICAL,
+            scope=_settings(env).scope,
+        )
+        first_id = found.hits[0].evidence_id
         second_id = span_evidence_id(env.harbor, HARBOR_TEXT, 0, 10)
-        budget = 2 * len(EvidenceSearchReply.model_validate(empty).model_dump_json())
+        async with Client(_server(env.store, env)) as client:
+            small = await _structured(
+                client, "agrag_fetch_evidence", {"evidence_ids": [second_id]}
+            )
+        budget = 2 * len(FetchResult.model_validate(small).model_dump_json())
 
         async with Client(_server(env.store, env, max_response_chars=budget)) as client:
-            searched = await client.call_tool("agrag_search_evidence", search)
             fetched = await client.call_tool(
                 "agrag_fetch_evidence", {"evidence_ids": [first_id, second_id]}
             )
-            nothing = await _structured(client, "agrag_search_evidence", no_match)
+            kept = await _structured(
+                client, "agrag_fetch_evidence", {"evidence_ids": [second_id]}
+            )
 
-        for result in (searched, fetched):
-            assert result.is_error is True
-            assert first_id in _text(result)
-            assert "MCP_MAX_RESPONSE_CHARS" in _text(result)
-        assert EvidenceSearchResult.model_validate(nothing).hits == []
+        assert fetched.is_error is True
+        assert first_id in _text(fetched)
+        assert "MCP_MAX_RESPONSE_CHARS" in _text(fetched)
+        assert FetchResult.model_validate(kept).outcomes[0].status is FetchStatus.OK
 
 
 @pytest.mark.neo4j_only
@@ -757,7 +524,7 @@ class TestStoreFailures:
         async with Client(_server(store, env, embedder=BagOfWordsEmbedder())) as client:
             store.before_read = fail
             result = await client.call_tool(
-                "agrag_search_evidence", {"query": _LEXICAL_QUERY, "mode": "lexical"}
+                "agrag_fetch_evidence", {"evidence_ids": [_gold_span_id(env)]}
             )
 
         assert result.is_error is True
@@ -765,160 +532,25 @@ class TestStoreFailures:
         assert "leaked" not in str(result.content)
         assert "leaked" not in str(result.structured_content)
 
-    async def test_missing_index_reports_index_not_ready_not_an_empty_list(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Report a missing index as index_not_ready, not as no match."""
-        env = evidence_env
-        store = _HookedStore(env.store, hide_lexical_index=True)
-        async with Client(_server(store, env)) as client:
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": _LEXICAL_QUERY, "mode": "lexical"},
-            )
-
-        result = EvidenceSearchResult.model_validate(structured)
-        assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
-
-
-@pytest.mark.neo4j_only
-class TestEmbeddingModelMismatch:
-    """Placement and index mismatches are refused before vectors are searched."""
-
-    async def test_index_changes_take_effect_without_restarting_the_server(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Observe a missing, created, replaced, and repaired vector index."""
-        env = evidence_env
-        store = _HookedStore(env.store, vector_dimensions=None)
-        async with Client(_server(store, env)) as client:
-            for mode in ("semantic", "hybrid"):
-                structured = await _structured(
-                    client,
-                    "agrag_search_evidence",
-                    {"query": _HYBRID_QUERY, "mode": mode},
-                )
-                result = EvidenceSearchResult.model_validate(structured)
-                assert result.status is EvidenceSearchStatus.INDEX_NOT_READY
-                assert result.failures == []
-
-            store.vector_dimensions = VECTOR_DIMENSIONS
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": _HYBRID_QUERY, "mode": "semantic"},
-            )
-            assert (
-                EvidenceSearchResult.model_validate(structured).status
-                is EvidenceSearchStatus.OK
-            )
-
-            store.vector_dimensions = VECTOR_DIMENSIONS + 1
-            refused = await client.call_tool(
-                "agrag_search_evidence", {"query": _HYBRID_QUERY, "mode": "semantic"}
-            )
-            assert refused.is_error is True
-            # The error names the settings to fix and the mode that still works.
-            assert "EMBEDDING_" in _text(refused)
-            assert "lexical" in _text(refused)
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": _LEXICAL_QUERY, "mode": "hybrid"},
-            )
-            result = EvidenceSearchResult.model_validate(structured)
-            assert result.status is EvidenceSearchStatus.PARTIAL
-            assert [failure.leg for failure in result.failures] == [
-                EvidenceSearchLeg.SEMANTIC
-            ]
-            assert "EMBEDDING_" in result.failures[0].message
-            lexical = await search_evidence(
-                env.store,
-                BagOfWordsEmbedder(),
-                _LEXICAL_QUERY,
-                mode=EvidenceSearchMode.LEXICAL,
-                scope=_settings(env).scope,
-                limit=5,
-            )
-            assert result.hits
-            assert [hit.evidence_id for hit in result.hits] == [
-                hit.evidence_id for hit in lexical.hits
-            ]
-            assert all(hit.legs == [EvidenceSearchLeg.LEXICAL] for hit in result.hits)
-
-            store.vector_dimensions = VECTOR_DIMENSIONS
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": _HYBRID_QUERY, "mode": "semantic"},
-            )
-            result = EvidenceSearchResult.model_validate(structured)
-            assert result.status is EvidenceSearchStatus.OK
-            assert result.hits
-            assert all(hit.legs == [EvidenceSearchLeg.SEMANTIC] for hit in result.hits)
-
-    async def test_lexical_search_is_unaffected_by_a_mismatched_index(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Answer a lexical search the same as a direct lexical search."""
-        env = evidence_env
-        store = _HookedStore(env.store, vector_dimensions=VECTOR_DIMENSIONS + 1)
-        server = _server(store, env, embedder=BagOfWordsEmbedder())
-        async with Client(server) as client:
-            structured = await _structured(
-                client,
-                "agrag_search_evidence",
-                {"query": _LEXICAL_QUERY, "mode": "lexical", "limit": 5},
-            )
-        direct = await search_evidence(
-            env.store,
-            BagOfWordsEmbedder(),
-            _LEXICAL_QUERY,
-            mode=EvidenceSearchMode.LEXICAL,
-            limit=5,
-            scope=_settings(env).scope,
-        )
-
-        result = EvidenceSearchResult.model_validate(structured)
-        assert result.hits
-        assert all(hit.score > 0 for hit in result.hits)
-        # Parallel corpus writes change full-text scores between the two calls.
-        exclude = {"hits": {"__all__": {"score"}}}
-        assert result.model_dump(exclude=exclude) == direct.model_dump(exclude=exclude)
-
-    async def test_too_small_response_budget_returns_a_tool_error(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Do not return even an empty result envelope above the configured cap."""
-        env = evidence_env
-        async with Client(_server(env.store, env, max_response_chars=1)) as client:
-            result = await client.call_tool(
-                "agrag_search_evidence", {"query": "unknown", "mode": "lexical"}
-            )
-
-        assert result.is_error is True
-        assert "too small for an empty result" in _text(result)
-
 
 @pytest.mark.neo4j_only
 class TestCancellation:
-    """A cancelled search leaves the graph and the next call unaffected."""
+    """A cancelled read leaves the graph and the next call unaffected."""
 
-    async def test_cancelled_search_changes_no_counts_and_the_next_call_answers(
+    async def test_cancelled_read_changes_no_counts_and_the_next_call_answers(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Keep the graph unchanged and keep serving after a cancelled search."""
+        """Keep the graph unchanged and keep serving after a cancelled read."""
         env = evidence_env
         block = _BlockFirstRead()
         store = _HookedStore(env.store)
-        arguments = {"query": _LEXICAL_QUERY, "mode": "lexical"}
+        arguments = {"evidence_ids": [_gold_span_id(env)]}
         before = await _counts(env)
 
         async with Client(_server(store, env, embedder=BagOfWordsEmbedder())) as client:
             store.before_read = block
             call = asyncio.create_task(
-                client.call_tool("agrag_search_evidence", arguments)
+                client.call_tool("agrag_fetch_evidence", arguments)
             )
             await asyncio.wait_for(block.entered.wait(), timeout=30)
             call.cancel()
@@ -926,9 +558,11 @@ class TestCancellation:
                 await call
 
             assert await _counts(env) == before
-            structured = await _structured(client, "agrag_search_evidence", arguments)
+            structured = await _structured(client, "agrag_fetch_evidence", arguments)
 
-        assert EvidenceSearchResult.model_validate(structured).hits
+        outcome = FetchResult.model_validate(structured).outcomes[0]
+        assert outcome.status is FetchStatus.OK
+        assert outcome.text == GOLD_SENTENCE
 
 
 def _without_id(outcome: FetchOutcome) -> dict[str, Any]:
@@ -982,17 +616,17 @@ class TestScopeDiagnostics:
                 listing = await client.list_tools()
 
         tool_names = {tool.name for tool in listing.tools}
-        assert "agrag_search_evidence" in tool_names
+        assert "agrag_fetch_evidence" in tool_names
         assert any(
             record.levelno >= logging.WARNING and "scope" in record.getMessage()
             for record in caplog.records
         )
         assert "leaked" not in caplog.text
 
-    async def test_search_result_lists_unmatched_scope_entries(
+    async def test_theme_result_lists_unmatched_scope_entries(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """A search through the server carries the unmatched scope key."""
+        """A theme search through the server carries the unmatched scope key."""
         unmatched_key = evidence_env.key("missing")
         settings = McpServerSettings(
             scope_document_keys=f"{evidence_env.keep},{unmatched_key}", _env_file=None
@@ -1000,16 +634,14 @@ class TestScopeDiagnostics:
         server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
         async with Client(server) as client:
             structured = await _structured(
-                client, "agrag_search_evidence", {"query": _LEXICAL_QUERY}
+                client, "agrag_search_themes", {"query": _LEXICAL_QUERY}
             )
 
-        assert EvidenceSearchResult.model_validate(structured).unmatched_scope == [
-            unmatched_key
-        ]
+        assert ThemeResult.model_validate(structured).unmatched_scope == [unmatched_key]
 
 
 @pytest.mark.parametrize("map_path", [False, True])
-async def test_renders_checked_draft_with_source_references(
+async def test_renders_checked_draft_with_source_references(  # noqa: PLR0915
     tmp_path: Path, map_path: bool
 ) -> None:
     """Render local and inline citations and report claims without a source."""
@@ -1036,14 +668,16 @@ async def test_renders_checked_draft_with_source_references(
         await graph.add(text="Migration finishes on Friday.")
         settings = McpServerSettings(source_link_roots=roots, _env_file=None)
         async with Client(build_server(store, embedder, settings)) as client:
+            listed = await _structured(client, "agrag_list_documents", {})
+            scope = frozenset(row["document_key"] for row in listed["documents"])
             ids = []
             for query in ("connector", "rotate", "Friday"):
-                found = EvidenceSearchResult.model_validate(
-                    await _structured(
-                        client,
-                        "agrag_search_evidence",
-                        {"query": query, "mode": "lexical"},
-                    )
+                found = await search_evidence(
+                    store,
+                    embedder,
+                    query,
+                    mode=EvidenceSearchMode.LEXICAL,
+                    scope=scope,
                 )
                 ids.append(found.hits[0].evidence_id)
             assert len(set(ids)) == 3

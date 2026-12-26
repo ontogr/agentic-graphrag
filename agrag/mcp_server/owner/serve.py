@@ -22,7 +22,6 @@ from agrag import __version__
 from agrag.common.data_models.owner_readiness import OwnerReadiness, OwnerReadinessState
 from agrag.embedding.base import Embedder
 from agrag.embedding.readiness import ModelPreparationError, ModelReadiness
-from agrag.evidence.rerank import CrossEncoderReranker, reranker_from_settings
 from agrag.graphdb import build_graph_store
 from agrag.graphdb.location import ensure_graph_dir
 from agrag.mcp_server.graph_slot import GraphSlot
@@ -100,7 +99,6 @@ def run_owner_process(
             embedder,
             prepare_model=prepare_model,
             retrieval_settings=retrieval_settings,
-            reranker=reranker_from_settings(retrieval_settings),
             on_ready=_announce_ready,
             protocol_version=protocol_version,
             on_idle=on_idle,
@@ -124,7 +122,6 @@ async def run_owner(
     *,
     prepare_model: Callable[[], ModelReadiness],
     retrieval_settings: RetrievalSettings,
-    reranker: CrossEncoderReranker | None,
     on_ready: Callable[[Discovery], None],
     protocol_version: int = OWNER_PROTOCOL_VERSION,
     on_idle: Callable[[str], Awaitable[None]] | None = None,
@@ -140,8 +137,7 @@ async def run_owner(
         owner_settings: Idle period before the owner exits.
         embedder: Embeds queries and documents for the graph.
         prepare_model: Downloads and verifies the model in a worker thread.
-        retrieval_settings: Fusion and rerank configuration for searches.
-        reranker: Optional cross-encoder for hybrid search.
+        retrieval_settings: Retrieval configuration for theme search.
         on_ready: Called once the discovery record is published.
         protocol_version: The protocol version published in discovery.
         on_idle: Optional callback at the idle decision and after discovery removal.
@@ -162,7 +158,6 @@ async def run_owner(
             layout,
             prepare_model=prepare_model,
             retrieval_settings=retrieval_settings,
-            reranker=reranker,
             on_ready=on_ready,
             protocol_version=protocol_version,
             on_idle=on_idle,
@@ -196,7 +191,6 @@ async def _serve_graph(
     *,
     prepare_model: Callable[[], ModelReadiness],
     retrieval_settings: RetrievalSettings,
-    reranker: CrossEncoderReranker | None,
     on_ready: Callable[[Discovery], None],
     protocol_version: int,
     on_idle: Callable[[str], Awaitable[None]] | None,
@@ -244,11 +238,6 @@ async def _serve_graph(
                 probe_vector=await embedder.embed_one(PROBE_TEXT),
                 record_placement_if_missing=False,
             )
-            if reranker is not None:
-                try:
-                    await reranker.warm_up()
-                except Exception:
-                    _LOGGER.exception("The reranker model did not load")
             await jobs.finish_preparation(
                 resume if await graph.has_schema() else None,
                 partial(execute_graph_write, graph),
@@ -276,7 +265,6 @@ async def _serve_graph(
             settings,
             vector_store=vectors,
             retrieval_settings=retrieval_settings,
-            reranker=reranker,
             jobs=jobs,
             sessions=sessions,
             graph_slot=graph,

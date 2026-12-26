@@ -39,7 +39,10 @@ from tests.integration.agents.mcp_server._graph_client import (
     run_job,
     text_of,
 )
-from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
+from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
+    span_evidence_id,
+)
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -165,30 +168,20 @@ class TestOwnerReadiness:
         async with Client(parameters) as client:
             listing = await client.list_tools()
             elapsed = time.monotonic() - started
-            assert "agrag_search_evidence" in {tool.name for tool in listing.tools}
+            assert "agrag_fetch_evidence" in {tool.name for tool in listing.tools}
             assert elapsed < 5
             with anyio.fail_after(3):
                 while not (model_dir / "downloading").exists():
                     await anyio.sleep(0.02)
 
-            query = {"query": "lighthouse", "mode": "semantic"}
-            blocked = await client.call_tool("agrag_search_evidence", query)
+            query = {"query": "lighthouse"}
+            blocked = await client.call_tool("agrag_search_themes", query)
             assert blocked.is_error
             assert "still preparing" in text_of(blocked)
-            lexical = await client.call_tool(
-                "agrag_search_evidence", {**query, "mode": "lexical"}
-            )
-            assert lexical.is_error is False, text_of(lexical)
-            hit = lexical.structured_content["hits"][0]
-            assert hit["document_key"] == _DOCUMENT_KEY
             documents = await client.call_tool("agrag_list_documents", {})
             assert documents.structured_content["documents"][0]["document_key"] == (
                 _DOCUMENT_KEY
             )
-            fetched = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [hit["evidence_id"]]}
-            )
-            assert fetched.structured_content["outcomes"][0]["status"] == "ok"
             job = await client.call_tool("agrag_get_job", {"job_id": job_id})
             assert job.structured_content["state"] == "done"
             pending = await client.call_tool(
@@ -199,12 +192,10 @@ class TestOwnerReadiness:
             (model_dir / "release").touch()
             with anyio.fail_after(3):
                 while (
-                    result := await client.call_tool("agrag_search_evidence", query)
+                    result := await client.call_tool("agrag_search_themes", query)
                 ).is_error:
                     assert "still preparing" in text_of(result)
                     await anyio.sleep(0.02)
-
-        assert result.structured_content["hits"][0]["document_key"] == _DOCUMENT_KEY
 
     async def test_idle_owner_exits_while_the_download_is_blocked(
         self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
@@ -262,8 +253,8 @@ class TestOwnerReadiness:
             with anyio.fail_after(5):
                 while True:
                     result = await client.call_tool(
-                        "agrag_search_evidence",
-                        {"query": "lighthouse", "mode": "semantic"},
+                        "agrag_search_themes",
+                        {"query": "lighthouse"},
                     )
                     if "still preparing" not in text_of(result):
                         break
@@ -290,21 +281,15 @@ class TestOwnerReadiness:
             with anyio.fail_after(5):
                 while True:
                     result = await client.call_tool(
-                        "agrag_search_evidence",
-                        {"query": "lighthouse", "mode": "semantic"},
+                        "agrag_search_themes",
+                        {"query": "lighthouse"},
                     )
                     if "still preparing" not in text_of(result):
                         break
                     await anyio.sleep(0.02)
 
-            lexical = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
-            )
-
         assert result.is_error
         assert "embedding_model" in text_of(result)
-        assert lexical.is_error is False, text_of(lexical)
-        assert lexical.structured_content["hits"][0]["document_key"] == _DOCUMENT_KEY
 
 
 class TestWaitingJobs:
@@ -350,17 +335,10 @@ class TestWaitingJobs:
                 )
                 assert installed["state"] == "done"
                 assert (await finish_job(client, job_id))["state"] == "done"
-            with anyio.fail_after(3):
-                while (
-                    found := await client.call_tool(
-                        "agrag_search_evidence",
-                        {"query": "lighthouse", "mode": "semantic"},
-                    )
-                ).is_error:
-                    assert "still preparing" in text_of(found)
-                    await anyio.sleep(0.02)
+            listed = await client.call_tool("agrag_list_documents", {})
 
-        assert found.structured_content["hits"][0]["document_key"] == str(source)
+        keys = [row["document_key"] for row in listed.structured_content["documents"]]
+        assert str(source) in keys
 
     async def test_waiting_first_add_publishes_the_default_schema_on_release(
         self, owned_graph: tuple[dict[str, str], Path], tmp_path: Path
@@ -649,11 +627,10 @@ class TestOwnerStartup:
                 {"document_key": _DOCUMENT_KEY, "text": _DOCUMENT_TEXT},
             )
         async with Client(parameters, raise_exceptions=True) as client:
-            found = await client.call_tool(
-                "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
-            )
+            listed = await client.call_tool("agrag_list_documents", {})
 
-        assert found.structured_content["hits"]
+        keys = [row["document_key"] for row in listed.structured_content["documents"]]
+        assert _DOCUMENT_KEY in keys
         assert _owner_log(runtime).count("graph owner started") == 1
 
     def test_default_owner_command_ignores_modules_in_the_project_folder(
@@ -900,9 +877,7 @@ class TestOwnerHandover:
                     assert current["generation"] != previous["generation"]
                     assert current["protocol_version"] > previous["protocol_version"]
                     tools = await upgraded_client.list_tools()
-                    assert "agrag_search_evidence" in {
-                        tool.name for tool in tools.tools
-                    }
+                    assert "agrag_fetch_evidence" in {tool.name for tool in tools.tools}
                     finished_schema = await finish_job(upgraded_client, schema_id)
                     assert finished_schema["state"] == "done"
                     finished_add = await finish_job(upgraded_client, add_id)
@@ -1007,12 +982,14 @@ class TestOwnerElicitation:
         assert _DOCUMENT_KEY in received["accept"]
         assert decline_key in received["decline"]
         async with Client(params) as client:
-            assert await self._visible_documents(client) == {decline_key}
+            assert await self._visible_documents(
+                client, _DOCUMENT_KEY, decline_key
+            ) == {decline_key}
             preview = await client.call_tool(
                 "agrag_delete_document", {"document_key": decline_key}
             )
             token = preview.structured_content["confirmation_token"]
-            assert await self._visible_documents(client) == {decline_key}
+            assert await self._visible_documents(client, decline_key) == {decline_key}
             deleted = await client.call_tool(
                 "agrag_delete_document",
                 {"document_key": decline_key, "confirmation_token": token},
@@ -1020,7 +997,7 @@ class TestOwnerElicitation:
             assert (await finish_job(client, deleted.structured_content["job_id"]))[
                 "state"
             ] == "done"
-            assert await self._visible_documents(client) == set()
+            assert await self._visible_documents(client, decline_key) == set()
 
     async def test_cancelling_an_outer_call_cancels_its_form(
         self, owned_graph: tuple[dict[str, str], Path]
@@ -1062,7 +1039,9 @@ class TestOwnerElicitation:
                     assert (await client.list_tools()).tools
                     request.cancel()
                     await cancelled.wait()
-                assert await self._visible_documents(client) == {_DOCUMENT_KEY}
+                assert await self._visible_documents(client, _DOCUMENT_KEY) == {
+                    _DOCUMENT_KEY
+                }
 
     async def test_modern_client_answers_the_forwarded_form(
         self, owned_graph: tuple[dict[str, str], Path]
@@ -1089,7 +1068,7 @@ class TestOwnerElicitation:
             assert (await finish_job(client, applied.structured_content["job_id"]))[
                 "state"
             ] == "done"
-            assert await self._visible_documents(client) == set()
+            assert await self._visible_documents(client, _DOCUMENT_KEY) == set()
         assert len(prompts) == 1
         assert _DOCUMENT_KEY in prompts[0]
 
@@ -1107,10 +1086,15 @@ class TestOwnerElicitation:
             )
             assert added["state"] == "done"
 
-    async def _visible_documents(self, client: Client) -> set[str]:
-        """Return keys still searchable after confirmation."""
-        result = await client.call_tool(
-            "agrag_search_evidence", {"query": "lighthouse", "mode": "lexical"}
-        )
-        assert result.is_error is False, text_of(result)
-        return {hit["document_key"] for hit in result.structured_content["hits"]}
+    async def _visible_documents(self, client: Client, *keys: str) -> set[str]:
+        """Return the given keys whose passage the server still fetches in full."""
+        visible: set[str] = set()
+        for key in keys:
+            evidence_id = span_evidence_id(key, _DOCUMENT_TEXT, 0, len(_DOCUMENT_TEXT))
+            fetched = await client.call_tool(
+                "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
+            )
+            assert fetched.is_error is False, text_of(fetched)
+            if fetched.structured_content["outcomes"][0]["status"] == "ok":
+                visible.add(key)
+        return visible

@@ -6,7 +6,7 @@ description: Search document passages, fetch the exact text, and check citations
 
 # Find and cite evidence
 
-Use the functions in `agrag.evidence` to search the passages of your documents, fetch the exact text behind a result, and check that a citation points to text you fetched. The built-in agent and the MCP server call the same functions.
+Use the functions in `agrag.evidence` to search the passages of your documents, fetch the exact text behind a result, and check that a citation points to text you fetched. The built-in agent calls the same functions.
 
 ## Before you start
 
@@ -142,7 +142,7 @@ Pass only ids that `check_citations` marked valid, together with the fetch outco
 - [Passage search](../tools/passage-search.mdx), [Entity search](../tools/entity-search.mdx), [Explore relationships](../tools/explore-relationships.mdx), [Document tree navigation](../tools/navigate-document-tree.mdx), [Fetch evidence](../tools/fetch-evidence.mdx), and [Check citations](../tools/check-citations.mdx) list the inputs, the result fields, and the statuses of each call.
 - [Evidence ids and citations](../concepts/evidence-and-citations.mdx) describes id formats, fetch statuses, and citation verdicts.
 - Explanation: [Agent loop](../concepts/agent-loop.mdx) describes how one task-scoped agent turns a question into a cited answer with these functions.
-- How-to: [Run the MCP server](./run-the-mcp-server.mdx) gives an MCP client tools to search, read passages, and check citations.
+- How-to: [Run the MCP server](./run-the-mcp-server.mdx) gives an MCP client tools to search themes, read passages, and check citations.
 - Reference: [Tools](../reference/tools.mdx) for parameters and limits, [Evidence API](../api/evidence/index.md) for signatures.
 
 

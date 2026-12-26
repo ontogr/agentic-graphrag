@@ -39,7 +39,7 @@ Each passage is cut to its first 2000 characters before scoring. A search with f
 
 ## 3. Check the result
 
-`search_evidence` takes the reranker as an argument. The agent and the MCP server build one for you. In your own code, build it from the retrieval settings and warm it up first, so the first search does not wait for the model to load.
+`search_evidence` takes the reranker as an argument. The agent builds one for you. In your own code, build it from the retrieval settings and warm it up first, so the first search does not wait for the model to load.
 
 ```python notest
 import asyncio
@@ -83,7 +83,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`result.reranked` is `True` when the cross-encoder reordered the hits. The cross-encoder score uses a different scale from the fused score, so compare scores only within one result. The MCP tool output does not include the `reranked` flag.
+`result.reranked` is `True` when the cross-encoder reordered the hits. The cross-encoder score uses a different scale from the fused score, so compare scores only within one result.
 
 ## 4. When reranking is unavailable
 
@@ -92,7 +92,7 @@ asyncio.run(main())
 | The model fails to load, or scoring raises an error | The fused order stands. The search logs the error. | `failures` has a `rerank` leg with the message `rerank failed`. `reranked` is `False`. The status does not change. |
 | A rerank call runs longer than `RETRIEVAL_RERANK_TIMEOUT_SECONDS` | The search stops waiting and keeps the fused order. The scoring keeps running in the background. | Same as a failure. |
 
-The model loads on the first rerank call. A slow first load can pass the timeout, so that call returns the fused order. Later calls use the loaded model. The MCP server loads the model when it starts. An agent built with `build_agent` does not, so its first hybrid search can take this path.
+The model loads on the first rerank call. A slow first load can pass the timeout, so that call returns the fused order. Later calls use the loaded model. An agent built with `build_agent` does not load it up front, so its first hybrid search can take this path.
 
 To turn reranking off, set `RETRIEVAL_RERANK_ENABLED=false`.
 
