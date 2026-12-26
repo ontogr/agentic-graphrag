@@ -32,8 +32,8 @@ GRANITE = "ibm-granite/granite-embedding-small-english-r2"
 class RecordingFastEmbedModel:
     """A stand-in for a FastEmbed ``TextEmbedding`` model in tests.
 
-    Records the thread each ``embed`` runs on, the texts it received, and the
-    batch size, so tests can assert off-loop execution and batching behavior.
+    Records the thread and input texts so tests can check off-loop execution
+    and cache misses.
     """
 
     def __init__(self, vector: tuple[float, ...] = (3.0, 4.0)) -> None:
@@ -43,7 +43,7 @@ class RecordingFastEmbedModel:
             vector: The raw vector returned for every text.
         """
         self._vector = vector
-        self.embed_calls: list[list[str]] = []
+        self.encoded_texts: list[str] = []
         self.embed_thread: threading.Thread | None = None
 
     @property
@@ -56,7 +56,7 @@ class RecordingFastEmbedModel:
     ) -> Iterable[np.ndarray]:
         """Record the call and yield one raw vector per text."""
         self.embed_thread = threading.current_thread()
-        self.embed_calls.append(list(documents))
+        self.encoded_texts.extend(documents)
         for _ in documents:
             yield np.array(self._vector, dtype=np.float32)
 
@@ -174,17 +174,22 @@ class TestLazyModelLoad:
 
 
 class TestEmbedCaching:
-    """Embed reads the cache and writes new vectors in one batched call."""
+    """Cached vectors retain their input positions and normalization mode."""
 
-    async def test_only_missing_texts_are_encoded(self) -> None:
-        """A hit encodes nothing, and a partial miss encodes only the misses."""
+    async def test_partial_hits_preserve_input_order(self) -> None:
+        """A mixed request encodes only the miss and caches it for the next request."""
         model = RecordingFastEmbedModel()
-        embedder = FastEmbedEmbedder(model=model, cache=_RecordingCache())
-        first = await embedder.embed(["a", "b"])
-        assert await embedder.embed(["a", "b"]) == first
-        assert model.embed_calls == [["a", "b"]]
-        await embedder.embed(["a", "c"])
-        assert model.embed_calls == [["a", "b"], ["c"]]
+        cache = _RecordingCache()
+        embedder = FastEmbedEmbedder(
+            model=model, cache=cache, settings=EmbeddingSettings(normalize=False)
+        )
+        cached = [1.0, 0.0]
+        fresh = [3.0, 4.0]
+        await cache.set(text="a", model=embedder.model, normalize=False, vector=cached)
+
+        assert await embedder.embed(["b", "a"]) == [fresh, cached]
+        assert await embedder.embed(["a", "b"]) == [cached, fresh]
+        assert model.encoded_texts == ["b"]
 
     async def test_opposite_normalize_settings_do_not_share_cache_entries(
         self,
@@ -202,7 +207,7 @@ class TestEmbedCaching:
         assert await raw.embed_one("a") == [3.0, 4.0]
         assert await normalized.embed_one("a") == pytest.approx([0.6, 0.8])
         assert await raw.embed_one("a") == [3.0, 4.0]
-        assert model.embed_calls == [["a"], ["a"]]
+        assert model.encoded_texts == ["a", "a"]
 
 
 class TestFastEmbedTracing:

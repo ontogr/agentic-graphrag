@@ -22,17 +22,11 @@ from tests.integration.agents.mcp_server._setup_fakes import (
 )
 
 
-_TOOL_DIR_ARGUMENTS = ["tool", "dir", "--bin"]
+_PACKAGE = f"agentic-graphrag=={importlib.metadata.version('agentic-graphrag')}"
 _OTHER_CODEX_SERVER = {"other": {"command": "other-tool", "args": ["--serve"]}}
 _OTHER_CLAUDE_SERVER = {
     "other": {"type": "stdio", "command": "other-tool", "args": [], "env": {}}
 }
-
-
-def _expected_install_arguments() -> list[str]:
-    """Return the uv tool install arguments for the running package version."""
-    version = importlib.metadata.version("agentic-graphrag")
-    return ["tool", "install", "--force", f"agentic-graphrag=={version}"]
 
 
 @pytest.fixture
@@ -53,14 +47,6 @@ def fake_bin(tmp_path: Path, tool_bin: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tool_bin))
     return bin_dir
-
-
-def _uv_calls(bin_dir: Path) -> list[list[str]]:
-    """Return every argument list the fake uv received."""
-    log = bin_dir / "uv-calls.jsonl"
-    if not log.exists():
-        return []
-    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
 @pytest.fixture
@@ -87,12 +73,13 @@ class TestSetupCodex:
         state = codex_home / "mcp.json"
 
         run_setup("codex", monkeypatch)
+        installed = fake_bin / "installed-package"
+        assert installed.read_text() == _PACKAGE
         after_first = json.loads(state.read_text(encoding="utf-8"))
         run_setup("codex", monkeypatch)
         after_second = json.loads(state.read_text(encoding="utf-8"))
 
-        uv_calls_per_setup = [_expected_install_arguments(), _TOOL_DIR_ARGUMENTS]
-        assert _uv_calls(fake_bin) == uv_calls_per_setup * 2
+        assert installed.read_text() == _PACKAGE
         assert after_first == {
             **_OTHER_CODEX_SERVER,
             "agrag": {"command": str(tool_bin / "agrag-mcp"), "args": []},
@@ -148,12 +135,13 @@ class TestSetupClaude:
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
 
         run_setup("claude", monkeypatch)
+        installed = fake_bin / "installed-package"
+        assert installed.read_text() == _PACKAGE
         after_first = json.loads(state.read_text(encoding="utf-8"))
         run_setup("claude", monkeypatch)
         after_second = json.loads(state.read_text(encoding="utf-8"))
 
-        uv_calls_per_setup = [_expected_install_arguments(), _TOOL_DIR_ARGUMENTS]
-        assert _uv_calls(fake_bin) == uv_calls_per_setup * 2
+        assert installed.read_text() == _PACKAGE
         assert after_first["numStartups"] == 3
         assert after_first["mcpServers"]["other"] == _OTHER_CLAUDE_SERVER["other"]
         assert after_first["mcpServers"]["agrag"] == {

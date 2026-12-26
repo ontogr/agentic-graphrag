@@ -15,15 +15,18 @@ from agrag.mcp_server.__main__ import main
 
 
 _FAKE_UV = """
-import json, os, sys
-log = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "uv-calls.jsonl")
+import os, sys
+from pathlib import Path
 args = sys.argv[1:]
-with open(log, "a", encoding="utf-8") as handle:
-    handle.write(json.dumps(args) + "\\n")
-if args == ["tool", "dir", "--bin"]:
+if args[:2] == ["tool", "install"]:
+    package, = [arg for arg in args[2:] if not arg.startswith("-")]
+    Path(sys.argv[0]).with_name("installed-package").write_text(package)
+elif args == ["tool", "dir", "--bin"]:
     if "UV_TOOL_BIN_DIR" not in os.environ:
         sys.exit(2)
     print(os.environ["UV_TOOL_BIN_DIR"])
+else:
+    sys.exit(2)
 """
 
 _FAKE_CODEX = """

@@ -68,6 +68,7 @@ class TestServices:
             if name != "fake2"
         }
         assert published == assigned
+        assert neo4j_settings("history-conv17").uri == "bolt://127.0.0.1:7711"
 
     def test_connection_settings_require_the_password_variable(self, monkeypatch):
         """Connection settings require the password variable."""

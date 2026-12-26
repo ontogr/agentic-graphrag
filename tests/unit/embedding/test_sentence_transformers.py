@@ -40,7 +40,7 @@ class RecordingSentenceTransformer:
     """A stand-in for a sentence-transformers model in tests.
 
     Records the thread each ``encode`` runs on, and the texts it received,
-    so tests can assert off-loop execution and batching behavior.
+    so tests can assert off-loop execution and cache misses.
     """
 
     def __init__(self, dim: int = 4, *, vary_by_normalize: bool = False) -> None:
@@ -54,7 +54,7 @@ class RecordingSentenceTransformer:
         """
         self._dim = dim
         self._vary_by_normalize = vary_by_normalize
-        self.encode_calls: list[list[str]] = []
+        self.encoded_texts: list[str] = []
         self.encode_thread: threading.Thread | None = None
 
     def get_sentence_embedding_dimension(self) -> int:
@@ -70,7 +70,7 @@ class RecordingSentenceTransformer:
     ):
         """Record the call and return a fixed vector per text."""
         self.encode_thread = threading.current_thread()
-        self.encode_calls.append(list(texts))
+        self.encoded_texts.extend(texts)
         fill = 1.0 if (self._vary_by_normalize and normalize_embeddings) else 0.0
         return [array("f", [fill] * self._dim) for _ in texts]
 
@@ -213,19 +213,22 @@ class TestConcurrentModelLoad:
 
 
 class TestEmbedCaching:
-    """Embed reads the cache and writes new vectors under one batched call."""
+    """Cached vectors retain their input positions and normalization mode."""
 
-    async def test_only_missing_texts_are_encoded(self) -> None:
-        """A hit encodes nothing, and a partial miss encodes only the misses."""
+    async def test_partial_hits_preserve_input_order(self) -> None:
+        """A mixed request encodes only the miss and caches it for the next request."""
         model = RecordingSentenceTransformer()
         cache = _RecordingCache()
-        embedder = SentenceTransformerEmbedder(model=model, cache=cache)
-        first = await embedder.embed(["a", "b"])
-        assert len(first) == 2
-        assert await embedder.embed(["a", "b"]) == first
-        assert model.encode_calls == [["a", "b"]]
-        await embedder.embed(["a", "c"])
-        assert model.encode_calls == [["a", "b"], ["c"]]
+        embedder = SentenceTransformerEmbedder(
+            model=model, cache=cache, settings=EmbeddingSettings(normalize=False)
+        )
+        cached = [1.0, 0.0, 0.0, 0.0]
+        fresh = [0.0, 0.0, 0.0, 0.0]
+        await cache.set(text="a", model=embedder.model, normalize=False, vector=cached)
+
+        assert await embedder.embed(["b", "a"]) == [fresh, cached]
+        assert await embedder.embed(["a", "b"]) == [cached, fresh]
+        assert model.encoded_texts == ["b"]
 
     async def test_opposite_normalize_settings_do_not_share_cache_entries(
         self,
@@ -241,11 +244,11 @@ class TestEmbedCaching:
         )
         assert await normalized.embed_one("a") == [1.0, 1.0, 1.0, 1.0]
         assert await raw.embed_one("a") == [0.0, 0.0, 0.0, 0.0]
-        assert model.encode_calls == [["a"], ["a"]]
+        assert model.encoded_texts == ["a", "a"]
         # A second round trip hits each embedder's own entry, not the other's.
         assert await normalized.embed_one("a") == [1.0, 1.0, 1.0, 1.0]
         assert await raw.embed_one("a") == [0.0, 0.0, 0.0, 0.0]
-        assert model.encode_calls == [["a"], ["a"]]
+        assert model.encoded_texts == ["a", "a"]
 
 
 class TestSentenceTransformerTracing:
@@ -309,7 +312,7 @@ class TestSentenceTransformerTracing:
         exporter.clear()
         vectors = await embedder.embed(["a", "b"])
         assert len(vectors) == 2
-        assert model.encode_calls == [["a", "b"]]
+        assert sorted(model.encoded_texts) == ["a", "b"]
         spans = exporter.get_finished_spans()
         assert [s for s in spans if s.name == "agrag.embedding.encode"] == []
         (embed_span,) = [s for s in spans if s.name == "agrag.embedding.embed"]

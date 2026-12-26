@@ -247,20 +247,18 @@ class TestAnswerAccuracy:
         assert score == pytest.approx(1.0)
         assert failed is False
 
-    async def test_a_reply_that_is_not_json_scores_no_statements_and_is_flagged(self):
-        """Prose in place of JSON takes the scorer's fallback and sets the flag."""
-        judge = _CannedJudge({"ans": "I cannot", "gold": '["a"]'}, "not json")
-
-        score, failed = await answer_accuracy(
-            judge, _OrderedVectorEmbedder([1.0], [1.0]), "q?", "ans", "gold"
-        )
-
-        assert score == pytest.approx(0.25)
-        assert failed is True
-
-    async def test_a_classification_missing_a_class_is_flagged(self):
-        """A reply that lists only TP is incomplete, not a perfect match."""
-        judge = _CannedJudge({"ans": '["a"]', "gold": '["a"]'}, '{"TP": []}')
+    @pytest.mark.parametrize(
+        ("answer", "classification"),
+        [
+            pytest.param("I cannot", "not json", id="invalid-json"),
+            pytest.param('["a"]', '{"TP": []}', id="missing-classes"),
+        ],
+    )
+    async def test_invalid_judgment_retains_only_similarity(
+        self, answer, classification
+    ):
+        """An invalid judgment flags the score and contributes no factuality."""
+        judge = _CannedJudge({"ans": answer, "gold": '["a"]'}, classification)
 
         score, failed = await answer_accuracy(
             judge, _OrderedVectorEmbedder([1.0], [1.0]), "q?", "ans", "gold"

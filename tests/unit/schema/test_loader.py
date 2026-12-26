@@ -520,7 +520,8 @@ class TestExtends:
             in error.issues[0].message
         )
 
-    def test_relation_override_may_tighten_cardinality(self):
+    @pytest.mark.parametrize("limit", [1, "1"], ids=["numeric", "quoted"])
+    def test_relation_override_may_tighten_cardinality(self, limit):
         """An override that lowers a cardinality limit is allowed."""
         base = GraphSchema(
             name="b",
@@ -546,7 +547,7 @@ class TestExtends:
                         "label": "OWNS",
                         "override": True,
                         "patterns": ["Person->Software"],
-                        "cardinality": {"max_per_source": 1},
+                        "cardinality": {"max_per_source": limit},
                     }
                 ]
             },
@@ -847,40 +848,6 @@ class TestReviewFixes:
         )
 
         assert isinstance(error, SchemaLoadError)
-
-    def test_quoted_cardinality_override_tightens(self):
-        """A quoted tightening limit loads without escaping SchemaLoadError."""
-        base = GraphSchema(
-            name="b",
-            version="1",
-            entities=[
-                EntityType(label="Person", description=""),
-                EntityType(label="Software", description=""),
-            ],
-            relations=[
-                RelationType(
-                    label="OWNS",
-                    description="",
-                    patterns=[("Person", "Software")],
-                    cardinality=Cardinality(max_per_source=3),
-                )
-            ],
-        )
-        schema = load_schema(
-            {
-                "relations": [
-                    {
-                        "label": "OWNS",
-                        "override": True,
-                        "patterns": ["Person->Software"],
-                        "cardinality": {"max_per_source": "1"},
-                    }
-                ]
-            },
-            extends=base,
-        )
-
-        assert schema.relations[0].cardinality.max_per_source == 1
 
     def test_quoted_cardinality_loosening_is_an_error(self):
         """A quoted loosening limit is rejected like a plain one."""

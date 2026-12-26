@@ -26,8 +26,8 @@ def _outline(document: Document) -> list[tuple[int, str]]:
     return [(section.depth, section.heading) for section in document.sections]
 
 
-class TestMarkdown:
-    """Markdown headings become nested sections."""
+class TestDoclingSections:
+    """Real conversions preserve structure across supported formats."""
 
     def test_headings_nest_by_level(self) -> None:
         """A heading sits under the nearest shallower heading."""
@@ -68,20 +68,10 @@ class TestMarkdown:
         assert document.sections
         assert document.source_format.value == "markdown"
 
-
-class TestOtherFormats:
-    """Office and HTML files give sections, tables and figures."""
-
-    @pytest.mark.parametrize(
-        "name",
-        ["structured.html", "structured.docx", "structured.pptx", "structured.xlsx"],
-    )
-    def test_every_format_gives_sections_with_content(self, name: str) -> None:
-        """Each fixture has at least one unit of content."""
-        document = _load(name)
-
-        assert document.sections
-        assert sum(len(s.units) for s in document.sections) > 0
+    @pytest.mark.parametrize("name", ["structured.html", "structured.xlsx"])
+    def test_sections_have_content(self, name: str) -> None:
+        """HTML and spreadsheet sections contain at least one unit."""
+        assert any(section.units for section in _load(name).sections)
 
     def test_a_table_unit_has_rows(self) -> None:
         """The docx fixture holds one table. Its rows are kept as text."""
@@ -90,17 +80,16 @@ class TestOtherFormats:
         tables = [
             u for s in document.sections for u in s.units if u.kind == UnitKind.TABLE
         ]
+        assert not any(u.pages for s in document.sections for u in s.units)
         assert len(tables) == 1
         assert len(tables[0].rows) >= 2
         assert all(isinstance(cell, str) for row in tables[0].rows for cell in row)
 
     def test_slide_content_keeps_its_page(self) -> None:
-        """A pptx unit knows its slide. A docx unit has no page."""
+        """A presentation unit identifies its slide."""
         slides = _load("structured.pptx")
-        words = _load("structured.docx")
 
         assert any(u.pages for s in slides.sections for u in s.units)
-        assert not any(u.pages for s in words.sections for u in s.units)
 
     def test_text_is_not_stored_when_the_option_is_off(self) -> None:
         """The sections go with the text, as for every other loader."""

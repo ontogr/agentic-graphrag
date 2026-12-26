@@ -20,34 +20,22 @@ from agrag.common.validation import (
 class TestRequireEncryptedRemoteConnection:
     """require_encrypted_remote_connection guards against leaking credentials."""
 
-    def test_loopback_host_always_allowed(self) -> None:
-        """A loopback host is fine regardless of scheme or credential."""
+    @pytest.mark.parametrize(
+        ("url", "has_credential"),
+        [
+            pytest.param("http://localhost:6333", True, id="loopback"),
+            pytest.param("http://example.com:6333", False, id="no-credential"),
+            pytest.param("https://example.com:6333", True, id="encrypted"),
+            pytest.param("example.remote.network", True, id="schemeless"),
+        ],
+    )
+    def test_allows_connections_without_known_remote_plaintext_credentials(
+        self, url: str, has_credential: bool
+    ) -> None:
+        """The default policy rejects only known remote plaintext credential use."""
         require_encrypted_remote_connection(
-            url="http://localhost:6333",
-            has_credential=True,
-            encrypted_schemes={"https"},
-        )
-
-    def test_no_credential_allowed_by_default(self) -> None:
-        """Without require_encryption, no credential means nothing secret leaks.
-
-        Many production deployments run an unauthenticated backend on a
-        private network and rely on network segmentation rather than
-        transport encryption; this check cannot tell that apart from a
-        public host from the URL alone, so it is opt-in via
-        require_encryption rather than the default.
-        """
-        require_encrypted_remote_connection(
-            url="http://example.com:6333",
-            has_credential=False,
-            encrypted_schemes={"https"},
-        )
-
-    def test_encrypted_scheme_always_allowed(self) -> None:
-        """An encrypted scheme is fine for a remote host with a credential."""
-        require_encrypted_remote_connection(
-            url="https://example.com:6333",
-            has_credential=True,
+            url=url,
+            has_credential=has_credential,
             encrypted_schemes={"https"},
         )
 
@@ -60,33 +48,15 @@ class TestRequireEncryptedRemoteConnection:
                 encrypted_schemes={"https"},
             )
 
-    def test_schemeless_url_is_not_flagged(self) -> None:
-        """A URL urlparse cannot resolve a host from is not flagged.
-
-        Conservative by design: this only rejects connections it can
-        positively identify as plaintext to a non-local host.
-        """
-        require_encrypted_remote_connection(
-            url="example.remote.network",
-            has_credential=True,
-            encrypted_schemes={"https"},
-        )
-
-    def test_require_encryption_allows_loopback_without_credential(self) -> None:
-        """require_encryption still allows a loopback host with no credential."""
-        require_encrypted_remote_connection(
-            url="http://localhost:6333",
-            has_credential=False,
-            encrypted_schemes={"https"},
-            require_encryption=True,
-        )
-
-    def test_require_encryption_allows_encrypted_remote_without_credential(
-        self,
+    @pytest.mark.parametrize(
+        "url", ["http://localhost:6333", "https://example.com:6333"]
+    )
+    def test_strict_mode_allows_loopback_and_encrypted_connections(
+        self, url: str
     ) -> None:
-        """require_encryption allows an encrypted remote host with no credential."""
+        """Strict mode permits loopback and encrypted remote connections."""
         require_encrypted_remote_connection(
-            url="https://example.com:6333",
+            url=url,
             has_credential=False,
             encrypted_schemes={"https"},
             require_encryption=True,

@@ -203,32 +203,24 @@ class TestPassages:
         assert [d.text for d in documents] == ["Title 2. Text 2", "Pearl 3. Text"]
         assert [d.uri for d in documents] == ["B_2", "article-3_1"]
 
-    def test_a_changed_passage_fails_the_hash_check(self, tmp_path, monkeypatch):
-        """Text that differs from the pinned hash raises."""
+    @pytest.mark.parametrize(
+        ("row_id", "contents", "index"),
+        [
+            pytest.param("B_0", "changed", 0, id="changed-text"),
+            pytest.param("B_9", "original", 0, id="wrong-id"),
+            pytest.param("B_0", "original", 5, id="missing-row"),
+        ],
+    )
+    def test_rejects_mismatched_passage(
+        self, tmp_path, monkeypatch, row_id, contents, index
+    ):
+        """The pinned row must exist and match both the passage ID and text."""
         file_book = next(iter(SOURCES["textbooks"]["files"]))
-        book = _textbook(tmp_path, [{"id": "B_0", "contents": "changed"}])
+        book = _textbook(tmp_path, [{"id": row_id, "contents": contents}])
         self._fetch(monkeypatch, {file_book: book})
-        corpus = self._corpus({"B_0": ("textbooks", file_book, 0, "original")})
-
-        with pytest.raises(HashMismatchError):
-            HealthcareAdapter().documents(corpus)
-
-    def test_a_row_with_another_id_fails(self, tmp_path, monkeypatch):
-        """A row whose id is not the pinned id raises, even if the text matches."""
-        file_book = next(iter(SOURCES["textbooks"]["files"]))
-        book = _textbook(tmp_path, [{"id": "B_9", "contents": "same"}])
-        self._fetch(monkeypatch, {file_book: book})
-        corpus = self._corpus({"B_0": ("textbooks", file_book, 0, "same")})
-
-        with pytest.raises(HashMismatchError):
-            HealthcareAdapter().documents(corpus)
-
-    def test_a_missing_row_fails(self, tmp_path, monkeypatch):
-        """A row past the end of the file raises."""
-        file_book = next(iter(SOURCES["textbooks"]["files"]))
-        book = _textbook(tmp_path, [{"id": "B_0", "contents": "x"}])
-        self._fetch(monkeypatch, {file_book: book})
-        corpus = self._corpus({"B_5": ("textbooks", file_book, 5, "x")})
+        corpus = self._corpus(
+            {f"B_{index}": ("textbooks", file_book, index, "original")}
+        )
 
         with pytest.raises(HashMismatchError):
             HealthcareAdapter().documents(corpus)

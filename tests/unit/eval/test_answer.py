@@ -227,12 +227,30 @@ class TestCitationAccuracyMetric:
         assert metric.score_breakdown["citation_recall"] == 0.5
         assert metric.score == 0.5
 
-    async def test_unsupported_sentence_lowers_precision(self) -> None:
-        """The judge decides support from the cited evidence."""
-        answer = "This is a supported claim [E1]. This is an invented claim [E2]."
-
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pytest.param(
+                "This is a supported claim [E1]. This is an invented claim [E2].",
+                id="prose",
+            ),
+            pytest.param(
+                "The U.S. Treasury bought Inc. Bonds worth $6.7 billion [E1]. "
+                "This is a supported claim [E2].",
+                id="abbreviations-and-decimals",
+            ),
+            pytest.param(
+                "- This is a supported claim [E1]\n- This is an invented claim [E2]",
+                id="bullet-lines",
+            ),
+        ],
+    )
+    async def test_one_of_two_cited_sentences_is_supported(self, answer: str) -> None:
+        """Sentence boundaries preserve both citations and their separate scores."""
         metric = await _score(answer)
 
+        assert metric.score_breakdown["sentences"] == 2
+        assert metric.score_breakdown["cited_sentences"] == 2
         assert metric.score_breakdown["supported_sentences"] == 1
         assert metric.score_breakdown["citation_precision"] == 0.5
 
@@ -251,27 +269,6 @@ class TestCitationAccuracyMetric:
         assert metric.score_breakdown["citation_precision"] == 1.0
         assert metric.score_breakdown["citation_recall"] == 0.5
         assert metric.score_breakdown["sentences"] == 2
-
-    async def test_does_not_split_after_abbreviations_or_inside_numbers(self) -> None:
-        """U.S., Inc. and $6.7 billion stay inside one sentence."""
-        answer = (
-            "The U.S. Treasury bought Inc. Bonds worth $6.7 billion [E1]. "
-            "This is a supported claim [E2]."
-        )
-
-        metric = await _score(answer)
-
-        assert metric.score_breakdown["cited_sentences"] == 2
-        assert metric.score_breakdown["sentences"] == 2
-
-    async def test_splits_bullet_lines_into_sentences(self) -> None:
-        """Each bullet line is its own sentence."""
-        answer = "- This is a supported claim [E1]\n- This is an invented claim [E2]"
-
-        metric = await _score(answer)
-
-        assert metric.score_breakdown["cited_sentences"] == 2
-        assert metric.score_breakdown["citation_precision"] == 0.5
 
     async def test_scores_zero_without_citations(self) -> None:
         """An answer with no citation key scores 0 and says why."""
