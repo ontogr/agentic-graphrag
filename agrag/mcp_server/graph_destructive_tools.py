@@ -115,6 +115,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         settings = state.settings
         if settings.read_only:
             raise ToolError("the server is read-only")
+        await slot.require_current()
 
     async def require_graph_scope(ctx: Context[Any, Any]) -> None:
         """Refuse graph-wide changes when the server sees only some documents."""

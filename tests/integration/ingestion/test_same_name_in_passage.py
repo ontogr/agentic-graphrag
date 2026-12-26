@@ -8,14 +8,13 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import PendingWorkItem, PendingWorkKind
 from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.extraction_reply import ExtractionReply
-from agrag.common.data_models.graph_record import NodeRecord
 from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
     PropertySpec,
     RelationType,
 )
-from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
+from agrag.cypher.entities import validate_identifier
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.entity_groups import read_entity_groups
@@ -25,9 +24,12 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
 from tests.integration.ingestion._name_answers import (
+    REBUILD_MESSAGE,
     FamilyEmbedder,
     cards,
+    graph_counts,
     raw_ids,
+    seed_raw_mention,
     submit_groups,
 )
 from tests.integration.ingestion.test_schema_change_update import _document
@@ -269,36 +271,12 @@ async def test_mention_without_extraction_id_needs_a_rebuild() -> None:
     async with isolated_test_store() as (store, _):
         await store.connect()
         label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        entity_id, chunk_id = uuid4(), uuid4()
-        await store.upsert_nodes(
-            label,
-            [
-                NodeRecord(
-                    id=entity_id,
-                    labels=[NODE_IDENTITY_LABEL, label],
-                    properties={
-                        "name": "Mara Voss",
-                        "label": label,
-                        "merge_key": f"{label}:mara voss@{chunk_id}",
-                    },
-                )
-            ],
-        )
-        await store.upsert_nodes(
-            "Chunk",
-            [
-                NodeRecord(
-                    id=chunk_id,
-                    labels=[NODE_IDENTITY_LABEL, "Chunk"],
-                    properties={},
-                )
-            ],
-        )
-        await store.execute_write(
-            "MATCH (chunk:Chunk {id: $chunk_id}), (entity {id: $entity_id}) "
-            "CREATE (chunk)-[:MENTIONED_IN]->(entity)",
-            {"chunk_id": str(chunk_id), "entity_id": str(entity_id)},
-        )
+        await seed_raw_mention(store, label)
+        before = await graph_counts(store)
 
-        with pytest.raises(GraphNeedsRebuildError):
+        with pytest.raises(GraphNeedsRebuildError) as refusal:
             await _open(store, label, _ReplyExtractor(_reply([], [])))
+
+        assert str(refusal.value) == REBUILD_MESSAGE
+        await store.connect()
+        assert await graph_counts(store) == before

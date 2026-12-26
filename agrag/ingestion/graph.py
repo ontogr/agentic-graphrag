@@ -261,6 +261,19 @@ _UNKEYED_RAW_ENTITY_QUERY = (
 )
 
 
+async def check_graph_is_current(graph_store: GraphStore) -> None:
+    """Raise GraphNeedsRebuildError when the graph predates extraction ids.
+
+    Args:
+        graph_store: The connected store that holds the graph.
+
+    Raises:
+        GraphNeedsRebuildError: A mention holds an entity with no extraction id.
+    """
+    if await graph_store.execute_read(_UNKEYED_RAW_ENTITY_QUERY, {}):
+        raise GraphNeedsRebuildError
+
+
 class _ResultNotAppliedError(Exception):
     """Raised under the document lease when the item's state blocks the result.
 
@@ -778,8 +791,7 @@ class Graph:
                     raise StaleSchemaError(
                         expected=expected_fingerprint, current=stored_fingerprint
                     )
-                if await graph_store.execute_read(_UNKEYED_RAW_ENTITY_QUERY, {}):
-                    raise GraphNeedsRebuildError
+                await check_graph_is_current(graph_store)
                 expected_fingerprint = (
                     NO_SCHEMA_FINGERPRINT
                     if require_no_stored_schema
@@ -935,6 +947,28 @@ class Graph:
                         after_cleanup=rebuild_derived_facts,
                     )
                 await graph.resume_document_runs()
+                if not graph._llm_enabled:
+                    try:
+                        failures = await advance_matching(
+                            [],
+                            schema=graph._schema,
+                            graph_store=graph_store,
+                            embedder=graph._embedder,
+                            tracer=graph._tracer,
+                            llm_concurrency=graph._llm_concurrency,
+                            vector_store=graph._vector_store,
+                            vector_sync=graph._vector_sync,
+                            llm_enabled=graph._llm_enabled,
+                        )
+                    except Exception:
+                        logger.exception("matching could not advance on open")
+                        failures = []
+                    for failure in failures:
+                        logger.warning(
+                            "matching could not advance on open: %s: %s",
+                            failure.error_type,
+                            failure.error_message,
+                        )
             except (asyncio.CancelledError, Exception):
                 if close_stores_on_error and vector_store is not None:
                     with contextlib.suppress(Exception):
@@ -1924,23 +1958,6 @@ class Graph:
         """
         enrichment = EnrichmentKind(kind.value)
         if enrichment is EnrichmentKind.MATCH_VERIFICATION:
-            if not self._llm_enabled:
-                failures = await advance_matching(
-                    [],
-                    schema=self._schema,
-                    graph_store=self._graph_store,
-                    embedder=self._embedder,
-                    tracer=self._tracer,
-                    llm_concurrency=self._llm_concurrency,
-                    vector_store=self._vector_store,
-                    vector_sync=self._vector_sync,
-                    llm_enabled=self._llm_enabled,
-                )
-                if failures:
-                    raise RuntimeError(
-                        "matching could not advance: "
-                        f"{failures[0].error_type}: {failures[0].error_message}"
-                    )
             groups, open_groups = await list_group_items(
                 self._graph_store,
                 limit=limit,

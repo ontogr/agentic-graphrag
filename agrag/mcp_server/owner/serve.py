@@ -24,6 +24,7 @@ from agrag.embedding.base import Embedder
 from agrag.embedding.readiness import ModelPreparationError, ModelReadiness
 from agrag.graphdb import build_graph_store
 from agrag.graphdb.location import ensure_graph_dir
+from agrag.ingestion.errors import GraphNeedsRebuildError
 from agrag.mcp_server.graph_slot import GraphSlot
 from agrag.mcp_server.graph_write_tools import execute_graph_write
 from agrag.mcp_server.jobs import JobHandle, JobManager
@@ -216,7 +217,10 @@ async def _serve_graph(
     async def resume(handle: JobHandle) -> None:
         """Open the graph under the job lease so it can resume document runs."""
         await handle.progress("resuming document runs")
-        await graph.open()
+        try:
+            await graph.open()
+        except GraphNeedsRebuildError as error:
+            _LOGGER.warning("%s", error)
 
     async def prepare() -> None:
         """Enable embedding after model preparation and the placement check."""

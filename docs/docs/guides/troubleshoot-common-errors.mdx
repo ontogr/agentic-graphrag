@@ -149,25 +149,27 @@ A source with a missing loader extra follows your error policy. With `SKIP`, Age
 
 ## The graph must be built again
 
-`Graph.open` raises this error for a graph that holds entities without an extraction id:
+A graph that an older version built holds entities without an extraction id. `Graph.open` refuses it, and over MCP the same text comes back from every tool that adds, changes or deletes documents, changes the schema, or submits work results:
 
 ```text
-GraphNeedsRebuildError: this graph stores raw entities without an extraction id, from an older version; build it again from its documents
+this graph was built by an older version and cannot be opened; build a new graph from its documents and keep this one unchanged
 ```
 
-The stored keys cannot be compared with current keys, and Agentic GraphRAG does not convert them. Over MCP, tools that add or change documents, change the schema, or submit work results fail with this error. Read tools and `agrag_list_pending_work` do not run the check, so a successful read does not show that the graph is current.
+The refusal changes nothing in the graph. Agentic GraphRAG does not convert the stored keys to the current format. Read tools and `agrag_list_pending_work` do not open the graph, so they still answer from its old data, and a successful read does not show that the graph is current.
 
-:::warning
+### Build a new graph beside the old one
 
-Clearing the graph also deletes its tasks, events, decisions and stored schema.
+Build the new graph in a new location and leave the old one in place until the new graph works.
 
-:::
+1. Stop every process that uses the old graph.
+2. Choose a new location. For Relate, set `RELATE_GRAPH_DIR` to an empty folder. Copy `config.toml` into it if you use one. For Neo4j or FalkorDB, point the `NEO4J_*` or `FALKORDB_*` settings at a new database. For Qdrant, Milvus or Weaviate, set a new collection prefix such as `QDRANT_COLLECTION_PREFIX`, `MILVUS_COLLECTION_PREFIX` or `WEAVIATE_COLLECTION_PREFIX`. The [graph storage layout](../reference/storage-layout.mdx) lists the Relate files.
+3. If you use your own schema, open the new graph with it, or call `agrag_apply_schema_additions` before the first MCP add. Otherwise the first add publishes the `default` schema.
+4. Add your documents again.
+5. Point your MCP client or your code at the new location and check a read, such as `agrag_list_documents`, and a write.
 
-1. Stop every process that uses the graph.
-2. Clear the graph store. For Relate, delete `relate/` and `relate-version` from the [graph directory](../reference/storage-layout.mdx) and keep `config.toml`. For Neo4j or FalkorDB, point the settings at a new database, or delete the data. The [Neo4j commands](#the-embedding-dimension-does-not-match) also drop the vector indexes.
-3. If vectors are in Qdrant, Milvus or Weaviate, delete the graph's collections or set a new prefix.
-4. If you use your own schema, open the graph with it, or call `agrag_apply_schema_additions` before the first MCP add, which otherwise publishes the `default` schema.
-5. Add your documents again.
+### Roll back
+
+Keep the old graph folder or database until the new graph has passed step 5. To roll back, set the storage settings back to the old location and run the version that built it. The refused open changed nothing in the old graph, so no separate restore is needed. Delete the old graph only after you no longer need the rollback.
 
 ## Similar entities stay separate
 
