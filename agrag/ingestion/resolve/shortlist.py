@@ -145,7 +145,7 @@ async def _add_question(
         vector_hits = [item for item in pool if item.label == entity.label]
         rows = await graph_store.execute_read(
             fetch_active_matches_among_ids_query(),
-            {"ids": [str(item.id) for item in vector_hits], "job_id": None},
+            {"ids": [str(item.id) for item in vector_hits]},
         )
         active = {
             UUID(str(row[other]))

@@ -23,45 +23,36 @@ def fetch_match_endpoints_query() -> str:
 
 
 def fetch_visible_nodes_query() -> str:
-    """Build Cypher returning the visible identity nodes among the given ids.
-
-    Pending visibility is job-scoped: a null ``$job_id`` reduces the guard to
-    committed-only.
+    """Build Cypher returning the committed identity nodes among the given ids.
 
     Returns:
-        Parameterized Cypher expecting $ids (list of string ids) and $job_id.
-        Returns each visible node as ``member`` with its ``id``.
+        Parameterized Cypher expecting $ids (list of string ids). Returns each
+        committed node as ``member`` with its ``id``.
     """
     return (
         "UNWIND $ids AS id "
         f"MATCH (n:{NODE_IDENTITY_LABEL} {{id: id}}) "
-        f"WHERE {pending_filter_clause('n', 'job_id')} "
+        f"WHERE {pending_filter_clause('n')} "
         "RETURN id, n AS member"
     )
 
 
 def fetch_active_match_neighbors_query() -> str:
-    """Build Cypher returning the entities one active match away from each id.
-
-    Pending visibility is job-scoped, as in ``fetch_visible_nodes_query``: the
-    rebuild pass runs inside its own job's pending phase and must see the
-    entities and matches that same job just wrote, while excluding every other
-    in-flight job's.
+    """Build Cypher returning the committed entities one active match away.
 
     Returns:
-        Parameterized Cypher expecting $ids (list of string ids) and $job_id
-        (the in-flight job's id, or null outside a job). Returns one row per
-        active match edge: the start ``id``, the ``neighbor_id`` and the
-        neighbor node as ``member``.
+        Parameterized Cypher expecting $ids (list of string ids). Returns one
+        row per active match edge: the start ``id``, the ``neighbor_id`` and
+        the neighbor node as ``member``.
     """
     return (
         "UNWIND $ids AS id "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: id}})"
         f"-[match:{MATCHES}]-(b:{NODE_IDENTITY_LABEL}) "
         "WHERE match.active = true "
-        f"AND {pending_filter_clause('match', 'job_id')} "
-        f"AND {pending_filter_clause('a', 'job_id')} "
-        f"AND {pending_filter_clause('b', 'job_id')} "
+        f"AND {pending_filter_clause('match')} "
+        f"AND {pending_filter_clause('a')} "
+        f"AND {pending_filter_clause('b')} "
         "RETURN DISTINCT id, b.id AS neighbor_id, b AS member"
     )
 
@@ -111,36 +102,32 @@ def load_failed_resolved_entities_query() -> str:
 
 
 def fetch_active_matches_among_ids_query() -> str:
-    """Build Cypher returning visible active match edges inside an id set."""
+    """Build Cypher returning committed active match edges inside an id set."""
     return (
         "UNWIND $ids AS entity_id "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: entity_id}})"
         f"-[match:{MATCHES}]->(b:{NODE_IDENTITY_LABEL}) "
         "WHERE match.active = true AND b.id IN $ids "
-        f"AND {pending_filter_clause('a', 'job_id')} "
-        f"AND {pending_filter_clause('b', 'job_id')} "
-        f"AND {pending_filter_clause('match', 'job_id')} "
+        f"AND {pending_filter_clause('a')} "
+        f"AND {pending_filter_clause('b')} "
+        f"AND {pending_filter_clause('match')} "
         "RETURN match.id AS match_id, a.id AS entity_a_id, b.id AS entity_b_id"
     )
 
 
 def fetch_entities_with_open_evidence_query() -> str:
-    """Build Cypher returning candidate ids with visible open evidence.
-
-    A null ``$job_id`` only counts committed evidence. A rebuild
-    pass can instead supply its own pending job id to see its new writes.
-    """
+    """Build Cypher returning candidate ids with committed open evidence."""
     return (
         "UNWIND $ids AS entity_id "
         f"MATCH (chunk:{NODE_IDENTITY_LABEL}:Chunk)-[mention:MENTIONED_IN]->"
         f"(entity:{NODE_IDENTITY_LABEL} {{id: entity_id}}) "
         f"MATCH (document:{NODE_IDENTITY_LABEL}:Document)-[part:{HAS_PART}]->(chunk) "
         "WHERE part.invalid_at IS NULL "
-        f"AND {pending_filter_clause('entity', 'job_id')} "
-        f"AND {pending_filter_clause('chunk', 'job_id')} "
-        f"AND {pending_filter_clause('mention', 'job_id')} "
-        f"AND {pending_filter_clause('document', 'job_id')} "
-        f"AND {pending_filter_clause('part', 'job_id')} "
+        f"AND {pending_filter_clause('entity')} "
+        f"AND {pending_filter_clause('chunk')} "
+        f"AND {pending_filter_clause('mention')} "
+        f"AND {pending_filter_clause('document')} "
+        f"AND {pending_filter_clause('part')} "
         "RETURN DISTINCT entity.id AS id"
     )
 
@@ -151,9 +138,9 @@ def fetch_entity_cluster_memberships_query() -> str:
         "UNWIND $ids AS entity_id "
         f"MATCH (entity:{NODE_IDENTITY_LABEL} {{id: entity_id}})"
         f"-[membership:{RESOLVED_AS}]->(resolved:{RESOLVED_ENTITY_LABEL}) "
-        f"WHERE {pending_filter_clause('entity', 'job_id')} "
-        f"AND {pending_filter_clause('membership', 'job_id')} "
-        f"AND {pending_filter_clause('resolved', 'job_id')} "
+        f"WHERE {pending_filter_clause('entity')} "
+        f"AND {pending_filter_clause('membership')} "
+        f"AND {pending_filter_clause('resolved')} "
         "RETURN entity_id, resolved.id AS resolved_id, "
         "resolved.member_ids AS member_ids"
     )

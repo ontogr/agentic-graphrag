@@ -88,7 +88,7 @@ async def fetch_active_component_members(
         seed has no component.
     """
     ordered_seeds = list(dict.fromkeys(seed_ids))
-    params: dict[str, Any] = {"ids": ordered_seeds, "job_id": None}
+    params: dict[str, Any] = {"ids": ordered_seeds}
     nodes = {
         str(row["id"]): row["member"]
         for row in await transaction.execute_read(fetch_visible_nodes_query(), params)
@@ -100,7 +100,7 @@ async def fetch_active_component_members(
     while frontier:
         rows = await transaction.execute_read(
             fetch_active_match_neighbors_query(),
-            {"ids": sorted(frontier), "job_id": None},
+            {"ids": sorted(frontier)},
         )
         frontier = set()
         for row in rows:
@@ -568,10 +568,7 @@ async def rebuild_resolved_entities(
                 removed_ids = _uuid_list(
                     await transaction.execute_write(
                         replace_component_resolved_entities_query(),
-                        {
-                            "member_ids": [str(member.id) for member in members],
-                            "pending_job_id": None,
-                        },
+                        {"member_ids": [str(member.id) for member in members]},
                     ),
                     "removed_resolved_entity_ids",
                 )
@@ -637,10 +634,7 @@ async def _write_resolved_entity(
     """
     removed_rows = await transaction.execute_write(
         replace_component_resolved_entities_query(),
-        {
-            "member_ids": [str(member.id) for member in members],
-            "pending_job_id": None,
-        },
+        {"member_ids": [str(member.id) for member in members]},
     )
     removed_entity_ids = [
         UUID(str(entity_id))
@@ -738,10 +732,7 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
         )
         replacement_rows = await transaction.execute_write(
             replace_component_resolved_entities_query(),
-            {
-                "member_ids": [str(member_id) for member_id in all_member_ids],
-                "pending_job_id": None,
-            },
+            {"member_ids": [str(member_id) for member_id in all_member_ids]},
         )
         removed_entity_ids = [
             UUID(str(entity_id))
@@ -852,7 +843,7 @@ async def prune_orphaned_entities(
         return empty
     evidenced_rows = await graph_store.execute_read(
         fetch_entities_with_open_evidence_query(),
-        {"ids": [str(entity_id) for entity_id in unique_ids], "job_id": None},
+        {"ids": [str(entity_id) for entity_id in unique_ids]},
     )
     evidenced = set(_uuid_list(evidenced_rows, "id"))
     orphans = {str(item) for item in unique_ids if item not in evidenced}
@@ -860,7 +851,7 @@ async def prune_orphaned_entities(
         return empty
     membership_rows = await graph_store.execute_read(
         fetch_entity_cluster_memberships_query(),
-        {"ids": sorted(orphans), "job_id": None},
+        {"ids": sorted(orphans)},
     )
     remaining = {
         str(row["resolved_id"]): [
