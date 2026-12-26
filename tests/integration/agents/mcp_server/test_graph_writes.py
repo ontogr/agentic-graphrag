@@ -24,6 +24,11 @@ from tests.integration.agents.mcp_server._graph_client import (
     run_job,
     text_of,
 )
+from tests.integration.ingestion.test_same_name_in_passage import (
+    REBUILD_MESSAGE,
+    graph_counts,
+    seed_raw_mention,
+)
 from tests.integration.retrieval.evidence._corpus import (
     NoEntityExtractor,
     span_evidence_id,
@@ -511,6 +516,25 @@ class TestMcpGraphWrites:
         assert result.is_error is True
         assert reason in text_of(result)
         assert listed.structured_content["documents"] == []
+
+    async def test_write_to_a_graph_from_an_older_version_asks_for_a_rebuild(
+        self, empty_store: GraphStore
+    ) -> None:
+        """An old graph refuses a write with the rebuild message and keeps its data."""
+        await empty_store.connect()
+        await seed_raw_mention(empty_store, "Person")
+        before = await graph_counts(empty_store)
+
+        async with Client(graph_server(empty_store)) as client:
+            result = await client.call_tool(
+                "agrag_add_document",
+                {"document_key": "notes/harbor.txt", "text": "Harbor log."},
+            )
+
+        assert result.is_error is True
+        assert REBUILD_MESSAGE in text_of(result)
+        await empty_store.connect()
+        assert await graph_counts(empty_store) == before
 
     async def test_refuses_a_schema_that_names_an_external_base(
         self, empty_store: GraphStore

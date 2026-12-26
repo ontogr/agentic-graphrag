@@ -40,6 +40,10 @@ _PASSAGE = (
     f"Lee taught both of them. {_FILLER}"
 )
 _MOTHER = "Mother of Jonah, signed the deed."
+REBUILD_MESSAGE = (
+    "this graph was built by an older version and cannot be opened; build a new "
+    "graph from its documents and keep this one unchanged"
+)
 _DAUGHTER = "Daughter of Ruth, signed the deed."
 
 
@@ -177,6 +181,50 @@ async def _descriptions_of_ends(store: GraphStore, label: str) -> tuple[str, str
     )
 
 
+async def seed_raw_mention(store: GraphStore, label: str) -> None:
+    """Store an entity with a merge key and no extraction id, mentioned by a chunk.
+
+    Graphs written before extraction ids existed hold entities in this shape.
+    """
+    entity_id, chunk_id = uuid4(), uuid4()
+    await store.upsert_nodes(
+        label,
+        [
+            NodeRecord(
+                id=entity_id,
+                labels=[NODE_IDENTITY_LABEL, label],
+                properties={
+                    "name": "Mara Voss",
+                    "label": label,
+                    "merge_key": f"{label}:mara voss@{chunk_id}",
+                },
+            )
+        ],
+    )
+    await store.upsert_nodes(
+        "Chunk",
+        [
+            NodeRecord(
+                id=chunk_id,
+                labels=[NODE_IDENTITY_LABEL, "Chunk"],
+                properties={},
+            )
+        ],
+    )
+    await store.execute_write(
+        "MATCH (chunk:Chunk {id: $chunk_id}), (entity {id: $entity_id}) "
+        "CREATE (chunk)-[:MENTIONED_IN]->(entity)",
+        {"chunk_id": str(chunk_id), "entity_id": str(entity_id)},
+    )
+
+
+async def graph_counts(store: GraphStore) -> tuple[int, int]:
+    """Return the number of nodes and relationships in the store."""
+    nodes = await store.execute_read("MATCH (n) RETURN count(n) AS count", {})
+    edges = await store.execute_read("MATCH ()-[r]->() RETURN count(r) AS count", {})
+    return int(str(nodes[0]["count"])), int(str(edges[0]["count"]))
+
+
 async def test_two_people_with_one_name_in_one_passage() -> None:
     """Two same-name people stay apart, and a second extraction asks the name again."""
     async with isolated_test_store() as (store, _):
@@ -269,36 +317,12 @@ async def test_mention_without_extraction_id_needs_a_rebuild() -> None:
     async with isolated_test_store() as (store, _):
         await store.connect()
         label = validate_identifier(f"Person_{uuid4().hex[:8]}")
-        entity_id, chunk_id = uuid4(), uuid4()
-        await store.upsert_nodes(
-            label,
-            [
-                NodeRecord(
-                    id=entity_id,
-                    labels=[NODE_IDENTITY_LABEL, label],
-                    properties={
-                        "name": "Mara Voss",
-                        "label": label,
-                        "merge_key": f"{label}:mara voss@{chunk_id}",
-                    },
-                )
-            ],
-        )
-        await store.upsert_nodes(
-            "Chunk",
-            [
-                NodeRecord(
-                    id=chunk_id,
-                    labels=[NODE_IDENTITY_LABEL, "Chunk"],
-                    properties={},
-                )
-            ],
-        )
-        await store.execute_write(
-            "MATCH (chunk:Chunk {id: $chunk_id}), (entity {id: $entity_id}) "
-            "CREATE (chunk)-[:MENTIONED_IN]->(entity)",
-            {"chunk_id": str(chunk_id), "entity_id": str(entity_id)},
-        )
+        await seed_raw_mention(store, label)
+        before = await graph_counts(store)
 
-        with pytest.raises(GraphNeedsRebuildError):
+        with pytest.raises(GraphNeedsRebuildError) as refusal:
             await _open(store, label, _ReplyExtractor(_reply([], [])))
+
+        assert str(refusal.value) == REBUILD_MESSAGE
+        await store.connect()
+        assert await graph_counts(store) == before

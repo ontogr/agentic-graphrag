@@ -149,8 +149,7 @@ def register_client_work_tools(
                         message=str(error),
                     )
                 )
-        if not await slot.has_schema():
-            raise ToolError(NO_SCHEMA_MESSAGE)
+        await slot.require_writable()
 
         async def apply(handle: JobHandle) -> dict[str, Any]:
             await handle.progress("applying client work results")
