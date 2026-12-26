@@ -9,8 +9,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion.errors import GraphNeedsRebuildError
 from agrag.ingestion.extract import Extractor
-from agrag.ingestion.graph import Graph
+from agrag.ingestion.graph import Graph, check_graph_is_current
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.errors import StaleSchemaError
 from agrag.schema.stored import (
@@ -66,6 +67,27 @@ class GraphSlot:
     async def has_schema(self) -> bool:
         """Report whether the store holds a schema for writes to use."""
         return await read_stored_schema(self._store) is not None
+
+    async def require_current(self) -> None:
+        """Refuse a write to a graph that an older version built.
+
+        Raises:
+            ToolError: The graph must be built again. The message says so.
+        """
+        try:
+            await check_graph_is_current(self._store)
+        except GraphNeedsRebuildError as error:
+            raise ToolError(str(error)) from None
+
+    async def require_writable(self) -> None:
+        """Refuse a write to a graph that must be built again or has no schema.
+
+        Raises:
+            ToolError: The graph must be built again, or it has no stored schema.
+        """
+        await self.require_current()
+        if not await self.has_schema():
+            raise ToolError(NO_SCHEMA_MESSAGE)
 
     async def install(
         self,

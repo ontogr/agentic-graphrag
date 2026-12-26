@@ -21,11 +21,15 @@ class DocumentRunInProgressError(Exception):
 
 
 class GraphNeedsRebuildError(Exception):
-    """The graph holds raw entities without extraction ids and must be built again."""
+    """The graph was built by an older version and cannot be opened.
+
+    The message says what to do: build a new graph from the documents and leave
+    this graph unchanged. The graph is never converted in place.
+    """
 
     def __init__(self) -> None:
-        """Say why the graph cannot be opened for writing and what to do."""
+        """Say that the graph must be rebuilt and that nothing was changed."""
         super().__init__(
-            "this graph stores raw entities without an extraction id, from an older "
-            "version; build it again from its documents"
+            "this graph was built by an older version and cannot be opened; build a "
+            "new graph from its documents and keep this one unchanged"
         )

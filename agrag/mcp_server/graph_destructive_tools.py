@@ -125,6 +125,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
 
     async def require_schema() -> None:
         """Refuse a graph operation before a schema is stored."""
+        await slot.require_current()
         if not await slot.has_schema():
             raise ToolError(_NO_SCHEMA)
 
