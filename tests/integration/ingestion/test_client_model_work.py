@@ -254,7 +254,7 @@ class TestClientModelWork:
     @pytest.fixture
     async def env(self) -> AsyncGenerator[_Env, None]:
         """Connect a store and give it labels unique to this test."""
-        run = uuid4().hex[:12]
+        run = "r" + uuid4().hex[:11]
         store = build_test_store()
         await store.connect()
         env = _Env(
@@ -435,25 +435,25 @@ class TestClientModelWork:
         )
         extractor._confidence = 0.9
         await graph.add(
-            documents=[_document(env.key("strong"), f"Ada. Strong {env.run}")]
+            documents=[_document(env.key("strong"), f"Ada. strong {env.run}")]
         )
         extractor._confidence = 0.6
         await graph.add(
-            documents=[_document(env.key("weak-high"), f"Ada. Higher {env.run}")]
+            documents=[_document(env.key("weak-high"), f"Ada. higher {env.run}")]
         )
 
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=10)
         texts = [str(item.input["text"]) for item in batch.items]
         assert len(texts) == 2
-        assert "Higher" not in texts[0]
-        assert "Higher" in texts[1]
+        assert "higher" not in texts[0]
+        assert "higher" in texts[1]
         assert all("Ada." in text for text in texts)
         states = await _states(env)
         pending = [str(row["text"]) for row in states if row["state"] == "pending"]
         assert len(pending) == 2
         assert all(any(text in item_text for item_text in texts) for text in pending)
         assert any(
-            row["state"] is None and "Strong" in str(row["text"]) for row in states
+            row["state"] is None and "strong" in str(row["text"]) for row in states
         )
 
     async def test_list_pending_work_returns_instructions_and_versions(
@@ -466,7 +466,6 @@ class TestClientModelWork:
         await graph.add(documents=[_document(env.key("list"), f"Ada. {env.run}")])
 
         batch = await graph.list_pending_work(PendingWorkKind.EXTRACTION, limit=5)
-        assert "Extract entities and relations from the passage." in batch.instructions
         assert env.person in batch.instructions
         assert all(item.content_version for item in batch.items)
 

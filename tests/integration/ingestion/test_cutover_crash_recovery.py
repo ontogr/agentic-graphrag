@@ -176,7 +176,11 @@ async def noop_graph() -> AsyncIterator[tuple[GraphStore, Graph]]:
     store = build_test_store()
     await store.connect()
     try:
-        yield store, await _open_graph(store, _NoopExtractor())
+        # A lease longer than any test, so recovery cannot pass by waiting it out.
+        yield (
+            store,
+            await _open_graph(store, _NoopExtractor(), lease_ttl_seconds=3600),
+        )
     finally:
         await store.close()
 
@@ -286,16 +290,14 @@ async def _reopen(store: GraphStore, extractor: Extractor) -> None:
     The writer that died in this process has released its lease, so one open
     settles its job and resumes the run without waiting for the lease TTL.
     """
-    # Recovery still has to finish before the original 60-second lease expires.
-    async with asyncio.timeout(30):
-        await Graph.open(
-            schema=DEFAULT_SCHEMA,
-            graph_store=store,
-            embedder=_FixedEmbedder(),
-            extractor=extractor,
-            extraction_settings=ExtractionSettings(mode="gliner"),
-            close_stores_on_error=False,
-        )
+    await Graph.open(
+        schema=DEFAULT_SCHEMA,
+        graph_store=store,
+        embedder=_FixedEmbedder(),
+        extractor=extractor,
+        extraction_settings=ExtractionSettings(mode="gliner"),
+        close_stores_on_error=False,
+    )
 
 
 async def _job_status(store: GraphStore, key: str) -> str | None:
@@ -527,7 +529,9 @@ class TestCrashBeforeCommit:
         first_text = "crashprobe alpha version one. " * 60
         second_text = "crashprobe beta version two, materially different. " * 60
         try:
-            graph = await _open_graph(store, _KeywordExtractor(probe_name))
+            graph = await _open_graph(
+                store, _KeywordExtractor(probe_name), lease_ttl_seconds=3600
+            )
             first = await graph.add(
                 documents=[_document(key, first_text)], return_chunks=True
             )
