@@ -20,6 +20,7 @@ from agrag.common.data_models.decision import (
     ConflictGroup,
     Decision,
     DecisionSupport,
+    DecisionSupportInput,
     DocumentSupport,
     EventSupport,
     Support,
@@ -308,7 +309,7 @@ class ConversationHistory:
         request_id: str | None = None,
         read_document_keys: Sequence[str] = (),
         read_decision_ids: Sequence[str] = (),
-        read_supports: Sequence[SupportInput] = (),
+        read_task_names: Sequence[str] = (),
     ) -> CreateTaskResult:
         """Create a task, or return the existing task of that name.
 
@@ -324,7 +325,7 @@ class ConversationHistory:
                 task existed. They are stored with the new task.
             read_decision_ids: Ids of the decisions the caller read before the
                 task existed. They are stored with the new task.
-            read_supports: Events and decisions the caller read before the task
+            read_task_names: Names of the tasks the caller read before the task
                 existed. The documents behind them are stored with the new task.
 
         Returns:
@@ -343,7 +344,7 @@ class ConversationHistory:
                 goal,
                 read_document_keys=read_document_keys,
                 read_decision_ids=read_decision_ids,
-                read_supports=read_supports,
+                read_task_names=read_task_names,
             ),
         )
 
@@ -479,23 +480,28 @@ class ConversationHistory:
         return bool(await self._store.run_in_transaction(work))
 
     async def record_source_reads(
-        self, task_name: str, supports: Sequence[SupportInput]
+        self,
+        task_name: str,
+        supports: Sequence[SupportInput],
+        *,
+        read_task_names: Sequence[str] = (),
     ) -> bool:
         """Persist the documents behind history content delivered to a task.
 
-        The task inherits the documents that the source events and decisions
-        rest on, so copied text stays within their scope. A source without a
-        document list makes this task's list unknown.
+        The task inherits the documents that the source events, decisions and
+        tasks rest on, so copied text stays within their scope. A source without
+        a document list makes this task's list unknown.
 
         Args:
             task_name: The task that received the content.
             supports: The events or decisions whose content was delivered.
+            read_task_names: Names of the tasks whose content was delivered.
 
         Returns:
             True when the documents were recorded, False for a missing or
             hidden task.
         """
-        if not supports:
+        if not supports and not read_task_names:
             return False
         task = await _find_task(
             self._store, self._project_id, task_name, scope=self._scope
@@ -510,6 +516,7 @@ class ConversationHistory:
                 project_id=self._project_id,
                 task_name=task_name,
                 supports=supports,
+                task_names=read_task_names,
                 read_keys=set(),
             )
             return True
@@ -999,7 +1006,7 @@ class ConversationHistory:
         *,
         read_document_keys: Sequence[str],
         read_decision_ids: Sequence[str],
-        read_supports: Sequence[SupportInput],
+        read_task_names: Sequence[str],
     ) -> CreateTaskResult:
         """Create the task, or return an existing visible one with the same goal."""
         existing = await _find_task_row(
@@ -1029,7 +1036,11 @@ class ConversationHistory:
             tx,
             project_id=self._project_id,
             task_name=task_name,
-            supports=read_supports,
+            supports=[
+                DecisionSupportInput(decision_id=decision_id)
+                for decision_id in read_decision_ids
+            ],
+            task_names=read_task_names,
             read_keys=set(),
         )
         task = Task(

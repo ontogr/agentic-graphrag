@@ -188,33 +188,34 @@ async def _add_source_provenance(
     task_name: str,
     supports: Sequence[SupportInput],
     read_keys: set[str],
+    task_names: Sequence[str] = (),
 ) -> None:
     """Add what a task read, and what its cited work read, to its document list.
 
-    Event supports name a task and sequence. Decision supports name a decision
-    id, and the walk repeats over the decisions that those decisions cite until
-    no new id appears, so a citation cannot escape scope through an older task.
-    Cited work without a document list makes this task's list unknown too.
+    Event supports and ``task_names`` name tasks, whose document lists are added
+    whole. Decision supports name a decision id, and the walk repeats over the
+    decisions that those decisions cite until no new id appears, so a citation
+    cannot escape scope through an older task. Cited work without a document
+    list makes this task's list unknown too.
     """
-    event_refs = [
-        {"task_name": item.task_name, "sequence": item.sequence}
-        for item in supports
-        if isinstance(item, EventSupportInput)
-    ]
+    pending_task_names = sorted(
+        {item.task_name for item in supports if isinstance(item, EventSupportInput)}
+        | set(task_names)
+    )
     decision_ids = {
         item.decision_id for item in supports if isinstance(item, DecisionSupportInput)
     }
     keys = set(read_keys)
     params = {"project_id": project_id, "task_name": task_name}
     visited: set[str] = set()
-    while event_refs or (decision_ids - visited):
+    while pending_task_names or (decision_ids - visited):
         pending = sorted(decision_ids - visited)
         visited.update(pending)
         rows = await tx.execute_read(
             support_source_read_keys_query(),
             {
                 "project_id": project_id,
-                "event_refs": event_refs,
+                "task_names": pending_task_names,
                 "decision_ids": pending,
             },
         )
@@ -223,7 +224,7 @@ async def _add_source_provenance(
             return
         for row in rows:
             keys.update(row["keys"])
-        event_refs = []
+        pending_task_names = []
         if pending:
             cited = await tx.execute_read(
                 cited_decision_ids_query(),
