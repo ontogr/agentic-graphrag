@@ -231,7 +231,7 @@ class TestStdioRefusal:
         [
             ["--profile=retrieval"],
             ["--profile", "retrieval"],
-            ["--profle", "ingestion"],
+            ["--profiles", "ingestion"],
             ["--profile"],
             ["--profile="],
             ["--profile", "ingestion", "--verbose"],
