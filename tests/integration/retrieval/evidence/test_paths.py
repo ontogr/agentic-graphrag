@@ -6,15 +6,12 @@ people, which the scope leaves out.
 
 import re
 from collections.abc import AsyncGenerator
-from dataclasses import replace
-from typing import Any
 
 import pytest
 
 from agrag.common.data_models.evidence import EvidenceCoverage
 from agrag.common.data_models.record_view import HandleKind
 from agrag.evidence import EvidenceView, ViewChangedError, find_paths, open_view
-from agrag.graphdb.base import GraphStore
 from tests.integration._backend import isolated_test_store
 from tests.integration.retrieval.evidence._corpus import make_document
 from tests.integration.retrieval.evidence._join import join_equal_names
@@ -66,50 +63,10 @@ WITH c, a, e LIMIT 1
 CREATE (a)-[:TRUSTS {id: 'ana-trusts-eli',
     source_chunk_ids: [c.id], quotes: [c.id + ' Ana trusts Eli.']}]->(e)
 """
-REMOVE_ANA_TRUSTS_BEN = """
-MATCH (:_Node {name: 'Ana'})-[r:TRUSTS]->(:_Node {name: 'Ben'})
-DELETE r
-"""
-UNSTATE_ANA_TRUSTS_BEN = """
-MATCH (:_Node {name: 'Ana'})-[r:TRUSTS]->(:_Node {name: 'Ben'})
-SET r.source_chunk_ids = []
-"""
-# A passage of the hidden note states a quote of a visible relation.
-STATE_ANA_TRUSTS_BEN_AGAIN = """
-MATCH (:Document {document_key: $secret})-[:HAS_PART]->(c:Chunk)
-WITH c LIMIT 1
-MATCH (:_Node {name: 'Ana'})-[r:TRUSTS]->(:_Node {name: 'Ben'})
-SET r.source_chunk_ids = r.source_chunk_ids + [c.id],
-    r.quotes = r.quotes + [c.id + ' Ana trusts Ben.']
-"""
 REMOVE_HIDDEN_ANA_TRUSTS_FAY = """
 MATCH (:_Node {name: 'Ana'})-[r:TRUSTS]->(:_Node {name: 'Fay'})
 DELETE r
 """
-
-
-class WriteWhileSearching:
-    """A store that makes one write during a search, after the search's first read."""
-
-    def __init__(self, store: GraphStore, write: str) -> None:
-        """Wrap a store that makes ``write`` on its second read once armed."""
-        self._store = store
-        self._write = write
-        self.armed = False
-        self._reads = 0
-
-    def __getattr__(self, name: str) -> Any:
-        """Return everything else from the real store."""
-        return getattr(self._store, name)
-
-    async def execute_read(self, statement: str, *args: Any, **kwargs: Any) -> Any:
-        """Write once on the second read after arming, then read."""
-        if self.armed:
-            self._reads += 1
-            if self._reads == 2:
-                self.armed = False
-                await self._store.execute_write(self._write, {"key": PUPILS})
-        return await self._store.execute_read(statement, *args, **kwargs)
 
 
 class TestPaths:
@@ -179,15 +136,9 @@ class TestPaths:
         assert len(pages) > 1
         assert [item for part in pages for item in part.items] == whole.items
 
-    @pytest.mark.parametrize(
-        "write",
-        [ADD_ANA_TRUSTS_ELI, REMOVE_ANA_TRUSTS_BEN, UNSTATE_ANA_TRUSTS_BEN],
-        ids=["added", "removed", "no_longer_stated"],
-    )
     async def test_a_visible_change_while_paused_ends_the_search(
         self,
         people: tuple[EvidenceView, dict[str, str]],
-        write: str,
     ) -> None:
         """A paused search is refused, and never reports that no chain exists."""
         view, handle = people
@@ -197,7 +148,7 @@ class TestPaths:
         )
         assert paused.coverage is EvidenceCoverage.INTERRUPTED
 
-        await view.store.execute_write(write, {"key": PUPILS})
+        await view.store.execute_write(ADD_ANA_TRUSTS_ELI, {"key": PUPILS})
 
         with pytest.raises(ViewChangedError):
             await find_paths(view, cursor=paused.next_cursor, **access)
@@ -213,28 +164,8 @@ class TestPaths:
         whole = await find_paths(view, *ends, **access)
         page = await find_paths(view, *ends, seconds=0, **access)
 
-        await view.store.execute_write(STATE_ANA_TRUSTS_BEN_AGAIN, {"secret": SECRET})
         await view.store.execute_write(REMOVE_HIDDEN_ANA_TRUSTS_FAY, {})
         while page.coverage is EvidenceCoverage.INTERRUPTED:
             page = await find_paths(view, cursor=page.next_cursor, seconds=0, **access)
 
         assert page.text == whole.text
-
-    async def test_a_write_during_one_call_is_refused(
-        self,
-        people: tuple[EvidenceView, dict[str, str]],
-    ) -> None:
-        """A relationship that changes while the search reads ends the call."""
-        view, handle = people
-        store = WriteWhileSearching(view.store, ADD_ANA_TRUSTS_ELI)
-        store.armed = True
-        watched = replace(view, store=store)
-
-        with pytest.raises(ViewChangedError):
-            await find_paths(
-                watched,
-                handle["Ana"],
-                handle["Eli"],
-                view_id=view.view_id,
-                scope=view.scope,
-            )

@@ -70,32 +70,21 @@ _QUOTE_START = (
 )
 
 
-def asserted_relations_query(
-    choice: RelationChoice | None = None, *, bodies: bool = True
-) -> str:
-    """Build the query that returns the relations that current passages state.
+def _asserted_relations_match(choice: RelationChoice | None) -> str:
+    """Return the MATCH and WHERE clauses that select the asserted relations.
 
     A relation counts when it is committed, is not derived by a rule, joins two
     committed entities, has a type in ``$relation_types``, and names a visible
     passage in scope as its source. A passage is visible under the rules of
-    passage search.
+    passage search. The clauses bind ``relation``, ``source``, ``target``,
+    ``document``, ``part``, ``chunk`` and ``chunk_id``.
 
     Args:
-        choice: Which relations to return. ``id`` keeps the relations in $ids. The
-            others keep the relations with their source, their target, either end or
-            both ends in $ids. ``passage`` keeps the relations that a chunk in $ids
-            states, with all their passages. None keeps every relation.
-        bodies: Whether to return the text of the passages. See ``chunk_fields``.
-            Without it, ``quote_start`` tells where the quote of the passage starts.
+        choice: Which relations to keep. See ``asserted_relations_query``.
 
     Returns:
-        Parameterized Cypher expecting $relation_types, $scope_ids and
-        $all_documents, and $ids with a choice. There is one row for each relation
-        and supporting passage, with ``relation_id``, ``relation_type``,
-        ``source_id``, ``target_id``, ``quotes``, ``stored`` (every property of the
-        relation), ``chunk``, ``document_key`` and ``version_id``.
+        Parameterized Cypher ending in a WHERE clause, to which a RETURN is appended.
     """
-    quote_start = "" if bodies else f"{_QUOTE_START} AS quote_start, "
     return (
         f"MATCH (source:{NODE_IDENTITY_LABEL})-[relation]->"
         f"(target:{NODE_IDENTITY_LABEL}) "
@@ -116,7 +105,49 @@ def asserted_relations_query(
         f"AND {pending_filter_clause('document')} "
         f"AND {pending_filter_clause('part')} "
         f"AND {pending_filter_clause('chunk')} "
-        "RETURN relation.id AS relation_id, type(relation) AS relation_type, "
+    )
+
+
+def asserted_relation_ends_query() -> str:
+    """Build the query that returns the ids, types and ends of asserted relations.
+
+    Returns:
+        Parameterized Cypher expecting $relation_types, $scope_ids and
+        $all_documents. There is one distinct row for each relation that a visible
+        passage in scope states, with ``relation_id``, ``relation_type``,
+        ``source_id`` and ``target_id``.
+    """
+    return (
+        _asserted_relations_match(None) + "RETURN DISTINCT relation.id AS relation_id, "
+        "type(relation) AS relation_type, "
+        "source.id AS source_id, target.id AS target_id"
+    )
+
+
+def asserted_relations_query(
+    choice: RelationChoice | None = None, *, bodies: bool = True
+) -> str:
+    """Build the query that returns the relations that current passages state.
+
+    Args:
+        choice: Which relations to return. ``id`` keeps the relations in $ids. The
+            others keep the relations with their source, their target, either end or
+            both ends in $ids. ``passage`` keeps the relations that a chunk in $ids
+            states, with all their passages. None keeps every relation.
+        bodies: Whether to return the text of the passages. See ``chunk_fields``.
+            Without it, ``quote_start`` tells where the quote of the passage starts.
+
+    Returns:
+        Parameterized Cypher expecting $relation_types, $scope_ids and
+        $all_documents, and $ids with a choice. There is one row for each relation
+        and supporting passage, with ``relation_id``, ``relation_type``,
+        ``source_id``, ``target_id``, ``quotes``, ``stored`` (every property of the
+        relation), ``chunk``, ``document_key`` and ``version_id``.
+    """
+    quote_start = "" if bodies else f"{_QUOTE_START} AS quote_start, "
+    return (
+        _asserted_relations_match(choice)
+        + "RETURN relation.id AS relation_id, type(relation) AS relation_type, "
         "source.id AS source_id, target.id AS target_id, "
         f"coalesce(relation.{QUOTES_PROPERTY}, []) AS quotes, "
         "properties(relation) AS stored, "

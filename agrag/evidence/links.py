@@ -369,7 +369,7 @@ def _origin(
     shown = view.handle(address.kind, address.id)
     name = getattr(found.record, "name", "")
     label = f"{name} [{shown}]" if name else shown
-    counts, missing = [], []
+    counts, unread_kinds = [], []
     broken = False
     rows: list[tuple[HandleKind, str]] = []
     notes: dict[tuple[HandleKind, str], str] = {}
@@ -377,7 +377,7 @@ def _origin(
     for kind in kinds:
         links, unread = _connections(found, _LINKS[address.kind][kind])
         if unread is not None:
-            missing.append(_unread_text(KIND_WORDS[kind], unread))
+            unread_kinds.append((KIND_WORDS[kind], unread))
             broken |= unread.status is DiscoveryStatus.FAILED
             continue
         if relation_type:
@@ -400,6 +400,7 @@ def _origin(
     text = f"Links of {label}: {', '.join(counts) or 'none read'}."
     if shown != handle:
         text = f"{handle} lies in passage {shown}. {text}"
+    missing = _unread_texts(unread_kinds)
     return _Origin(
         handle,
         " ".join([text, *missing]),
@@ -417,11 +418,26 @@ def _read_failed(what: str) -> str:
     return f"The read of its {what} failed. This is not a zero."
 
 
-def _unread_text(what: str, inventory: Inventory[Connection]) -> str:
-    """Return the sentence for links that were not read, and why."""
-    if inventory.status is DiscoveryStatus.UNAVAILABLE:
-        return f"Its {what} are not read: {inventory.detail}. This is not a zero."
-    return _read_failed(what)
+def _unread_texts(unread: Sequence[tuple[str, Inventory[Connection]]]) -> list[str]:
+    """Return a sentence for each reason that links were not read.
+
+    Kinds that are not read for the same reason share one sentence. A failed read
+    keeps its own sentence.
+    """
+    texts = []
+    by_reason: dict[str | None, list[str]] = {}
+    for what, inventory in unread:
+        if inventory.status is DiscoveryStatus.UNAVAILABLE:
+            by_reason.setdefault(inventory.detail, []).append(what)
+        else:
+            texts.append(_read_failed(what))
+    for detail, whats in by_reason.items():
+        if len(whats) == 1:
+            names = whats[0]
+        else:
+            names = f"{', '.join(whats[:-1])} and {whats[-1]}"
+        texts.append(f"Its {names} are not read: {detail}. This is not a zero.")
+    return texts
 
 
 def _connections(

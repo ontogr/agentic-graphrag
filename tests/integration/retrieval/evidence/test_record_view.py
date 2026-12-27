@@ -368,4 +368,7 @@ class TestListConnections:
         reply = await list_connections(view, [item.handle], **here)
 
         assert reply.coverage is EvidenceCoverage.INTERRUPTED
-        assert "the passage is not current" in reply.text
+        assert (
+            "Its entities, relationships and claims are not read: "
+            "the passage is not current. This is not a zero." in reply.text
+        )

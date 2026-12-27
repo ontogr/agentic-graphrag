@@ -26,7 +26,7 @@ from agrag.common.data_models.record_view import (
     RecordAddress,
     RecordReply,
 )
-from agrag.cypher.discovery import asserted_relations_query
+from agrag.cypher.discovery import asserted_relation_ends_query
 from agrag.evidence.cursors import digest
 from agrag.evidence.delivery import Block, deliver
 from agrag.evidence.discovery import read_relations, without_mirrors
@@ -70,7 +70,7 @@ class _Search:
 
     start: str
     end: str
-    revision: str = ""
+    revision: str
     looked_at: int = 0
     steps: dict[str, int] = field(default_factory=dict, repr=False)
     before: dict[str, dict[str, list[str]]] = field(default_factory=dict, repr=False)
@@ -233,7 +233,7 @@ async def _relations_revision(view: EvidenceView) -> str:
     the text of a relationship does not show here.
     """
     rows = await view.store.execute_read(
-        asserted_relations_query(bodies=False),
+        asserted_relation_ends_query(),
         {
             "relation_types": sorted(
                 relation.label for relation in view.schema.relations
@@ -245,15 +245,13 @@ async def _relations_revision(view: EvidenceView) -> str:
     )
     return digest(
         sorted(
-            {
-                (
-                    row["relation_id"],
-                    row["relation_type"],
-                    row["source_id"],
-                    row["target_id"],
-                )
-                for row in rows
-            }
+            (
+                row["relation_id"],
+                row["relation_type"],
+                row["source_id"],
+                row["target_id"],
+            )
+            for row in rows
         )
     )
 
