@@ -10,7 +10,7 @@ Relate is the default graph store for Python and MCP. It runs inside the applica
 
 ## Vector placement
 
-One placement covers chunk, entity, and community vectors. `Graph.open` records the store, collection prefix, embedding dimensions, and distance metric in the graph and rejects a different placement on reopening. With external placement, graph nodes have no embedding property and the graph has no vector indexes. The graph still holds source data and full-text indexes. Searches join external ids back to graph nodes to enforce visibility and scope.
+One placement covers chunk, claim, entity, and community vectors. `Graph.open` records the store, collection prefix, embedding dimensions, and distance metric in the graph and rejects a different placement on reopening. With external placement, graph nodes have no embedding property and the graph has no vector indexes. The graph still holds source data and full-text indexes. Searches join external ids back to graph nodes to enforce visibility and scope.
 
 Placement stays fixed for a graph. Changing stores means re-ingesting into a separate graph. [Choose where vectors live](../guides/choose-where-vectors-live.mdx) to configure Qdrant, Milvus, or Weaviate and repair missing vectors after a failed write.
 

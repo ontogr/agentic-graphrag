@@ -542,7 +542,8 @@ class TestResolutionMerge:
         )
         assert person_cluster["props"]["title"] in {"Professor", "Chair"}
 
-        # The cluster replaced by the second document is removed from the graph.
+        # The cluster from after the second document is replaced by the third
+        # document and removed from the graph.
         assert w.org_cluster_after_second_document != org_cluster["id"]
         stale_rows = await _rows(
             w.store,
