@@ -9,20 +9,13 @@ sidebar_label: navigate_document_tree
 navigate_document_tree(store:GraphStore, evidence_id:str, relation:NavigationRelation, *, scope:frozenset[str], limit:int = DEFAULT_NAV_LIMIT, max_chars:int | None = DEFAULT_NAV_MAX_CHARS, timeout:float | None = None) -> NavigationResult
 ```
 
-Return the passages that one relation reaches from an evidence id.
+Return the passages before or after one evidence id in reading order.
 
 A span id starts from the chunk of its version that covers the first
 character of the span. A chunk id starts from that chunk. Neighbors are read
 in the version of the starting chunk, whether or not that version is current.
 An id that names no evidence in scope, and a missing id, both give
 `unavailable`.
-
-`parent` returns one item for each section that holds the starting passage,
-and `multi_section` is True when there is more than one. `siblings`
-returns the other sections under the same parent section. `table_context`
-returns the row passages before and after a table passage, with the passage
-itself. Every table passage repeats the header rows, so no row is returned
-without its header.
 
 Every item holds its whole passage. Items that do not fit in `max_chars` in
 total, and items beyond `limit`, are dropped. Either bound sets
@@ -32,7 +25,7 @@ total, and items beyond `limit`, are dropped. Either bound sets
 
 - **store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – The graph store to read.
 - **evidence_id** (<code>str</code>) – The evidence id of the starting passage.
-- **relation** (<code>[NavigationRelation](../../common/data_models/navigation/NavigationRelation.md)</code>) – The relation to follow.
+- **relation** (<code>[NavigationRelation](../../common/data_models/navigation/NavigationRelation.md)</code>) – `previous` or `next`.
 - **scope** (<code>frozenset\[str\]</code>) – Keys of the documents the caller may read. An empty scope makes
   every id unavailable.
 - **limit** (<code>int</code>) – The most items to return. Must be between 1 and 50.

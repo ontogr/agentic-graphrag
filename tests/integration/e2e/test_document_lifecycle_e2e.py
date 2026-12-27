@@ -39,7 +39,7 @@ from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResul
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.evidence import entity_search, fetch_evidence, search_evidence
+from agrag.evidence import fetch_evidence, search_evidence
 from agrag.graphdb import build_graph_store
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.errors import DocumentRunInProgressError
@@ -50,6 +50,7 @@ from agrag.loaders.common import text_sections
 from agrag.loaders.types import ErrorPolicy
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
+from tests.integration._reads import matched_entities
 from tests.integration._schema_cleanup import drop_schema_for
 from tests.integration.e2e._artifact import write_artifact
 
@@ -271,15 +272,14 @@ class _Env:
 
     async def entity_hits(self, query: str) -> list[str]:
         """Return entity names of this run's labels in search rank order."""
-        found = await entity_search(
+        found = await matched_entities(
             self.store,
             self.embedder,
             query,
             scope=await self.scope_keys(),
             labels=[self.drug_label, self.condition_label],
-            mode=EvidenceSearchMode.LEXICAL,
         )
-        return [hit.name for hit in found.hits]
+        return [hit.name for hit in found]
 
     async def snapshot(self) -> dict[str, Any]:
         """Capture the graph state that add, update, and delete change."""

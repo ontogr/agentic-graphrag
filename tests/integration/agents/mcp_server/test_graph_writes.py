@@ -12,11 +12,11 @@ from typing import Any
 import pytest
 from mcp import Client
 
-from agrag.common.data_models.entity_search import ExplorationStatus
-from agrag.evidence import entity_search, explore_relationships
+from agrag.common.data_models.expansion import ConnectionKind, RecordKey, RecordKind
 from agrag.graphdb.base import GraphStore
 from agrag.schema.loader import load_schema
 from tests.integration._backend import isolated_test_store
+from tests.integration._reads import linked, matched_entities
 from tests.integration.agents.mcp_server._graph_client import (
     finish_job,
     graph_server,
@@ -25,6 +25,7 @@ from tests.integration.agents.mcp_server._graph_client import (
     text_of,
 )
 from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
     NoEntityExtractor,
     span_evidence_id,
 )
@@ -202,13 +203,18 @@ class TestMcpGraphWrites:
             )
             scope = frozenset(texts)
             hits = {
-                name: await lexical_hits(
-                    empty_store, name, *scope, search=entity_search
+                name: await matched_entities(
+                    empty_store, BagOfWordsEmbedder(), name, scope=scope
                 )
                 for name in ("Ada", "Bob", "Atlantis")
             }
             ada_id = next(hit.entity_id for hit in hits["Ada"] if hit.name == "Ada")
-            explored = await explore_relationships(empty_store, ada_id, scope=scope)
+            ada_links = await linked(
+                empty_store,
+                RecordKey(kind=RecordKind.ENTITY, id=ada_id),
+                scope=scope,
+                kind=ConnectionKind.ASSERTION,
+            )
             shoe_size_rows = await empty_store.execute_read(
                 "MATCH (n) WHERE n.shoe_size IS NOT NULL RETURN count(n) AS count",
                 {},
@@ -242,10 +248,9 @@ class TestMcpGraphWrites:
         assert "Ada" in {hit.name for hit in hits["Ada"]}
         assert "Bob" in {hit.name for hit in hits["Bob"]}
         assert "Atlantis" not in {hit.name for hit in hits["Atlantis"]}
-        assert explored.status is ExplorationStatus.OK
-        [knows] = [edge for edge in explored.edges if edge.relation_type == "KNOWS"]
-        [passage] = knows.evidence
-        assert passage.quote == "Ada met Bob"
+        [knows] = [link for link in ada_links if link.stored_edge == "KNOWS"]
+        [source] = knows.sources
+        assert source.quote == "Ada met Bob"
 
     async def test_malformed_result_is_returned_and_the_others_are_saved(
         self, empty_store: GraphStore, monkeypatch: pytest.MonkeyPatch

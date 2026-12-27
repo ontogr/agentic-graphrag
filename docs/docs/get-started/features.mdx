@@ -120,14 +120,14 @@ See [Graph storage](../concepts/graph-storage.mdx).
 
 ## Retrieval
 
-<Diagram name="retrieval" ext="svg" alt="A question goes to passage search, entity search with relationships, or theme search, inside the documents you allow. Each returns evidence ids. Fetch returns the exact text for an id, and navigation returns neighboring ids. The citation check compares cited ids with the ids that were read, and only then is the cited answer returned." />
+<Diagram name="retrieval" ext="svg" alt="A question goes to passage search, graph search, or theme search, inside the documents you allow. Each returns evidence ids. Fetch returns the exact text for an id, and opening a passage returns its neighbors. The citation check compares cited ids with the ids that were read, and only then is the cited answer returned." />
 
 - Lexical search matches keywords in chunk text, semantic search compares embeddings, and hybrid search combines the two ranked lists.
 - Results come from the current text of documents in the caller's scope. Older versions and rows from unfinished jobs stay out.
 - Fetch returns the exact text behind a result. It says when the text covers only part of what was asked for.
 - You can find entities by name and by embedding similarity, and see the passages that mention each one.
-- You can walk outward from an entity a few steps. Relations that a passage supports are kept apart from bare connections.
-- You can move from a passage to its parent section, its children, its siblings, the previous or next chunk, or the rows around a table cell.
+- You can list the stored links of a record, one step away. A link that a passage states is shown with that passage, and paths between two entities are listed as stored chains.
+- You can open the passage before or after a passage you have, in the same document version.
 - Failed search legs and cut-off results are reported, so an incomplete result is never mistaken for an empty one.
 - Hybrid search reorders its top hits with a cross-encoder model when you set `RETRIEVAL_RERANK_ENABLED=true`. Reranking is off by default.
 
@@ -168,7 +168,7 @@ See [Decision traces](../guides/decision-traces.mdx) to record supported decisio
 <Diagram name="full-flow" alt="Documents are loaded, chunked, extracted, and resolved into a graph with enterprise knowledge, conversation history, and decision traces. A changed document flags the decisions that cite it. An agent searches and reads the graph, records its events and steps, and returns an answer with checked numbered sources." />
 
 - The agent is built for a fixed set of documents, a project, and an author, and it reads nothing else.
-- Its evidence tools discover passages, find entities, explore relations, move between passages, and fetch exact text.
+- Its read tools search passages and graph records, list linked records, find paths between entities, open neighboring passages, and fetch exact text.
 - A run ends as answered, short of evidence, partial, partially retrieved, out of budget, or unable to record its work.
 - Citations are checked against passages read in the same run, and the agent gets one repair pass.
 - Its messages, tool calls, and results are saved to the task log as the run goes.

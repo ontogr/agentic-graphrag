@@ -19,8 +19,6 @@ names, argument bounds and descriptions from here, so the surfaces stay identica
 
 - [**ConnectionKind**](ConnectionKind.md) –
 - [**CursorArg**](CursorArg.md) –
-- [**DEFAULT_MAX_EDGES**](DEFAULT_MAX_EDGES.md) –
-- [**DEFAULT_MAX_NODES**](DEFAULT_MAX_NODES.md) –
 - [**DEFAULT_NAV_LIMIT**](DEFAULT_NAV_LIMIT.md) –
 - [**DEFAULT_NAV_MAX_CHARS**](DEFAULT_NAV_MAX_CHARS.md) –
 - [**DEFAULT_REPLY_BYTES**](DEFAULT_REPLY_BYTES.md) –
@@ -34,12 +32,9 @@ names, argument bounds and descriptions from here, so the surfaces stay identica
 - [**GET_STARTED_TOOL**](GET_STARTED_TOOL.md) –
 - [**LIST_NEIGHBORS_DESCRIPTION**](LIST_NEIGHBORS_DESCRIPTION.md) –
 - [**LIST_NEIGHBORS_TOOL**](LIST_NEIGHBORS_TOOL.md) –
-- [**MAX_DEPTH**](MAX_DEPTH.md) –
-- [**MAX_EXPLORE_BOUND**](MAX_EXPLORE_BOUND.md) –
 - [**MAX_NAV_MAX_CHARS**](MAX_NAV_MAX_CHARS.md) –
 - [**MAX_OTHER_NAMES**](MAX_OTHER_NAMES.md) –
 - [**MAX_QUERY_CHARS**](MAX_QUERY_CHARS.md) –
-- [**MAX_SEARCH_LIMIT**](MAX_SEARCH_LIMIT.md) –
 - [**MAX_SUPPORT_LIMIT**](MAX_SUPPORT_LIMIT.md) –
 - [**MAX_THEME_LIMIT**](MAX_THEME_LIMIT.md) –
 - [**NeighborIdsArg**](NeighborIdsArg.md) –

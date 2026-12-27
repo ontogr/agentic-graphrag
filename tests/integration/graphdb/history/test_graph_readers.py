@@ -11,14 +11,13 @@ from agrag.common.data_models.decision import (
     EventSupportInput,
 )
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.task import EventKind, StepResultBasis, StepState
 from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
-from agrag.evidence import entity_search
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from tests.integration._backend import await_indexes
+from tests.integration._reads import matched_entities
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
 
@@ -450,14 +449,13 @@ class TestGraphReaders:
             )
             await await_indexes(store)
 
-            event_entity_search = await entity_search(
+            event_entity_search = await matched_entities(
                 store,
                 BagOfWordsEmbedder(),
                 f"knowledge event {suffix}",
                 scope=frozenset({documents.keep}),
                 labels=["Event"],
                 limit=5,
-                mode=EvidenceSearchMode.LEXICAL,
             )
             stored_events = await history.list_events("coexist")
             decision_search = await decisions.search_decisions(
@@ -475,7 +473,7 @@ class TestGraphReaders:
                 },
             )
 
-            assert [hit.entity_id for hit in event_entity_search.hits] == [
+            assert [hit.entity_id for hit in event_entity_search] == [
                 str(event_entity.id)
             ]
             assert [event.id for event in stored_events.events] == [

@@ -21,7 +21,7 @@ The agent can also resume a task. Each task has a name. A run with the same task
 <Diagram folder="docs" name="context-agent-loop" alt="A run creates or resumes a task and builds its task view. The agent calls evidence tools to find ids and fetch exact text, then writes an answer. The run records messages, tool calls, and tool results as task events. A citation check compares the cited ids with the fetched ids. The run returns the result when all ids are valid, or gives the agent one repair pass when the budget allows." />
 
 1. With a task name, the run creates or resumes the task and builds its task view. The view is data, and the agent reads it before it acts.
-2. The agent calls evidence tools. `search_evidence` returns evidence ids for passages in scope. `entity_search` and `explore_relationships` search the graph. `navigate_document_tree` moves from one passage to related text. See [The agent's tools](#the-agents-tools).
+2. The agent calls evidence tools. `agrag_search` finds records of the graph and passages in scope. `agrag_open` reads the text of an id, and it moves to the previous or next passage. `agrag_list_neighbors` and `agrag_find_path` follow links. See [The agent's tools](#the-agents-tools).
 3. The agent cites the source ids that the replies show, such as `S6` or `P3`, or an `ev1:` id that a reply shows. The run reads the text of these ids itself. An `ev1:` id that no reply showed is citable only when an earlier call in the run opened its complete text.
 4. The agent writes the answer and cites ids in square brackets.
 5. The run checks every cited id against the ids that were fetched in scope. If some are invalid and the tool budget has room, one repair pass asks the agent to remove or fetch them.
@@ -29,7 +29,7 @@ The agent can also resume a task. Each task has a name. A run with the same task
 
 ## The agent's tools
 
-The agent has two groups of tools. The evidence tools read your documents and graph. The task and decision tools record what the agent does and decides. The caller fixes the document scope when it builds the agent, and the model has no argument to change it. The parameters and limits of each tool are in the [tools reference](../reference/tools.mdx#evidence-tools).
+The agent has two groups of tools. The evidence tools read your documents and graph. The task and decision tools record what the agent does and decides. The caller fixes the document scope when it builds the agent, and the model has no argument to change it. The parameters and limits of each tool are in the [tools reference](../reference/tools.mdx#mcp-retrieval-tools).
 
 <Diagram folder="docs" name="agent-tools" alt="The agent sits between two tool groups. Evidence tools read the scoped documents and return evidence ids and exact text. Task and decision tools write and read the task log, steps, and decisions. The agent's answer passes the citation check before it is returned." />
 
@@ -37,24 +37,23 @@ The agent has two groups of tools. The evidence tools read your documents and gr
 
 | Tool | What the agent uses it for |
 |---|---|
-| `search_evidence` | Finds passages for a question by [lexical, semantic, or both](../tools/passage-search.mdx) and returns evidence ids and the whole passage text. |
-| `fetch_evidence` | Reads the exact text for evidence ids. Only a complete fetch makes an id [citable](../tools/fetch-evidence.mdx). |
-| `navigate_document_tree` | Reads the section, the neighbors, or the table rows around a passage, using one of [six relations](../tools/navigate-document-tree.mdx). |
-| `entity_search` | Finds [entities](../tools/entity-search.mdx) by name or meaning and lists the passages that mention them. |
-| `explore_relationships` | Follows the [relations](../tools/explore-relationships.mdx) around an entity, out to two steps. |
+| `agrag_get_started` | Reads the retrieval guide and the schema of the graph. |
+| `agrag_search` | Finds the [graph records](../tools/passage-search.mdx) of the question, grouped as entities, relationships, and claims, and passages. Each group has its own status. |
+| `agrag_open` | Reads the exact text of an id, and returns the previous or next passage of a passage. Only a complete read makes a source [citable](../tools/fetch-evidence.mdx). |
+| `agrag_list_neighbors` | Lists the stored links of a record, one step away, such as the claims and sources of an entity. |
+| `agrag_find_path` | Finds the shortest chains of stored relationships between two entities. |
 | `search_themes` | Finds [themes](../tools/search-themes.mdx), groups of related entities from the last community detection run, with the passages that mention them. Use it for broad questions that span many documents. |
-| `check_citations` | Checks that cited ids were fetched in this run. |
 
 The system prompt tells the agent to read the task view first, to find and fetch evidence before it answers, to fetch relevant hits before it refines a search, and to stop searching once the fetched passages answer the question. It tells the agent to cite the source ids that the replies show, to open a source when it needs the exact words or more context, and to say when the evidence is insufficient.
 
 For a question that names an entity, the agent usually calls the tools in this order.
 
-1. `entity_search` finds the entity and the passages that mention it.
-2. `explore_relationships` lists the relations around it.
-3. `fetch_evidence` reads the passages on the assertion edges that matter.
+1. `agrag_search` finds the entity and the records that mention it.
+2. `agrag_list_neighbors` lists the links around it.
+3. `agrag_open` reads the passages on the links that matter.
 4. The agent writes the answer with the evidence ids in square brackets.
 
-A question with no named entity usually starts with `search_evidence`, then `fetch_evidence`, and uses `navigate_document_tree` when it needs the sections or table around a passage.
+A question with no named entity usually starts with `agrag_search` in passages, then `agrag_open`, and uses `agrag_open` with `previous` or `next` when it needs the text around a passage.
 
 ### Conversation history and decision tools
 

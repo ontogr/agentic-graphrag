@@ -17,8 +17,6 @@ The result of one navigation call.
 - [**truncated_by**](#agrag-common-data_models-navigation-NavigationResult-truncated_by) (<code>list\[[TruncationReason](TruncationReason.md)\]</code>) – The bounds that cut the result, when `truncated`.
 - [**version_status**](#agrag-common-data_models-navigation-NavigationResult-version_status) (<code>[VersionStatus](../evidence/VersionStatus.md) | None</code>) – Whether the starting passage comes from the latest ingest.
   None when no passage was resolved.
-- [**multi_section**](#agrag-common-data_models-navigation-NavigationResult-multi_section) (<code>bool</code>) – True when the starting passage covers more than one
-  section, so `parent` returns one item per section.
 - [**detail**](#agrag-common-data_models-navigation-NavigationResult-detail) (<code>str | None</code>) – A short message for a malformed or failed id. None otherwise.
 
 ## `detail` \{#agrag-common-data_models-navigation-NavigationResult-detail}
@@ -31,12 +29,6 @@ detail: str | None = None
 
 ```python
 items: list[NavigationItem] = Field(default_factory=list)
-```
-
-## `multi_section` \{#agrag-common-data_models-navigation-NavigationResult-multi_section}
-
-```python
-multi_section: bool = False
 ```
 
 ## `status` \{#agrag-common-data_models-navigation-NavigationResult-status}

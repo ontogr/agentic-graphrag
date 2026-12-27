@@ -10,19 +10,21 @@ from uuid import uuid4
 
 import pytest
 
+from agrag.common.data_models.discovery import DiscoveryRoute
 from agrag.common.data_models.evidence import EvidenceSearchMode
+from agrag.common.data_models.expansion import RecordKey, RecordKind
 from agrag.common.data_models.navigation import NavigationRelation
 from agrag.cypher.documents import document_scope_query
 from agrag.cypher.stored_schema import read_stored_schema_query
 from agrag.evidence import (
     check_citations,
-    entity_search,
-    explore_relationships,
+    discover,
+    expand_many,
     fetch_evidence,
-    navigate_document_tree,
     search_evidence,
     search_themes,
 )
+from agrag.evidence.navigate import navigate_document_tree
 from agrag.graphdb.base import GraphStore
 from tests.integration.retrieval.evidence._corpus import (
     KEEP_TEXT,
@@ -98,16 +100,28 @@ def _search(store: GraphStore, key: str) -> Awaitable[Any]:
     return search_evidence(store, BagOfWordsEmbedder(), _QUERY, scope=frozenset({key}))
 
 
-def _entity_search(store: GraphStore, key: str) -> Awaitable[Any]:
-    return entity_search(store, BagOfWordsEmbedder(), _QUERY, scope=frozenset({key}))
+async def _entities(store: GraphStore, key: str) -> Any:
+    result = await discover(
+        store,
+        BagOfWordsEmbedder(),
+        _QUERY,
+        scope=frozenset({key}),
+        routes=(DiscoveryRoute.ENTITIES,),
+    )
+    return result.entities
 
 
 def _themes(store: GraphStore, key: str) -> Awaitable[Any]:
     return search_themes(store, BagOfWordsEmbedder(), _QUERY, scope=frozenset({key}))
 
 
-def _explore(store: GraphStore, key: str) -> Awaitable[Any]:
-    return explore_relationships(store, str(uuid4()), scope=frozenset({key}))
+async def _expand(store: GraphStore, key: str) -> Any:
+    [expansion] = await expand_many(
+        store,
+        [RecordKey(kind=RecordKind.ENTITY, id=str(uuid4()))],
+        scope=frozenset({key}),
+    )
+    return expansion
 
 
 def _navigate(store: GraphStore, key: str) -> Awaitable[Any]:
@@ -123,8 +137,8 @@ class TestScopeReadFailure:
 
     @pytest.mark.parametrize(
         "call",
-        [_search, _entity_search, _themes, _explore, _navigate],
-        ids=["search", "entity_search", "themes", "explore", "navigate"],
+        [_search, _entities, _themes, _expand, _navigate],
+        ids=["search", "entities", "themes", "expand", "navigate"],
     )
     async def test_call_returns_failed_status(
         self, failing_scope_read: tuple[EvidenceEnv, str], call: _Call
@@ -167,8 +181,8 @@ class TestStoredSchemaReadFailure:
 
     @pytest.mark.parametrize(
         "call",
-        [_entity_search, _themes, _explore],
-        ids=["entity_search", "themes", "explore"],
+        [_entities, _themes, _expand],
+        ids=["entities", "themes", "expand"],
     )
     async def test_call_returns_failed_status(
         self, failing_schema_read: EvidenceEnv, call: _Call

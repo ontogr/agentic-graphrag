@@ -13,18 +13,19 @@ from uuid import uuid4
 
 import pytest
 
-from agrag.common.data_models.evidence import EvidenceSearchMode
+from agrag.common.data_models.expansion import ConnectionKind, RecordKey, RecordKind
 from agrag.common.data_models.graph_schema import (
     EntityType,
     GraphSchema,
     RelationType,
 )
 from agrag.cypher.entities import validate_identifier
-from agrag.evidence import entity_search, explore_relationships, search_themes
+from agrag.evidence import search_themes
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
 from tests.integration._matching import configure_server_model, join_marked
+from tests.integration._reads import linked, matched_entities
 from tests.integration.ingestion.test_schema_change_update import (
     _document,
     _KeywordExtractor,
@@ -119,29 +120,25 @@ class TestJoinedMentions:
                 documents=[_document(_SECOND_KEY, "k1 visits k3 each spring.")]
             )
 
-            found = await entity_search(
+            (hit,) = await matched_entities(
                 store,
                 BagOfWordsEmbedder(),
                 _PERSON,
                 scope=keys,
                 labels=[person],
-                mode=EvidenceSearchMode.LEXICAL,
             )
-            (hit,) = found.hits
             assert hit.name == _PERSON
             assert {passage.document_key for passage in hit.support} == keys
 
-            explored = await explore_relationships(store, hit.entity_id, scope=keys)
-            assert explored.root is not None
-            assert explored.root.name == _PERSON
-            assert {edge.relation_type for edge in explored.edges} == {
-                "LIVES_IN",
-                "VISITS",
-            }
+            links = await linked(
+                store,
+                RecordKey(kind=RecordKind.ENTITY, id=hit.entity_id),
+                scope=keys,
+                kind=ConnectionKind.ASSERTION,
+            )
+            assert {link.stored_edge for link in links} == {"LIVES_IN", "VISITS"}
             assert {
-                passage.document_key
-                for edge in explored.edges
-                for passage in edge.evidence
+                source.document_key for link in links for source in link.sources
             } == keys
 
             with patch(

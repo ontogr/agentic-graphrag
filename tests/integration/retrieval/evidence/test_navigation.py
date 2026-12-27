@@ -33,11 +33,11 @@ from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.navigation import (
     NavigationRelation,
     NavigationStatus,
-    TruncationReason,
 )
 from agrag.common.data_models.provenance import BoundingBox, PageSpan
-from agrag.evidence import fetch_evidence, navigate_document_tree, search_evidence
+from agrag.evidence import fetch_evidence, search_evidence
 from agrag.evidence.ids import encode_evidence_id
+from agrag.evidence.navigate import navigate_document_tree
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -307,98 +307,6 @@ class TestNavigate:
         assert result.status is NavigationStatus.NO_MATCH
         assert result.items == []
 
-    async def test_parent_returns_the_section_path_and_its_first_passage(
-        self, nav_env: NavEnv
-    ) -> None:
-        """Parent returns the heading path of the section and its passage id."""
-        install = await _id_of(nav_env, "installone", nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            install,
-            NavigationRelation.PARENT,
-            scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert result.status is NavigationStatus.OK
-        [item] = result.items
-        assert item.heading_path == ["Setup", "Install"]
-        assert item.evidence_id == install
-        assert result.multi_section is False
-
-    @pytest.mark.parametrize(
-        ("start", "relation", "expected", "path"),
-        [
-            (
-                "setupone",
-                NavigationRelation.CHILDREN,
-                "setuptwo",
-                ["Setup"],
-            ),
-            (
-                "installone",
-                NavigationRelation.SIBLINGS,
-                "configureone",
-                ["Setup", "Configure"],
-            ),
-            ("usageone", NavigationRelation.SIBLINGS, "setupone", ["Setup"]),
-        ],
-        ids=["children", "nested_siblings", "top_level_siblings"],
-    )
-    async def test_section_relations_return_the_related_passages(
-        self,
-        nav_env: NavEnv,
-        start: str,
-        relation: NavigationRelation,
-        expected: str,
-        path: list[str],
-    ) -> None:
-        """Children share the section, and siblings share the parent section."""
-        evidence_id = await _id_of(nav_env, start, nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            evidence_id,
-            relation,
-            scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert result.status is NavigationStatus.OK
-        assert _markers(result.items) == [expected]
-        assert result.items[0].heading_path == path
-
-    @pytest.mark.parametrize(
-        ("limit", "max_chars", "reason"),
-        [(1, 10_000, TruncationReason.LIMIT), (5, 30, TruncationReason.CHARS)],
-        ids=["limit", "chars"],
-    )
-    async def test_a_small_bound_keeps_the_first_item_whole_and_says_why(
-        self,
-        nav_env: NavEnv,
-        limit: int,
-        max_chars: int,
-        reason: TruncationReason,
-    ) -> None:
-        """Later items are dropped, and the first stays whole even over budget."""
-        usage = await _id_of(nav_env, "usageone", nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            usage,
-            NavigationRelation.CHILDREN,
-            scope=frozenset({nav_env.guide}),
-            limit=limit,
-            max_chars=max_chars,
-        )
-
-        assert [item.text for item in result.items] == [_paragraph("usagetwo")]
-        assert result.truncated is True
-        assert result.truncated_by == [reason]
-
     async def test_out_of_scope_and_missing_ids_give_the_same_answer(
         self, nav_env: NavEnv
     ) -> None:
@@ -435,44 +343,6 @@ class TestNavigate:
         assert out_of_scope.status is NavigationStatus.UNAVAILABLE
         assert missing.status is NavigationStatus.UNAVAILABLE
         assert out_of_scope.model_dump() == missing.model_dump()
-
-    async def test_table_context_keeps_the_header_in_every_row_group(
-        self, nav_env: NavEnv
-    ) -> None:
-        """Each table item in table context repeats the header row."""
-        middle = await _id_of(nav_env, "fruit5", nav_env.prices)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            middle,
-            NavigationRelation.TABLE_CONTEXT,
-            scope=frozenset({nav_env.prices}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert result.status is NavigationStatus.OK
-        assert len(result.items) == 3
-        assert all("| item | cost | note |" in item.text for item in result.items)
-        assert all(item.kind == "table" for item in result.items)
-        assert any("fruit5" in item.text for item in result.items)
-
-    async def test_table_context_of_a_text_passage_is_no_match(
-        self, nav_env: NavEnv
-    ) -> None:
-        """A text passage has no table context."""
-        install = await _id_of(nav_env, "installone", nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            install,
-            NavigationRelation.TABLE_CONTEXT,
-            scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert result.status is NavigationStatus.NO_MATCH
 
     async def test_superseded_id_navigates_its_own_version(
         self, nav_env: NavEnv
@@ -537,13 +407,7 @@ class TestNavigate:
         install = await _id_of(nav_env, "installone", nav_env.guide)
         scope = frozenset({nav_env.guide})
         items = []
-        for relation in (
-            NavigationRelation.PARENT,
-            NavigationRelation.PREVIOUS,
-            NavigationRelation.NEXT,
-            NavigationRelation.SIBLINGS,
-            NavigationRelation.CHILDREN,
-        ):
+        for relation in (NavigationRelation.PREVIOUS, NavigationRelation.NEXT):
             result = await navigate_document_tree(
                 nav_env.store,
                 install,
@@ -573,7 +437,7 @@ class TestNavigate:
         result = await navigate_document_tree(
             nav_env.store,
             "not-an-evidence-id",
-            NavigationRelation.PARENT,
+            NavigationRelation.PREVIOUS,
             scope=frozenset({nav_env.guide}),
             limit=5,
             max_chars=10_000,

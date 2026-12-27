@@ -15,14 +15,10 @@ import pytest
 
 from agrag.chunking import Chunker
 from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.discovery import DiscoveryStatus
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
-from agrag.common.data_models.entity_search import (
-    EdgeKind,
-    EntityKind,
-    ExplorationBound,
-    ExplorationStatus,
-)
-from agrag.common.data_models.evidence import EvidenceSearchMode, EvidenceSearchStatus
+from agrag.common.data_models.entity_search import EntityKind
+from agrag.common.data_models.expansion import ConnectionKind, RecordKey, RecordKind
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
     ExtractedRelation,
@@ -37,7 +33,7 @@ from agrag.common.data_models.graph_schema import (
 )
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.evidence import entity_search, explore_relationships
+from agrag.evidence import expand_many
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.ingestion.extract import Extractor
@@ -52,6 +48,7 @@ from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
+from tests.integration._reads import linked, matched_entities
 from tests.integration.retrieval.evidence._corpus import sha256_of
 from tests.integration.retrieval.evidence._join import join_equal_names
 
@@ -340,12 +337,12 @@ async def _graph_size(store: GraphStore) -> tuple[int, int]:
 
 
 class TestMatchedEntitySearch:
-    """Entity search returns one hit per matched group."""
+    """Matched groups are found as one entity with the passages of every member."""
 
     async def test_passage_shared_by_two_members_is_listed_once(
         self, matched_env: MatchedEnv
     ) -> None:
-        """A passage that mentions both members is one support of the hit."""
+        """A passage that mentions both members is one support of the group."""
         await matched_env.store.execute_write(
             "MATCH (chunk)-[:MENTIONED_IN]->(:_Node {id: $asa}) "
             "WITH chunk ORDER BY chunk.id LIMIT 1 "
@@ -358,41 +355,35 @@ class TestMatchedEntitySearch:
             },
         )
 
-        result = await entity_search(
+        [group] = await matched_entities(
             matched_env.store,
             _FixedEmbedder(),
             "Aspirin",
             scope=matched_env.scope,
             labels=[matched_env.drug],
-            mode=EvidenceSearchMode.LEXICAL,
-            support_limit=10,
         )
 
-        [hit] = result.hits
-        evidence_ids = [passage.evidence_id for passage in hit.support]
+        evidence_ids = [passage.evidence_id for passage in group.support]
         assert len(evidence_ids) == len(set(evidence_ids)) == 3
 
     async def test_group_is_one_hit_shown_by_its_member_with_most_passages(
         self, matched_env: MatchedEnv
     ) -> None:
-        """A limit of one returns the group once, shown by ASA, with its passages."""
-        result = await entity_search(
+        """The group is listed once, shown by ASA, with the passages of both names."""
+        [group] = await matched_entities(
             matched_env.store,
             _FixedEmbedder(),
             "Aspirin ASA",
             scope=matched_env.scope,
             labels=[matched_env.drug, matched_env.condition],
             limit=1,
-            mode=EvidenceSearchMode.LEXICAL,
         )
 
-        assert result.status is EvidenceSearchStatus.OK
-        [hit] = result.hits
-        assert hit.entity_id == matched_env.asa_id
-        assert hit.name == "ASA"
-        assert hit.other_names == ["Aspirin"]
-        assert hit.kind is EntityKind.SUPPORTED
-        assert {passage.document_key for passage in hit.support} == {
+        assert group.entity_id == matched_env.asa_id
+        assert group.name == "ASA"
+        assert group.other_names == ["Aspirin"]
+        assert group.kind is EntityKind.SUPPORTED
+        assert {passage.document_key for passage in group.support} == {
             matched_env.aspirin_note,
             matched_env.asa_note,
             matched_env.asa_fever_note,
@@ -401,32 +392,30 @@ class TestMatchedEntitySearch:
     async def test_member_without_passage_in_scope_adds_no_name(
         self, matched_env: MatchedEnv
     ) -> None:
-        """ASA has no passage in scope, so it names no hit and finds none."""
-        result = await entity_search(
+        """ASA has no passage in scope, so it names no group and finds none."""
+        scope = frozenset({matched_env.aspirin_note})
+        [group] = await matched_entities(
             matched_env.store,
             _FixedEmbedder(),
             "Aspirin ASA",
-            scope=frozenset({matched_env.aspirin_note}),
+            scope=scope,
             labels=[matched_env.drug],
-            mode=EvidenceSearchMode.LEXICAL,
         )
 
-        [hit] = result.hits
-        assert hit.entity_id == matched_env.aspirin_id
-        assert hit.name == "Aspirin"
-        assert hit.other_names == []
-        assert {passage.document_key for passage in hit.support} == {
+        assert group.entity_id == matched_env.aspirin_id
+        assert group.name == "Aspirin"
+        assert group.other_names == []
+        assert {passage.document_key for passage in group.support} == {
             matched_env.aspirin_note
         }
-        by_alias = await entity_search(
+        by_alias = await matched_entities(
             matched_env.store,
             _FixedEmbedder(),
             "ASA",
-            scope=frozenset({matched_env.aspirin_note}),
+            scope=scope,
             labels=[matched_env.drug],
-            mode=EvidenceSearchMode.LEXICAL,
         )
-        assert by_alias.hits == []
+        assert matched_env.asa_id not in {entity.entity_id for entity in by_alias}
 
     async def test_properties_come_from_every_member_in_scope(
         self, matched_env: MatchedEnv
@@ -441,24 +430,23 @@ class TestMatchedEntitySearch:
                 {"id": entity_id, "text": description},
             )
 
-        both = await entity_search(
+        [both] = await matched_entities(
             matched_env.store,
             _FixedEmbedder(),
             "Aspirin",
             scope=matched_env.scope,
             labels=[matched_env.drug],
-            mode=EvidenceSearchMode.LEXICAL,
         )
-        one = await explore_relationships(
+        [one] = await matched_entities(
             matched_env.store,
-            matched_env.aspirin_id,
+            _FixedEmbedder(),
+            "Aspirin",
             scope=frozenset({matched_env.aspirin_note}),
+            labels=[matched_env.drug],
         )
 
-        [hit] = both.hits
-        assert hit.properties["description"] == "A salicylate. | A tablet."
-        assert one.root is not None
-        assert one.root.properties["description"] == "A tablet."
+        assert both.description == "A salicylate. | A tablet."
+        assert one.description == "A tablet."
 
     async def test_members_of_one_group_do_not_crowd_out_another_entity(
         self, matched_env: MatchedEnv
@@ -499,59 +487,44 @@ class TestMatchedEntitySearch:
         # The new group replaces the fixture's, and cleanup deletes it by this id.
         matched_env.resolved_id = str(resolved.id)
 
-        result = await entity_search(
+        groups = await matched_entities(
             matched_env.store,
             _FixedEmbedder(),
             " ".join((*_DRUG_NAMES, *_BRAND_NAMES, "Ibuprofen")),
             scope=matched_env.scope | {*brands, other},
             labels=[matched_env.drug],
-            mode=EvidenceSearchMode.LEXICAL,
             limit=2,
         )
 
-        assert [hit.name for hit in result.hits] == ["ASA", _OTHER_DRUG]
+        assert [group.name for group in groups] == ["ASA", _OTHER_DRUG]
 
 
-class TestMatchedExploration:
-    """Exploration treats a matched group as one entity."""
+class TestMatchedLinks:
+    """Links of a matched group are read as links of one entity."""
 
-    async def test_member_and_resolved_ids_give_the_same_result(
+    async def test_member_and_resolved_ids_give_the_same_links(
         self, matched_env: MatchedEnv
     ) -> None:
-        """Starting from either member or the resolved entity gives equal results."""
-        from_aspirin = await explore_relationships(
-            matched_env.store,
-            matched_env.aspirin_id,
-            scope=matched_env.scope,
-        )
-        from_asa = await explore_relationships(
-            matched_env.store, matched_env.asa_id, scope=matched_env.scope
-        )
-        from_resolved = await explore_relationships(
-            matched_env.store, matched_env.resolved_id, scope=matched_env.scope
-        )
+        """Starting from either member or the resolved entity gives equal links."""
 
-        assert from_aspirin.status is ExplorationStatus.OK
-        assert from_aspirin == from_asa == from_resolved
-        root = from_aspirin.root
-        assert root is not None
-        assert root.entity_id in {matched_env.aspirin_id, matched_env.asa_id}
-        assert root.name in {"Aspirin", "ASA"}
-        assert root.depth == 0
-        assert all(
-            edge.source_id == root.entity_id
-            for edge in from_aspirin.edges
-            if edge.source_id in {matched_env.aspirin_id, matched_env.asa_id}
-        )
+        async def targets(entity_id: str) -> list[str]:
+            links = await linked(
+                matched_env.store,
+                RecordKey(kind=RecordKind.ENTITY, id=entity_id),
+                scope=matched_env.scope,
+                kind=ConnectionKind.ASSERTION,
+            )
+            return sorted(link.target.id for link in links)
+
+        from_aspirin = await targets(matched_env.aspirin_id)
+        assert from_aspirin
+        assert from_aspirin == await targets(matched_env.asa_id)
+        assert from_aspirin == await targets(matched_env.resolved_id)
 
     async def test_unrelated_node_ids_are_unavailable(
         self, matched_env: MatchedEnv
     ) -> None:
-        """Documents and communities are not interpreted as matched entities."""
-        [document] = await matched_env.store.execute_read(
-            "MATCH (node:Document {document_key: $key}) RETURN node.id AS id",
-            {"key": matched_env.aspirin_note},
-        )
+        """A community id is not an entity, so no entity read answers for it."""
         community_id = str(uuid4())
         await matched_env.store.execute_write(
             "CREATE (node:_Node:Community {id: $id, member_ids: $members})",
@@ -561,11 +534,10 @@ class TestMatchedExploration:
             },
         )
         try:
-            document_result = await explore_relationships(
-                matched_env.store, str(document["id"]), scope=matched_env.scope
-            )
-            community_result = await explore_relationships(
-                matched_env.store, community_id, scope=matched_env.scope
+            [community] = await expand_many(
+                matched_env.store,
+                [RecordKey(kind=RecordKind.ENTITY, id=community_id)],
+                scope=matched_env.scope,
             )
         finally:
             await matched_env.store.execute_write(
@@ -573,8 +545,7 @@ class TestMatchedExploration:
                 {"id": community_id},
             )
 
-        assert document_result.status is ExplorationStatus.UNAVAILABLE
-        assert community_result.status is ExplorationStatus.UNAVAILABLE
+        assert community.status is DiscoveryStatus.UNAVAILABLE
 
     async def test_string_member_ids_entity_property_is_not_group_membership(
         self, matched_env: MatchedEnv
@@ -585,77 +556,65 @@ class TestMatchedExploration:
             {"id": matched_env.aspirin_id},
         )
 
-        result = await explore_relationships(
+        links = await linked(
             matched_env.store,
-            matched_env.aspirin_id,
+            RecordKey(kind=RecordKind.ENTITY, id=matched_env.aspirin_id),
             scope=frozenset({matched_env.aspirin_note}),
+            kind=ConnectionKind.ASSERTION,
         )
 
-        assert result.status is ExplorationStatus.OK
-        assert {node.name for node in result.nodes} == {"Headache"}
+        assert {link.target.name for link in links} == {"Headache"}
 
     async def test_relations_of_every_member_are_shown_from_one_member(
         self, matched_env: MatchedEnv
     ) -> None:
         """Fever, a relation of ASA alone, is reached from Aspirin."""
-        result = await explore_relationships(
+        links = await linked(
             matched_env.store,
-            matched_env.aspirin_id,
+            RecordKey(kind=RecordKind.ENTITY, id=matched_env.aspirin_id),
             scope=matched_env.scope,
+            kind=ConnectionKind.ASSERTION,
         )
 
-        assert {node.name for node in result.nodes} == {"Headache", "Fever"}
-        edges_by_target = {edge.target_id: edge for edge in result.edges}
-        assert edges_by_target[matched_env.fever_id].source_id == matched_env.asa_id
+        assert {link.target.name for link in links} == {"Headache", "Fever"}
+        assert matched_env.fever_id in {link.target.id for link in links}
 
-    async def test_relation_held_by_both_members_is_one_edge_with_both_passages(
+    async def test_relation_held_by_both_members_is_one_link_with_both_passages(
         self, matched_env: MatchedEnv
     ) -> None:
-        """Two treats relations to Headache show once, with both passages.
-
-        The edge limit is one, so the merged edge must be counted once and
-        must not raise the edge bound. Each name has one passage in this scope,
-        so the longer name, Aspirin, shows the group.
-        """
-        scope = frozenset({matched_env.aspirin_note, matched_env.asa_note})
-        result = await explore_relationships(
+        """Two treats relations to Headache show once, with both passages."""
+        links = await linked(
             matched_env.store,
-            matched_env.aspirin_id,
-            scope=scope,
-            max_edges=1,
+            RecordKey(kind=RecordKind.ENTITY, id=matched_env.aspirin_id),
+            scope=frozenset({matched_env.aspirin_note, matched_env.asa_note}),
+            kind=ConnectionKind.ASSERTION,
         )
 
-        [edge] = result.edges
-        assert edge.source_id == matched_env.aspirin_id
-        assert edge.target_id == matched_env.headache_id
-        assert edge.kind is EdgeKind.ASSERTION
-        assert {passage.document_key for passage in edge.evidence} == {
+        assert {link.target.id for link in links} == {matched_env.headache_id}
+        assert {source.document_key for link in links for source in link.sources} == {
             matched_env.aspirin_note,
             matched_env.asa_note,
         }
-        assert ExplorationBound.EDGES not in result.truncated_by
 
     async def test_neighbour_group_is_one_node_with_other_names(
         self, matched_env: MatchedEnv
     ) -> None:
         """Headache reaches the drug group as one node, not as two members."""
-        result = await explore_relationships(
+        links = await linked(
             matched_env.store,
-            matched_env.headache_id,
+            RecordKey(kind=RecordKind.ENTITY, id=matched_env.headache_id),
             scope=matched_env.scope,
-            max_nodes=1,
+            kind=ConnectionKind.ASSERTION,
         )
 
-        [node] = result.nodes
-        assert node.entity_id == matched_env.asa_id
-        assert node.name == "ASA"
-        assert node.other_names == ["Aspirin"]
-        assert ExplorationBound.NODES not in result.truncated_by
+        assert {link.target.id for link in links} == {matched_env.asa_id}
+        assert {link.target.name for link in links} == {"ASA"}
+        assert {tuple(link.target.other_names) for link in links} == {("Aspirin",)}
 
     async def test_relation_between_members_is_left_out(
         self, matched_env: MatchedEnv
     ) -> None:
-        """A relation between two members of one group is not an edge."""
+        """A relation between two members of one group is not a link."""
         await matched_env.store.upsert_relations(
             [
                 RelationRecord(
@@ -668,33 +627,29 @@ class TestMatchedExploration:
             ]
         )
 
-        result = await explore_relationships(
+        links = await linked(
             matched_env.store,
-            matched_env.aspirin_id,
+            RecordKey(kind=RecordKind.ENTITY, id=matched_env.aspirin_id),
             scope=matched_env.scope,
-            relation_types=[matched_env.links, matched_env.treats],
+            kind=ConnectionKind.ASSERTION,
         )
 
-        assert result.status is ExplorationStatus.OK
-        assert {node.name for node in result.nodes} == {"Headache", "Fever"}
-        assert {edge.relation_type for edge in result.edges} == {matched_env.treats}
+        assert {link.target.name for link in links} == {"Headache", "Fever"}
 
-    async def test_out_of_scope_member_adds_no_name_and_no_edge(
+    async def test_out_of_scope_member_adds_no_name_and_no_link(
         self, matched_env: MatchedEnv
     ) -> None:
         """With only Aspirin's note in scope, ASA and its relations are absent."""
-        result = await explore_relationships(
+        [link] = await linked(
             matched_env.store,
-            matched_env.aspirin_id,
+            RecordKey(kind=RecordKind.ENTITY, id=matched_env.aspirin_id),
             scope=frozenset({matched_env.aspirin_note}),
+            kind=ConnectionKind.ASSERTION,
         )
 
-        [node] = result.nodes
-        assert node.name == "Headache"
-        assert node.other_names == []
-        [edge] = result.edges
-        assert edge.source_id == matched_env.aspirin_id
-        assert {passage.document_key for passage in edge.evidence} == {
+        assert link.target.name == "Headache"
+        assert link.target.other_names == []
+        assert {source.document_key for source in link.sources} == {
             matched_env.aspirin_note
         }
 
@@ -702,55 +657,60 @@ class TestMatchedExploration:
         self, matched_env: MatchedEnv
     ) -> None:
         """An id whose own passages are out of scope is unavailable."""
-        result = await explore_relationships(
+        [expansion] = await expand_many(
             matched_env.store,
-            matched_env.asa_id,
+            [RecordKey(kind=RecordKind.ENTITY, id=matched_env.asa_id)],
             scope=frozenset({matched_env.aspirin_note}),
         )
 
-        assert result.status is ExplorationStatus.UNAVAILABLE
+        assert expansion.status is DiscoveryStatus.UNAVAILABLE
 
     async def test_undoing_the_match_restores_separate_entities(
         self, matched_env: MatchedEnv
     ) -> None:
-        """After the match is deactivated, each drug explores on its own."""
+        """After the match is deactivated, each drug reads on its own."""
         await deactivate_match_and_rebuild(
             match_id_for(UUID(matched_env.aspirin_id), UUID(matched_env.asa_id)),
             graph_store=matched_env.store,
             schema=matched_env.schema,
         )
 
-        from_aspirin = await explore_relationships(
-            matched_env.store, matched_env.aspirin_id, scope=matched_env.scope
-        )
-        from_asa = await explore_relationships(
-            matched_env.store, matched_env.asa_id, scope=matched_env.scope
-        )
-        from_resolved = await explore_relationships(
-            matched_env.store, matched_env.resolved_id, scope=matched_env.scope
-        )
+        async def targets(entity_id: str) -> list[str]:
+            links = await linked(
+                matched_env.store,
+                RecordKey(kind=RecordKind.ENTITY, id=entity_id),
+                scope=matched_env.scope,
+                kind=ConnectionKind.ASSERTION,
+            )
+            return [link.target.name for link in links]
 
-        assert {node.name for node in from_aspirin.nodes} == {"Headache"}
-        assert {node.name for node in from_asa.nodes} == {"Headache", "Fever"}
-        assert from_aspirin.nodes[0].other_names == []
-        assert from_resolved.status is ExplorationStatus.UNAVAILABLE
+        assert await targets(matched_env.aspirin_id) == ["Headache"]
+        assert sorted(await targets(matched_env.asa_id)) == ["Fever", "Headache"]
+        [resolved] = await expand_many(
+            matched_env.store,
+            [RecordKey(kind=RecordKind.ENTITY, id=matched_env.resolved_id)],
+            scope=matched_env.scope,
+        )
+        assert resolved.status is DiscoveryStatus.UNAVAILABLE
 
     async def test_reads_write_nothing(self, matched_env: MatchedEnv) -> None:
-        """Searching and exploring leave the node and relation counts unchanged."""
+        """Searching and reading links leave the node and relation counts unchanged."""
         before = await _graph_size(matched_env.store)
 
-        found = await entity_search(
+        groups = await matched_entities(
             matched_env.store,
             _FixedEmbedder(),
             "Aspirin ASA",
             scope=matched_env.scope,
             labels=[matched_env.drug, matched_env.condition],
             limit=1,
-            mode=EvidenceSearchMode.LEXICAL,
         )
-        explored = await explore_relationships(
-            matched_env.store, matched_env.resolved_id, scope=matched_env.scope
+        links = await linked(
+            matched_env.store,
+            RecordKey(kind=RecordKind.ENTITY, id=matched_env.resolved_id),
+            scope=matched_env.scope,
+            kind=ConnectionKind.ASSERTION,
         )
 
-        assert found.hits and explored.edges
+        assert groups and links
         assert await _graph_size(matched_env.store) == before

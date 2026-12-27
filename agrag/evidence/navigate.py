@@ -1,14 +1,12 @@
-"""Navigate from one evidence passage to its neighbors, within scope and bounds.
+"""Navigate from one evidence passage to the passage before or after it.
 
-A navigation call starts from an evidence id and follows one relation to other
-passages of the same document version. Structure edges and reading order decide
-the neighbors. Every returned passage belongs to a document in the caller's
-scope, and it is read in the version the starting id names, so a superseded id
-keeps its own neighbors.
+A navigation call starts from an evidence id and returns the passage before or after
+it in reading order, within one document version. Every returned passage belongs to
+a document in the caller's scope, and it is read in the version the starting id
+names, so a superseded id keeps its own neighbors.
 """
 
 import logging
-from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -28,8 +26,6 @@ from agrag.cypher.evidence import (
     evidence_chunk_at_offset_query,
     evidence_chunks_query,
     navigation_chunks_query,
-    navigation_sections_query,
-    table_neighbor_query,
 )
 from agrag.evidence._shared import (
     StoredChunk,
@@ -58,14 +54,6 @@ _STORE_ERROR_MESSAGE = "navigation store error"
 _MAX_NAV_LIMIT = 50
 
 
-@dataclass(frozen=True)
-class _Passage:
-    """A neighbor passage and the headings above it."""
-
-    stored: StoredChunk
-    heading_path: list[str]
-
-
 async def navigate_document_tree(  # noqa: PLR0911
     store: GraphStore,
     evidence_id: str,
@@ -76,20 +64,13 @@ async def navigate_document_tree(  # noqa: PLR0911
     max_chars: int | None = DEFAULT_NAV_MAX_CHARS,
     timeout: float | None = None,
 ) -> NavigationResult:
-    """Return the passages that one relation reaches from an evidence id.
+    """Return the passages before or after one evidence id in reading order.
 
     A span id starts from the chunk of its version that covers the first
     character of the span. A chunk id starts from that chunk. Neighbors are read
     in the version of the starting chunk, whether or not that version is current.
     An id that names no evidence in scope, and a missing id, both give
     ``unavailable``.
-
-    ``parent`` returns one item for each section that holds the starting passage,
-    and ``multi_section`` is True when there is more than one. ``siblings``
-    returns the other sections under the same parent section. ``table_context``
-    returns the row passages before and after a table passage, with the passage
-    itself. Every table passage repeats the header rows, so no row is returned
-    without its header.
 
     Every item holds its whole passage. Items that do not fit in ``max_chars`` in
     total, and items beyond ``limit``, are dropped. Either bound sets
@@ -98,7 +79,7 @@ async def navigate_document_tree(  # noqa: PLR0911
     Args:
         store: The graph store to read.
         evidence_id: The evidence id of the starting passage.
-        relation: The relation to follow.
+        relation: ``previous`` or ``next``.
         scope: Keys of the documents the caller may read. An empty scope makes
             every id unavailable.
         limit: The most items to return. Must be between 1 and 50.
@@ -159,16 +140,13 @@ async def navigate_document_tree(  # noqa: PLR0911
     if anchor is None:
         return _unavailable()
 
-    passages = await _passages(store, relation, anchor, limit, timeout=timeout)
-    if passages is None:
+    neighbors = await _neighbors(store, relation, anchor, limit, timeout=timeout)
+    if neighbors is None:
         return NavigationResult(
             status=NavigationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
         )
-    overflow = len(passages) > limit
-    items = [
-        _navigation_item(passage.stored, passage.heading_path)
-        for passage in passages[:limit]
-    ]
+    overflow = len(neighbors) > limit
+    items = [_navigation_item(stored) for stored in neighbors[:limit]]
     selected, dropped = (
         (items, False) if max_chars is None else _within_budget(items, max_chars)
     )
@@ -183,7 +161,6 @@ async def navigate_document_tree(  # noqa: PLR0911
         truncated=bool(truncated_by),
         truncated_by=truncated_by,
         version_status=version_status_of(anchor),
-        multi_section=len(anchor.chunk.section_ids) > 1,
     )
 
 
@@ -260,22 +237,18 @@ def version_status_of(anchor: StoredChunk) -> VersionStatus:
     return VersionStatus.EARLIER_INGEST
 
 
-async def _passages(
+async def _neighbors(
     store: GraphStore,
     relation: NavigationRelation,
     anchor: StoredChunk,
     limit: int,
     *,
     timeout: float | None = None,
-) -> list[_Passage] | None:
-    """Return the neighbor passages of a relation, one more than limit at most.
+) -> list[StoredChunk] | None:
+    """Return the passage before or after the anchor, one more than limit at most.
 
     A query that fails gives None.
     """
-    if relation is NavigationRelation.TABLE_CONTEXT:
-        return await _table_context(store, anchor, limit, timeout=timeout)
-    if relation in (NavigationRelation.PARENT, NavigationRelation.SIBLINGS):
-        return await _sections(store, relation, anchor, limit, timeout=timeout)
     rows = await _read_rows(
         store,
         navigation_chunks_query(relation),
@@ -285,87 +258,11 @@ async def _passages(
     )
     if rows is None:
         return None
-    passages: list[_Passage] = []
-    for row in rows:
-        stored = stored_chunk(row)
-        passages.append(_Passage(stored, list(stored.chunk.heading_path)))
-    return passages
-
-
-async def _table_context(
-    store: GraphStore,
-    anchor: StoredChunk,
-    limit: int,
-    *,
-    timeout: float | None = None,
-) -> list[_Passage] | None:
-    """Return the row passages before and after a table passage, with itself.
-
-    A passage that is not a table has no table context, and the result is empty.
-    """
-    if anchor.chunk.content_kind != "table":
-        return []
-    parameters = _neighbor_parameters(anchor, limit)
-    parameters["position"] = anchor.chunk.index
-    before_rows = await _read_rows(
-        store,
-        table_neighbor_query(previous=True),
-        parameters,
-        anchor.chunk.document_node_id,
-        timeout=timeout,
-    )
-    after_rows = await _read_rows(
-        store,
-        table_neighbor_query(previous=False),
-        parameters,
-        anchor.chunk.document_node_id,
-        timeout=timeout,
-    )
-    if before_rows is None or after_rows is None:
-        return None
-    window = [
-        *[stored_chunk(row) for row in before_rows],
-        anchor,
-        *[stored_chunk(row) for row in after_rows],
-    ]
-    return [_Passage(row, list(row.chunk.heading_path)) for row in window]
-
-
-async def _sections(
-    store: GraphStore,
-    relation: NavigationRelation,
-    anchor: StoredChunk,
-    limit: int,
-    *,
-    timeout: float | None = None,
-) -> list[_Passage] | None:
-    """Return the sections of a parent or sibling relation with their first passage."""
-    parameters = {
-        "section_ids": [str(section_id) for section_id in anchor.chunk.section_ids],
-        "document_node_id": str(anchor.chunk.document_node_id),
-        "version_id": anchor.version_id,
-        "fetch": limit + 1,
-    }
-    rows = await _read_rows(
-        store,
-        navigation_sections_query(relation),
-        parameters,
-        anchor.chunk.document_node_id,
-        timeout=timeout,
-    )
-    if rows is None:
-        return None
-    passages: list[_Passage] = []
-    for row in rows:
-        headings = [
-            heading for heading in [*row["ancestors"], row["heading"]] if heading
-        ]
-        passages.append(_Passage(stored_chunk(row), headings))
-    return passages
+    return [stored_chunk(row) for row in rows]
 
 
 def _neighbor_parameters(anchor: StoredChunk, limit: int) -> dict[str, Any]:
-    """Return the parameters of the chunk neighbor queries."""
+    """Return the parameters of the chunk neighbor query."""
     return {
         "chunk_id": str(anchor.chunk.id),
         "document_node_id": str(anchor.chunk.document_node_id),
@@ -374,13 +271,13 @@ def _neighbor_parameters(anchor: StoredChunk, limit: int) -> dict[str, Any]:
     }
 
 
-def _navigation_item(stored: StoredChunk, heading_path: list[str]) -> NavigationItem:
+def _navigation_item(stored: StoredChunk) -> NavigationItem:
     """Build the public item for one passage."""
     chunk = stored.chunk
     return NavigationItem(
         evidence_id=encode_evidence_id(chunk_reference(chunk)),
         document_key=stored.document_key,
-        heading_path=heading_path,
+        heading_path=list(chunk.heading_path),
         kind=chunk.content_kind,
         text=chunk.text,
         location=chunk_location(chunk),

@@ -8,13 +8,9 @@ query, so the escalation loop in search counts only visible rows.
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
 from agrag.common.data_models.navigation import NavigationRelation
-from agrag.common.data_models.relation import QUOTES_PROPERTY
 from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.common.data_models.structure import (
-    HAS_CHILD,
     HAS_PART,
-    SECTION_LABEL,
-    TABLE_LABEL,
 )
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL, validate_identifier
@@ -121,25 +117,6 @@ def semantic_candidates_from_rows_query() -> str:
         "UNWIND $rows AS row "
         f"MATCH (node:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} {{id: row.id}}) "
         "WITH node, row.score AS score " + _candidate_tail()
-    )
-
-
-def entity_candidates_from_rows_query() -> str:
-    """Build the pending-safe graph join for external entity search hits.
-
-    Returns:
-        Parameterized Cypher expecting ``$rows`` with ``id`` and ``score`` and
-        ``$labels`` with the selected entity labels. It returns matching entity
-        ids and scores in score order. The effective type is resolved from the
-        stored node by the caller.
-    """
-    return (
-        "UNWIND $rows AS row "
-        f"MATCH (node:{NODE_IDENTITY_LABEL} {{id: row.id}}) "
-        f"WHERE {pending_filter_clause('node')} "
-        "AND any(selected_label IN $labels WHERE selected_label IN labels(node)) "
-        "RETURN node.id AS entity_id, row.score AS score "
-        "ORDER BY score DESC, entity_id"
     )
 
 
@@ -300,18 +277,6 @@ def _neighbor_chunks_head(relation: NavigationRelation) -> str:
         return f"MATCH {neighbor}-[:NEXT_CHUNK]->{anchor} "
     if relation is NavigationRelation.NEXT:
         return f"MATCH {anchor}-[:NEXT_CHUNK]->{neighbor} "
-    if relation is NavigationRelation.CHILDREN:
-        return (
-            f"MATCH (parent:{NODE_IDENTITY_LABEL})-[:{HAS_CHILD}]->{anchor} "
-            f"MATCH (parent)-[:{HAS_CHILD}]->{neighbor} "
-            "WHERE neighbor.id <> $chunk_id "
-        )
-    if relation is NavigationRelation.TABLE_CONTEXT:
-        return (
-            f"MATCH (parent:{NODE_IDENTITY_LABEL}:{TABLE_LABEL})"
-            f"-[:{HAS_CHILD}]->{anchor} "
-            f"MATCH (parent)-[:{HAS_CHILD}]->{neighbor} "
-        )
     raise ValueError(f"{relation.value!r} does not select chunks")
 
 
@@ -320,12 +285,11 @@ def navigation_chunks_query(relation: NavigationRelation) -> str:
 
     Only chunks of the same document version as the anchor are returned. A
     neighbor must have a ``HAS_PART`` edge from the document with the version id
-    of the anchor, and it must not be written by an in-flight job. The table
-    context query is not bounded in Cypher, because the caller windows the rows
-    around the anchor. Every other query returns at most ``$fetch`` rows.
+    of the anchor, and it must not be written by an in-flight job. The query
+    returns at most ``$fetch`` rows.
 
     Args:
-        relation: One of previous, next, children or table_context.
+        relation: Either previous or next.
 
     Returns:
         Parameterized Cypher expecting $chunk_id, $document_node_id, $version_id and
@@ -350,95 +314,7 @@ def navigation_chunks_query(relation: NavigationRelation) -> str:
         "document.current_content_hash AS current_content_hash, "
         "neighbor.index AS position ORDER BY position"
     )
-    if relation is NavigationRelation.TABLE_CONTEXT:
-        return _neighbor_chunks_head(relation) + tail
     return _neighbor_chunks_head(relation) + tail + " LIMIT $fetch"
-
-
-def table_neighbor_query(*, previous: bool) -> str:
-    """Build a query for the nearest row passage on one side of a table row."""
-    comparison = "<" if previous else ">"
-    ordering = "DESC" if previous else "ASC"
-    return (
-        f"MATCH (table:{NODE_IDENTITY_LABEL}:{TABLE_LABEL})"
-        f"-[:{HAS_CHILD}]->(anchor:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL} "
-        "{id: $chunk_id}) "
-        f"MATCH (table)-[:{HAS_CHILD}]->(neighbor:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
-        f"WHERE neighbor.index {comparison} $position "
-        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
-        "{id: $document_node_id})"
-        f"-[part:{HAS_PART}]->(neighbor) WHERE part.version_id = $version_id "
-        f"AND {pending_filter_clause('neighbor')} "
-        f"AND {pending_filter_clause('part')} "
-        f"AND {pending_filter_clause('document')} "
-        f"RETURN neighbor {CHUNK_FIELDS} AS chunk, part.version_id AS version_id, "
-        "toString(part.invalid_at) AS closed_at, "
-        "document.document_key AS document_key, "
-        "document.current_content_hash AS current_content_hash, "
-        f"neighbor.index AS position ORDER BY position {ordering} LIMIT 1"
-    )
-
-
-def navigation_sections_query(relation: NavigationRelation) -> str:
-    """Build the query that returns sections next to a chunk's own sections.
-
-    ``parent`` returns the sections that hold the chunk. ``siblings`` returns the
-    other sections under the same parent as those sections. Each row carries the
-    heading of the section, the headings above it, and the first visible chunk of
-    the section in the anchor's version. A section with no visible chunk is left
-    out, because it has no passage to cite.
-
-    Args:
-        relation: Either parent or siblings.
-
-    Returns:
-        Parameterized Cypher expecting $section_ids (the section node ids of the
-        anchor), $document_node_id, $version_id and $fetch. Each row holds the section
-        position, its heading, the ancestor headings from the outermost down, and
-        the first chunk row, with the same columns as ``navigation_chunks_query``.
-
-    Raises:
-        ValueError: ``relation`` is neither parent nor siblings.
-    """
-    if relation is NavigationRelation.PARENT:
-        head = f"MATCH (section:{NODE_IDENTITY_LABEL}:{SECTION_LABEL}) "
-        head += "WHERE section.id IN $section_ids "
-    elif relation is NavigationRelation.SIBLINGS:
-        head = (
-            f"MATCH (owner:{NODE_IDENTITY_LABEL})"
-            f"-[:{HAS_CHILD}]->(covering:{NODE_IDENTITY_LABEL}:{SECTION_LABEL}) "
-            "WHERE covering.id IN $section_ids "
-            f"MATCH (owner)-[:{HAS_CHILD}]->"
-            f"(section:{NODE_IDENTITY_LABEL}:{SECTION_LABEL}) "
-            "WHERE NOT section.id IN $section_ids "
-        )
-    else:
-        raise ValueError(f"{relation.value!r} does not select sections")
-    return (
-        head + "WITH DISTINCT section "
-        f"OPTIONAL MATCH (ancestor:{NODE_IDENTITY_LABEL}:{SECTION_LABEL})"
-        f"-[:{HAS_CHILD}*]->(section) "
-        "WITH section, ancestor ORDER BY ancestor.depth "
-        "WITH section, collect(ancestor.heading) AS ancestors "
-        "CALL { "
-        "WITH section "
-        f"MATCH (document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL} "
-        "{id: $document_node_id})"
-        f"-[part:{HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
-        "WHERE part.version_id = $version_id AND section.id IN chunk.section_ids "
-        f"AND {pending_filter_clause('chunk')} "
-        f"AND {pending_filter_clause('part')} "
-        f"AND {pending_filter_clause('document')} "
-        f"RETURN chunk {CHUNK_FIELDS} AS chunk, part.version_id AS version_id, "
-        "toString(part.invalid_at) AS closed_at, "
-        "document.document_key AS document_key, "
-        "document.current_content_hash AS current_content_hash, "
-        "chunk.index AS chunk_position ORDER BY chunk_position LIMIT 1 "
-        "} "
-        "RETURN section.index AS position, section.heading AS heading, "
-        "ancestors, chunk, version_id, closed_at, document_key, "
-        "current_content_hash ORDER BY position LIMIT $fetch"
-    )
 
 
 def entity_candidates_query(label: str, search_call: str) -> str:
@@ -578,131 +454,4 @@ def entity_scope_passage_counts_query() -> str:
         f"AND {pending_filter_clause('mention')} "
         "RETURN count(DISTINCT chunk) AS passage_count } "
         "RETURN entity.id AS entity_id, passage_count"
-    )
-
-
-def explore_edges_query() -> str:
-    """Build the query that returns the entity relations of a frontier.
-
-    A relation counts when it joins two entities and its type is in the given
-    list, which the caller fills with declared schema types. Graph-owned types
-    are never in that list. The other entity must have a passage in scope. For
-    each relation, the query returns up to ``$support_limit`` visible passages in
-    scope from its ``source_chunk_ids``. A relation with no visible passage in
-    scope has an empty ``supports`` list, and the caller decides what that means.
-
-    Returns:
-        Parameterized Cypher expecting $node_ids, $relation_types (a non-empty
-        list of declared types), $scope_ids, $support_limit, $row_limit and
-        $total_limit. Each
-        row holds ``relation_id``, ``relation_type``, ``source_id`` and
-        ``target_id``, the merge keys of both ends, ``entity_id``,
-        ``name`` and the ``entity`` map of the other entity, the count of
-        ``source_chunk_ids`` and ``supports``, a list of maps with ``chunk``,
-        ``version_id``, ``closed_at``, ``document_key`` and
-        ``current_content_hash``.
-    """
-    return (
-        "UNWIND $node_ids AS node_id "
-        f"MATCH (node:{NODE_IDENTITY_LABEL} {{id: node_id}}) "
-        f"WHERE {pending_filter_clause('node')} "
-        "CALL { WITH node "
-        f"MATCH (node)-[relation]-(other:{NODE_IDENTITY_LABEL}) "
-        f"WHERE {pending_filter_clause('relation')} "
-        f"AND {pending_filter_clause('other')} "
-        "AND other.merge_key IS NOT NULL "
-        "AND type(relation) IN $relation_types "
-        "AND ($include_derived OR coalesce(relation.derived, false) = false) "
-        "AND (NOT $derived_only OR coalesce(relation.derived, false)) "
-        "CALL { WITH other "
-        f"MATCH (scope_document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
-        f"-[scope_part:{HAS_PART}]->"
-        f"(scope_chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL})"
-        f"-[scope_mention:MENTIONED_IN]->(other) "
-        "WHERE ($all_documents OR scope_document.id IN $scope_ids) "
-        f"AND {pending_filter_clause('scope_document')} "
-        f"AND {pending_filter_clause('scope_part')} "
-        f"AND {pending_filter_clause('scope_chunk')} "
-        f"AND {pending_filter_clause('scope_mention')} "
-        "WITH 1 AS h LIMIT 1 RETURN count(h) AS n } "
-        "WITH relation, other, node, n WHERE n > 0 "
-        "WITH DISTINCT relation, other, node AS origin, "
-        "startNode(relation) AS source, endNode(relation) AS target "
-        "ORDER BY relation.id LIMIT $row_limit "
-        "RETURN relation, other, origin, source, target } "
-        "WITH relation, other, origin, source, target "
-        "ORDER BY relation.id LIMIT $total_limit "
-        "CALL { "
-        "WITH relation "
-        "OPTIONAL MATCH (support_document:"
-        f"{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
-        f"-[support_part:{HAS_PART}]->"
-        f"(support_chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
-        "WHERE support_chunk.id IN coalesce(relation.source_chunk_ids, []) "
-        "AND support_part.invalid_at IS NULL "
-        "AND ($all_documents OR support_document.id IN $scope_ids) "
-        f"AND {pending_filter_clause('support_document')} "
-        f"AND {pending_filter_clause('support_part')} "
-        f"AND {pending_filter_clause('support_chunk')} "
-        "WITH support_chunk, support_document, support_part "
-        "ORDER BY support_chunk.index LIMIT $support_limit "
-        "RETURN collect(CASE WHEN support_chunk IS NULL THEN NULL ELSE {"
-        f"chunk: support_chunk {CHUNK_FIELDS}, "
-        "version_id: support_part.version_id, "
-        "closed_at: toString(support_part.invalid_at), "
-        "document_key: support_document.document_key, "
-        "current_content_hash: support_document.current_content_hash} END) "
-        "AS supports "
-        "} "
-        "RETURN relation.id AS relation_id, type(relation) AS relation_type, "
-        "source.id AS source_id, target.id AS target_id, "
-        "source.merge_key AS source_merge_key, target.merge_key AS target_merge_key, "
-        "origin.id AS origin_id, other.id AS entity_id, other.name AS name, "
-        "other {.*, embedding: null} AS entity, "
-        "size(coalesce(relation.source_chunk_ids, [])) AS source_count, "
-        "coalesce(relation.derived, false) AS derived, relation.rule_id AS rule_id, "
-        "coalesce(relation.premises, []) AS premises, "
-        f"coalesce(relation.{QUOTES_PROPERTY}, []) AS quotes, supports "
-        "ORDER BY relation_id"
-    )
-
-
-def derived_premise_evidence_query() -> str:
-    """Build a scoped evidence read for a batch of source relations.
-
-    Returns:
-        Parameterized Cypher expecting premise maps in ``$premises``,
-        ``$scope_ids`` and ``$support_limit``. The rows are the source passages
-        for those premises that are current and within the caller's scope.
-    """
-    return (
-        "UNWIND $premises AS premise "
-        f"OPTIONAL MATCH (source:{NODE_IDENTITY_LABEL})-[source_relation]->"
-        f"(target:{NODE_IDENTITY_LABEL}) "
-        "WHERE source.id = premise.source_id AND target.id = premise.target_id "
-        "AND type(source_relation) = premise.relation_type "
-        "AND NOT coalesce(source_relation.derived, false) "
-        f"AND {pending_filter_clause('source_relation')} "
-        f"AND {pending_filter_clause('source')} AND {pending_filter_clause('target')} "
-        "WITH DISTINCT premise, source_relation "
-        f"OPTIONAL MATCH (support_document:{NODE_IDENTITY_LABEL}:{DOCUMENT_LABEL})"
-        f"-[support_part:{HAS_PART}]->"
-        f"(support_chunk:{NODE_IDENTITY_LABEL}:{CHUNK_LABEL}) "
-        "WHERE support_chunk.id IN coalesce(source_relation.source_chunk_ids, []) "
-        "AND support_part.invalid_at IS NULL "
-        "AND ($all_documents OR support_document.id IN $scope_ids) "
-        "AND support_chunk.content_hash = support_document.current_content_hash "
-        f"AND {pending_filter_clause('support_document')} "
-        f"AND {pending_filter_clause('support_part')} "
-        f"AND {pending_filter_clause('support_chunk')} "
-        "WITH premise, support_chunk, support_document, support_part "
-        "ORDER BY support_chunk.index "
-        "WITH premise, collect(CASE WHEN support_chunk IS NULL THEN NULL ELSE {"
-        f"chunk: support_chunk {CHUNK_FIELDS}, "
-        "version_id: support_part.version_id, "
-        "closed_at: toString(support_part.invalid_at), "
-        "document_key: support_document.document_key, "
-        "current_content_hash: support_document.current_content_hash} END) "
-        "[..$support_limit] AS supports "
-        "RETURN premise, supports"
     )

@@ -4,8 +4,8 @@
 build DeepEval metrics that run the judge once. ``CitationAccuracyMetric`` checks
 each cited sentence against the evidence its citation keys point to.
 
-All metrics judge against the evidence text the agent saw, as ``Ledger.render``
-shows it. A chunk shows in full, whatever its size.
+All metrics judge against the evidence text the agent saw in its tool replies.
+A chunk shows in full, whatever its size.
 """
 
 import asyncio

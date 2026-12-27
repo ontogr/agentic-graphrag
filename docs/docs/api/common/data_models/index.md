@@ -26,7 +26,7 @@ Shared data models used by agrag components.
 - [**dropped**](dropped/index.md) – Counts of items discarded during extraction or merge.
 - [**entity**](entity/index.md) – A permanent graph node for one name in one passage.
 - [**entity_group**](entity_group/index.md) – The matched entities that stand for one thing, and the name they are shown by.
-- [**entity_search**](entity_search/index.md) – Models for entity search and bounded entity exploration.
+- [**entity_search**](entity_search/index.md) – Models for the passages and the support status of entities.
 - [**evidence**](evidence/index.md) – Models for evidence references, search results, fetch outcomes and citations.
 - [**expansion**](expansion/index.md) – Models for the immediate connections of one entity, relation, claim or passage.
 - [**extraction**](extraction/index.md) – Pre-resolution entity, relation and claim mentions produced by an Extractor.

@@ -29,7 +29,7 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 - **Ontology-driven extraction:** Bring your ontology as OWL or RDFS Turtle, Pydantic models, YAML, or JSON, and export it as JSON Schema, JSON-LD, or SHACL. Extraction returns only the custom entity and relation types you declare. The model never proposes or adds a type.
 - **Structure-aware chunking:** Docling parses Markdown, HTML, and Office files, and PDFs and images with the `docling` extra. Sections, tables, and figures become graph nodes, so an agent can move from a matching chunk to its section, its neighbors, or a whole table with its header row.
 - **Incremental updates and versioning:** Add, update, or delete one document without rebuilding the graph. Unchanged documents are skipped. A changed document gets a new version, and an old evidence id still returns the cited text, marked superseded.
-- **Hybrid retrieval:** Passage search fuses keyword and vector results with reciprocal rank fusion, with optional cross-encoder reranking. Entity search follows relations up to two hops, and GraphRAG-style global search matches broad questions against Leiden community reports.
+- **Hybrid retrieval:** Passage search fuses keyword and vector results with reciprocal rank fusion, with optional cross-encoder reranking. Graph search lists the stored links of each record, and GraphRAG-style global search matches broad questions against Leiden community reports.
 - **Entity resolution and deduplication:** Each name in each passage is stored on its own, and an LLM or a client answers which mentions are the same thing. Matches are stored as links, so you can preview, undo, or re-check them.
 - **Local-first, pluggable LLMs and databases:** Through the MCP server, Claude Code, Codex, or another MCP client does the model work. You can also use Anthropic, OpenAI, Google, or any OpenAI-compatible LLM, or extract on your machine with GLiNER and local embeddings. The graph lives in [Relate](https://github.com/relatedb/relate), an embedded database in your project folder with no server to run, or in [Neo4j](https://neo4j.com/) or [FalkorDB](https://www.falkordb.com/), and vectors can go to [Qdrant](https://qdrant.tech/), [Milvus](https://milvus.io/), or [Weaviate](https://weaviate.io/).
 - **Observability and evaluation:** OpenTelemetry traces cover ingestion, retrieval, and agent runs, and the evaluation tools score answers, citations, and runs on your own questions.
@@ -162,6 +162,16 @@ asyncio.run(main())
 
 The script prints the answer with a numbered Sources list. The graph stays in a `.agrag` folder, so there is no database server to start.
 
+Without an LLM, `EvidenceReader` answers the retrieval calls on the same graph. It returns text replies with ids that the next call can use:
+
+```python
+from agrag.evidence import EvidenceReader
+
+reader = EvidenceReader(store, embedder, document_scope=frozenset({str(DOCUMENT)}))
+found = await reader.search("main points", target="passages")
+print(found.text)
+```
+
 To keep a run as a task that later runs resume, pass a `task_name`:
 
 ```python
@@ -191,7 +201,7 @@ To store the graph in Neo4j or FalkorDB, install the `neo4j` or `falkordb` extra
 - **Hierarchy levels:** A title is level 0, and headings run from level 1 downward, so a level 2 heading sits under a level 1 heading. Paragraphs, lists, code, formulas, tables, and figures sit under the heading that introduces them. Where a source does not report heading depth, as a PDF often does not, the depth comes from its outline or from numbered headings.
 - **Structure-aware chunks:** Paragraphs and lists are packed within a section up to a size limit, and a chunk that stays small continues into the next section instead of standing alone. A heading stays in the chunk with the text that follows it, and a heading is searchable even when its text is not in the chunk. A table never mixes with text, and a long table is split into groups of rows that each repeat the header row. Chonkie cuts only a paragraph that is too long for one chunk.
 - **Graph structure:** A Document holds Sections nested by depth. A Section holds Chunks, Tables, and Figures in reading order, and a Table holds its row-group Chunks. These nodes are joined by `HAS_CHILD`, and `NEXT_CHUNK` links neighboring chunks.
-- **Access at every level:** A chunk keeps its heading path and its page or character position. From a matching chunk, an agent can read the section around it, the sibling sections, the chunks next to it, or a table with its header row.
+- **Access at every level:** A chunk keeps its heading path and its page or character position. From a matching chunk, an agent can read the chunk before or after it in the same document version.
 
 ### Schema and ontology
 
@@ -201,7 +211,7 @@ Enterprise knowledge already has a defined structure. Platforms such as Palantir
 
 - **Extraction:** The extractor sees each entity type and relation with its description, and it can return only what the schema declares. A relation survives only when its source and target types form an allowed pair.
 - **Graph creation:** Each entity type becomes a node label, and a type with parents also carries the labels of its parents. Relations become typed relationships between the allowed pairs, and each label gets its own indexes.
-- **Retrieval:** Entity search and relationship exploration read the schema stored in the graph. They search and follow only the labels and relation types it declares. Each entity shows its own type, or the nearest declared parent.
+- **Retrieval:** Graph search reads the schema stored in the graph. It searches and follows only the labels and relation types it declares. Each entity shows its own type, or the nearest declared parent.
 - **Agents:** The built-in agent and any MCP client use the same labels and relation types, and every entity they get back carries its schema label and properties.
 - **Change:** Edit the schema to add or remove types and relations. The model never proposes or adds a type, and results outside the schema are removed and counted.
 
@@ -273,19 +283,20 @@ Resolution decides which extracted entities name the same real-world thing.
 *Search the documents you allow, fetch the stored text, and check every citation.*
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/retrieval.svg" alt="A question goes to passage search, entity search with relationships, or theme search, inside the documents you allow. Each returns evidence ids. Fetch returns the exact text for an id, and navigation returns neighboring ids. The citation check compares cited ids with the ids that were read, and only then is the cited answer returned." width="860">
+  <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/retrieval.svg" alt="A question goes to passage search, graph search, or theme search, inside the documents you allow. Each returns evidence ids. Fetch returns the exact text for an id, and opening a passage returns its neighbors. The citation check compares cited ids with the ids that were read, and only then is the cited answer returned." width="860">
 </p>
 
+- **`EvidenceReader`:** The reader is the entry point for retrieval from Python. It binds one document scope and returns text replies with ids for graph search, linked records, paths between entities, and the passages before and after a passage. The built-in agent and the MCP server call the same reader.
 - **Passage search:** Lexical, semantic, or hybrid search, with an optional reranker on the top hybrid results. Each result is a whole passage with an evidence id. Search reads the passages directly, so a passage is still found when extraction missed the fact it contains.
-- **Entity search:** Finds entities by name and by meaning within your schema's labels, with the passages that mention each one. An agent can follow relations a few steps out, and each relation is marked as backed by a passage or as a bare connection.
+- **Graph search:** Finds entities, relationships, and claims by name and by meaning, each kind in its own group. Each record can be listed with its stored links, one step away, and paths between two entities are listed as stored chains.
 - **Theme search:** A broad question, such as the main themes of a corpus, is matched against the community reports, and the passages behind each matching theme come back.
 - **Exact text:** Fetch returns the stored passage with its status and document version. An evidence id keeps pointing at the same text, and after an edit the old id returns the old text marked superseded. Only text read this way can be cited.
-- **Document navigation:** From any passage, an agent can reach its section, the sibling sections, the passages around it, and the rows of a table with their header.
+- **Passage navigation:** From any passage, an agent can open the passage before or after it in the same document version.
 - **Scope:** You choose the documents, and the limit is enforced outside the model. An id from outside the scope comes back as unavailable. A scope entry is an exact document key, a folder prefix that ends in `/`, or `*` for all documents. History and decision reads hide any task that read a document outside the scope.
 - **Citation check:** Flags every cited id that was never fetched, is out of scope, or is malformed.
 - **Incomplete results:** A cut-off result or a failed part of a search is reported as such. An empty list means that the search ran and found nothing. A scope entry that matches no document is listed in `unmatched_scope`, so an empty list can also mean a wrong key.
 
-The built-in agent uses the [evidence tools](https://ontogr.github.io/agentic-graphrag/stable/reference/tools) for search, fetch, navigation, and the citation check. The MCP server offers five read tools, `agrag_get_started`, `agrag_search`, `agrag_open`, `agrag_list_neighbors`, and `agrag_find_path`, plus theme search.
+The built-in agent and the MCP server use the same five read tools, `agrag_get_started`, `agrag_search`, `agrag_open`, `agrag_list_neighbors`, and `agrag_find_path`, plus theme search. The [tools reference](https://ontogr.github.io/agentic-graphrag/stable/reference/tools) lists their parameters.
 
 ### History and decision traces
 
@@ -312,6 +323,7 @@ The same records are available from Python without the built-in agent. The [deci
   <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/full-flow.png" alt="Documents are loaded, chunked, extracted, and resolved into a graph with enterprise knowledge, conversation history, and decision traces. A changed document flags the decisions that cite it. An agent searches and reads the graph, records its events and steps, and returns an answer with checked numbered sources." width="860">
 </p>
 
+- **`EvidenceReader` for your own code:** Your agent or application can use the same reader that the built-in agent and the MCP server call. It keeps the document scope, so a reply never shows text outside it.
 - **Answers cite numbered sources:** The built-in agent searches your documents, reads passages, and answers with numbered sources.
 - **Checked citations:** The passage must have been read during that run, it must belong to the documents the agent may use, and it must match the version cited. If a citation fails the check, the agent gets one chance to fix it.
 - **Run status:** The status tells you whether the agent answered, found too little evidence, or reached a limit. You set how many steps and tool calls a run may use.

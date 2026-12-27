@@ -17,21 +17,12 @@ class NavigationRelation(StrEnum):
     """The neighbor relation a navigation call follows.
 
     Attributes:
-        PARENT: The section or sections that hold the passage.
-        CHILDREN: The other passages under the same parent node.
-        SIBLINGS: The other sections under the same parent section.
         PREVIOUS: The passage before this one in reading order.
         NEXT: The passage after this one in reading order.
-        TABLE_CONTEXT: The row passages before and after a table passage, with
-            the table itself.
     """
 
-    PARENT = "parent"
-    CHILDREN = "children"
-    SIBLINGS = "siblings"
     PREVIOUS = "previous"
     NEXT = "next"
-    TABLE_CONTEXT = "table_context"
 
 
 class NavigationStatus(StrEnum):
@@ -70,7 +61,7 @@ class NavigationItem(BaseModel):
 
     Attributes:
         evidence_id: The evidence id of the passage. Pass it to fetch,
-            check_citations or navigate_document_tree.
+            or check_citations.
         document_key: The key of the document the passage belongs to.
         heading_path: The headings above the passage, from the outermost down.
         kind: ``"text"`` for running text and ``"table"`` for a table passage.
@@ -96,8 +87,6 @@ class NavigationResult(BaseModel):
         truncated_by: The bounds that cut the result, when ``truncated``.
         version_status: Whether the starting passage comes from the latest ingest.
             None when no passage was resolved.
-        multi_section: True when the starting passage covers more than one
-            section, so ``parent`` returns one item per section.
         detail: A short message for a malformed or failed id. None otherwise.
     """
 
@@ -106,5 +95,4 @@ class NavigationResult(BaseModel):
     truncated: bool = False
     truncated_by: list[TruncationReason] = Field(default_factory=list)
     version_status: VersionStatus | None = None
-    multi_section: bool = False
     detail: str | None = None

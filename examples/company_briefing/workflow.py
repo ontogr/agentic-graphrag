@@ -31,15 +31,12 @@ from agrag.common.data_models.graph_schema import (
     GraphSchema,
     RelationType,
 )
-from agrag.common.data_models.navigation import NavigationRelation
 from agrag.decisions import DecisionTraces
 from agrag.embedding import build_embedder
 from agrag.embedding.base import Embedder
 from agrag.evidence import (
-    entity_search,
-    explore_relationships,
+    EvidenceReader,
     fetch_evidence,
-    navigate_document_tree,
     search_evidence,
 )
 from agrag.graphdb import build_graph_store
@@ -271,30 +268,15 @@ async def investigate() -> None:
     scope = frozenset({DOCUMENT_KEY})
     try:
         await store.connect()
-        companies = await entity_search(
-            store,
-            embedder,
-            "The Boeing Company",
-            scope=scope,
-            labels=["Company"],
-            limit=5,
-            mode=EvidenceSearchMode.LEXICAL,
+        reader = EvidenceReader(store, embedder, document_scope=scope)
+        companies = await reader.search("The Boeing Company", target="graph")
+        _print({"company_search": companies.text})
+        company = next(
+            (item for group in companies.groups for item in group.items), None
         )
-        _print({"company_search": companies})
-        if companies.hits:
-            graph_view = await explore_relationships(
-                store,
-                companies.hits[0].entity_id,
-                scope=scope,
-                relation_types=[
-                    "HAS_SEGMENT",
-                    "EXPOSED_TO_INDUSTRY",
-                ],
-                depth=2,
-                max_nodes=50,
-                max_edges=100,
-            )
-            _print({"company_graph": graph_view})
+        if company is not None:
+            neighbors = await reader.list_neighbors([company.handle])
+            _print({"company_neighbors": neighbors.text})
 
         table = await search_evidence(
             store,
@@ -310,18 +292,6 @@ async def investigate() -> None:
             scope=scope,
         )
         _print({"revenue_passages": fetched.outcomes})
-        for passage in fetched.outcomes:
-            navigation = await navigate_document_tree(
-                store,
-                passage.evidence_id,
-                NavigationRelation.TABLE_CONTEXT,
-                scope=scope,
-                limit=12,
-                max_chars=12_000,
-            )
-            if navigation.items:
-                _print({"revenue_table_context": navigation})
-                break
 
         agent = build_agent(
             graph_store=store,

@@ -10,7 +10,7 @@ The evidence tools search, read, and cite your documents. The task and decision 
 
 ## Tool names
 
-The MCP server prefixes each tool name with `agrag_`. The Python and built-in agent names omit the prefix. `ConversationHistory` provides the task methods, and `DecisionTraces` provides the decision methods. Python and the built-in agent check citations against a list of evidence ids.
+The MCP server prefixes each tool name with `agrag_`. The built-in agent uses the same `agrag_` names for the reader tools, and its theme search is `search_themes`. `ConversationHistory` provides the task methods, and `DecisionTraces` provides the decision methods. Python and the built-in agent check citations against a list of evidence ids.
 
 ### Evidence tools
 
@@ -18,9 +18,10 @@ The MCP server prefixes each tool name with `agrag_`. The Python and built-in ag
 |---|---|---|
 | Passage search | `search_evidence` | `agrag_search` with `target` set to `passages` |
 | Fetch exact text | `fetch_evidence` | `agrag_open` |
-| Document tree navigation | `navigate_document_tree` | none |
-| Entity search | `entity_search` | `agrag_search` with `target` set to `entities` |
-| Relationship exploration | `explore_relationships` | `agrag_list_neighbors` and `agrag_find_path` |
+| Graph search | `EvidenceReader.search` | `agrag_search` with `target` set to `graph`, `entities`, `relationships`, or `claims` |
+| Open a record or a neighboring passage | `EvidenceReader.open_ids` | `agrag_open`, with `scope` set to `previous` or `next` for a passage |
+| Linked records | `EvidenceReader.list_neighbors` | `agrag_list_neighbors` |
+| Paths between entities | `EvidenceReader.find_path` | `agrag_find_path` |
 | Theme search | `search_themes` | `agrag_search_themes` |
 | Citation check | `check_citations` | none |
 | Numbered references | `render_citations` | none |
@@ -253,50 +254,6 @@ Returns the exact stored text for evidence ids. Only a complete fetch makes an i
 | `evidence_ids` | list of strings | required | At most 20 ids per call on the agent. |
 
 Returns one outcome for each id, in order. An outcome has `status`, `text`, `title`, `uri`, `location`, `content_hash`, `version_id`, `version_status`, `partial`, and `citation_markdown`.
-
-### Document tree navigation
-
-Returns passages near a known passage, in the same document version. [Document tree navigation](../tools/navigate-document-tree.mdx) describes the six relations.
-
-| Parameter | Type | Default | Range and notes |
-|---|---|---|---|
-| `evidence_id` | string | required | A chunk id or a span id. |
-| `relation` | `parent`, `children`, `siblings`, `previous`, `next`, or `table_context` | required | |
-| `limit` | integer | 10 | 1 to 50. Larger values are rejected. |
-| `max_chars` | integer | 12000 | 1 to 20000. Larger values are rejected. |
-
-Returns a `NavigationResult` with `status`, `items`, `truncated`, `truncated_by`, `version_status`, and `multi_section`.
-
-### Entity search
-
-Finds entities by name or meaning, each with up to three mentioning passages. [Entity search](../tools/entity-search.mdx) describes the search and the result.
-
-| Parameter | Type | Default | Range and notes |
-|---|---|---|---|
-| `query` | string | required | |
-| `labels` | list of strings | all entity labels | |
-| `mode` | `lexical`, `semantic`, or `hybrid` | `hybrid` | As in passage search. |
-| `limit` | integer | 10 | 1 to 50. |
-| `include_derived` | boolean | true | Include derived relationships adjacent to each hit. |
-
-Python adds `support_limit`, the most passages listed for each entity, with a default of 3. Returns an `EntityResult` with `status`, `hits`, `truncated`, `index_state`, and `failures`. A hit has `entity_id`, `label`, `name`, `other_names`, `properties`, `kind`, `score`, `legs`, `support`, and `derived_relationships`. A matched group is one hit, and `other_names` lists the other names of its members. The result sets `derived_relationships_failed` if it could not read the derived relationships.
-
-### Relationship exploration
-
-Follows the relations around one entity. [Explore relationships](../tools/explore-relationships.mdx) describes assertions, paths, and bounds.
-
-| Parameter | Type | Default | Range and notes |
-|---|---|---|---|
-| `entity_id` | string | required | A canonical lowercase UUID from entity search. |
-| `depth` | integer | 1 | 1 or 2. |
-| `relation_types` | list of strings | all schema relation types | |
-| `max_nodes` | integer | 25 | 1 to 200. |
-| `max_edges` | integer | 50 | 1 to 200. |
-| `include_derived` | boolean | true | Include derived relationships in the traversal and result. |
-
-Returns an `ExplorationResult` with `status`, `root`, `nodes`, `edges`, `truncated`, `truncated_by`, and `detail`. `root` is the canonical starting entity in its matched group, with `entity_id`, `label`, `name`, `other_names`, `depth` (zero), and `properties`; it is `None` when the start is unavailable or the call does not reach the walk. Use `root.entity_id` to display edges from the start because the input `entity_id` can identify another member of the group. Reached nodes have `entity_id`, `label`, `name`, `other_names`, `depth`, and `properties`. Matched entities are one node each. An edge has `source_id`, `target_id`, `relation_type`, `kind`, `evidence`, `derived`, `rule_id`, and `premises`. Each passage in an edge's `evidence` has `evidence_id`, `document_key`, `location`, `heading_path`, and `quote`. `quote` holds the words of the passage that state the relation, or is `null` when no words were stored.
-
-A derived relationship has `derived=true` and lists the asserted relationships used to infer it. Each premise identifies its source entity, relationship type, and target entity. Where two steps meet on different entities that a match joins, a `RESOLVED_AS` premise links the two. Cite the evidence passages supplied for the asserted premises. A derived relationship is visible only when every asserted premise has current evidence in the caller's document scope. Match groups are global, so a match through an entity outside that scope can connect two visible premises. The intermediate entity is not listed in the proof.
 
 ### Theme search
 

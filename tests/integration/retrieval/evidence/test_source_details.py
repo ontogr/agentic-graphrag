@@ -8,7 +8,8 @@ from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document
 from agrag.common.data_models.evidence import EvidenceSearchMode, VersionStatus
 from agrag.common.data_models.navigation import NavigationRelation
-from agrag.evidence import fetch_evidence, navigate_document_tree, search_evidence
+from agrag.evidence import fetch_evidence, search_evidence
+from agrag.evidence.navigate import navigate_document_tree
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
@@ -155,6 +156,6 @@ async def test_rechunking_marks_the_closed_passage_as_an_earlier_ingest(
         assert outcome.text == hit.text
         assert outcome.version_status is VersionStatus.EARLIER_INGEST
         navigation = await navigate_document_tree(
-            store, hit.evidence_id, NavigationRelation.PARENT, scope=scope
+            store, hit.evidence_id, NavigationRelation.PREVIOUS, scope=scope
         )
         assert navigation.version_status is VersionStatus.EARLIER_INGEST

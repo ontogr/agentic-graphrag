@@ -49,7 +49,7 @@ Run each stage from the repository root in order:
    uv run python -m examples.company_briefing.workflow investigate
    ```
 
-   The stage uses `entity_search` and `explore_relationships` to inspect company and segment entities. It searches and fetches the reported-revenue passage, then uses `navigate_document_tree` to read nearby table context. The built-in agent uses the same document scope and begins task `boeing-fy2022-briefing`. Its middleware records the actual messages, tool calls, and tool results.
+   The stage uses `EvidenceReader` to search for the company and list its links. It then searches and fetches the reported-revenue passage. The built-in agent uses the same document scope and begins task `boeing-fy2022-briefing`. Its middleware records the actual messages, tool calls, and tool results.
 
 3. Resume the task and record a supported decision.
 
