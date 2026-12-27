@@ -2,18 +2,14 @@
 
 import importlib.util
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
-from agrag.common.data_models.derived_facts import DerivedFactsSettings
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
-from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
-from agrag.common.data_models.structure import DOCUMENT_ACTIVATION_LABEL
+from agrag.common.data_models.graph_record import NodeRecord
+from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
-from agrag.ingestion._derived_facts import recompute_derived_facts
 from agrag.ingestion.resolved_entities import (
     MatchDecision,
     prune_orphaned_entities,
@@ -28,9 +24,7 @@ relate_missing = importlib.util.find_spec("relate") is None
 
 
 @pytest.mark.skipif(relate_missing, reason="relate package is not installed")
-async def test_deleting_bridge_rebuilds_only_still_connected_components(
-    tmp_path: Path,
-) -> None:
+async def test_deleting_bridge_rebuilds_only_still_connected_components() -> None:
     """Deleting B separates A and C and removes the former combined entity."""
     if selected_backend() != "relate":
         pytest.skip("requires the Relate backend")
@@ -38,21 +32,12 @@ async def test_deleting_bridge_rebuilds_only_still_connected_components(
     store = build_test_store()
     await store.connect()
     label = f"Person_{uuid4().hex[:8]}"
-    entities = {
-        name: Entity(id=uuid4(), label=label, name=name)
-        for name in ("A", "B", "C", "X", "Y")
-    }
+    entities = {name: Entity(id=uuid4(), label=label, name=name) for name in "ABC"}
     schema = GraphSchema(
         name="test",
         version="1",
         entities=[EntityType(label=label, description="test")],
-        relations=[
-            RelationType(
-                label="SUPERSEDES",
-                description="Supersedes another item",
-                patterns=[(label, label)],
-            )
-        ],
+        relations=[],
     )
     chunks = {name: uuid4() for name in ("A", "C")}
     document_ids = {name: uuid4() for name in chunks}
@@ -84,17 +69,6 @@ async def test_deleting_bridge_rebuilds_only_still_connected_components(
         )
         await write_stored_schema(
             store, schema, expected_fingerprint=NO_SCHEMA_FINGERPRINT
-        )
-        activation_id = uuid4()
-        await store.upsert_nodes(
-            DOCUMENT_ACTIVATION_LABEL,
-            [
-                NodeRecord(
-                    id=activation_id,
-                    labels=[NODE_IDENTITY_LABEL, DOCUMENT_ACTIVATION_LABEL],
-                    properties={"activated_at": datetime.now(UTC).isoformat()},
-                )
-            ],
         )
         await store.execute_write(
             "UNWIND $records AS row "
@@ -131,43 +105,10 @@ async def test_deleting_bridge_rebuilds_only_still_connected_components(
         )
         assert len(initial.resolved_entities) == 1
         former_resolved_id = initial.resolved_entities[0].id
-        rules_path = tmp_path / "rules.yaml"
-        rules_path.write_text(
-            "rules:\n  - id: supersession_head\n    kind: supersession\n"
-            "    relation: SUPERSEDES\n",
-            encoding="utf-8",
-        )
-        await store.register_relation_types(["SUPERSEDES"])
-        await store.upsert_relations(
-            [
-                RelationRecord(
-                    id=uuid4(),
-                    type="SUPERSEDES",
-                    start_id=entities[source].id,
-                    end_id=entities[target].id,
-                    properties={"source_chunk_ids": [str(chunks[chunk_name])]},
-                )
-                for source, target, chunk_name in (("X", "A", "A"), ("C", "Y", "C"))
-            ]
-        )
-        settings = DerivedFactsSettings(rules_file=rules_path)
-        await recompute_derived_facts(store, settings, activation_id=str(activation_id))
-        false_successor = await store.execute_read(
-            "MATCH (source:_Node {id: $source_id})-"
-            "[edge:SUPERSEDED_BY {derived: true}]->"
-            "(target:_Node {id: $target_id}) RETURN edge.id AS id",
-            {
-                "source_id": str(entities["Y"].id),
-                "target_id": str(entities["X"].id),
-            },
-        )
-        assert len(false_successor) == 1
-
         result = await prune_orphaned_entities([entities["B"].id], graph_store=store)
         rebuilt = await rebuild_resolved_entities(
             result.seed_ids, graph_store=store, schema=schema
         )
-        await recompute_derived_facts(store, settings, activation_id=str(activation_id))
 
         assert result.removed_entity_ids == [entities["B"].id]
         assert not any(item.resolved_entities for item in rebuilt)
@@ -178,27 +119,17 @@ async def test_deleting_bridge_rebuilds_only_still_connected_components(
             {"ids": [str(entities["A"].id), str(entities["C"].id)]},
         )
         assert match_rows == []
-        derived_rows = await store.execute_read(
+        resolved_rows = await store.execute_read(
             "MATCH (entity)-[:RESOLVED_AS]->(resolved:ResolvedEntity) "
             "WHERE entity.id IN $ids RETURN entity.id AS entity_id, "
             "resolved.id AS resolved_id",
             {"ids": [str(entities["A"].id), str(entities["C"].id)]},
         )
-        assert derived_rows == []
+        assert resolved_rows == []
         stale_rows = await store.execute_read(
             "MATCH (resolved:ResolvedEntity {id: $id}) RETURN resolved.id AS id",
             {"id": str(former_resolved_id)},
         )
         assert stale_rows == []
-        remaining_successor = await store.execute_read(
-            "MATCH (source:_Node {id: $source_id})-"
-            "[edge:SUPERSEDED_BY {derived: true}]->"
-            "(target:_Node {id: $target_id}) RETURN edge.id AS id",
-            {
-                "source_id": str(entities["Y"].id),
-                "target_id": str(entities["X"].id),
-            },
-        )
-        assert remaining_successor == []
     finally:
         await store.close()

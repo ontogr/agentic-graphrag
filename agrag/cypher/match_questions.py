@@ -291,7 +291,7 @@ def entity_documents_query() -> str:
 def entity_relations_query() -> str:
     """Build Cypher reading the stated relations that touch entities.
 
-    Only relations with quotes and not derived ones count. Expects ``$ids``.
+    Only relations with quotes count. Expects ``$ids``.
     Returns ``relation_id``, ``relation_type``, ``source_id``, ``target_id``,
     ``source_name``, ``target_name`` and ``quotes``, ordered by relation id.
     """
@@ -301,7 +301,6 @@ def entity_relations_query() -> str:
         "WHERE (source.id IN $ids OR target.id IN $ids) "
         "AND source.merge_key IS NOT NULL AND target.merge_key IS NOT NULL "
         f"AND size(coalesce(relation.{QUOTES_PROPERTY}, [])) > 0 "
-        "AND NOT coalesce(relation.derived, false) "
         f"AND {pending_filter_clause('relation')} "
         f"AND {pending_filter_clause('source')} "
         f"AND {pending_filter_clause('target')} "

@@ -4,12 +4,6 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.community import Community
 from agrag.common.data_models.decision import HeaderChange, SourceHeaderChanges
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
-from agrag.common.data_models.derived_facts import (
-    DerivedFact,
-    DerivedRule,
-    DerivedRuleCount,
-    RelationPremise,
-)
 from agrag.common.data_models.document import (
     Document,
     DocumentFamily,
@@ -52,9 +46,6 @@ __all__ = [
     "Chunk",
     "CollectionInfo",
     "Community",
-    "DerivedFact",
-    "DerivedRule",
-    "DerivedRuleCount",
     "Distance",
     "Document",
     "DocumentFamily",
@@ -69,7 +60,6 @@ __all__ = [
     "Preset",
     "PropertySpec",
     "Relation",
-    "RelationPremise",
     "RelationRecord",
     "RelationType",
     "ResolvedEntity",

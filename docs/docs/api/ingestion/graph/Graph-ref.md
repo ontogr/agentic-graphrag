@@ -33,7 +33,6 @@ A write whose fingerprint check detects a replacement raises
 - [**list_pending_work**](#agrag-ingestion-graph-Graph-list_pending_work) – Return one page of pending work for a client model to perform.
 - [**open**](#agrag-ingestion-graph-Graph-open) – Open a graph, connecting and fully provisioning graph_store.
 - [**purge_document**](#agrag-ingestion-graph-Graph-purge_document) – Hard-delete every stored version of a document and its evidence.
-- [**recompute_derived_facts**](#agrag-ingestion-graph-Graph-recompute_derived_facts) – Reload the rules file and rebuild derived relationships.
 - [**reevaluate**](#agrag-ingestion-graph-Graph-reevaluate) – Ask again about the given entities and update their matches.
 - [**repair_vectors**](#agrag-ingestion-graph-Graph-repair_vectors) – Re-embed missing committed vectors and optionally prune absent nodes.
 - [**resume_document_runs**](#agrag-ingestion-graph-Graph-resume_document_runs) – Continue the saved runs of unfinished documents.
@@ -226,8 +225,6 @@ block are never applied.
 Dry-run by default: writes no matches and no questions, and calls no
 model. Pass apply=True
 to write MATCHES edges, derived ResolvedEntity nodes, and the answers.
-If an applied write commits before derived-fact refresh fails, retry
-with :meth:`recompute_derived_facts`.
 
 A failed read of an entity's candidates does not stop the pass. That
 entity is not compared in this call and the report lists the failure.
@@ -252,8 +249,6 @@ deactivate_match(match_id:UUID) -> list[ResolvedEntity]
 Deactivate a match, keep its pair apart, and rebuild resolved entities.
 
 The pair stays apart until :meth:`lift_keep_apart` lifts its block.
-A failure while rebuilding derived facts can occur after the match
-change commits. Retry with :meth:`recompute_derived_facts`.
 
 **Raises:**
 
@@ -594,33 +589,6 @@ starting the cutover job.
 
 - <code>ValueError</code> – The document exceeds a purge preflight record limit.
 
-## `recompute_derived_facts` \{#agrag-ingestion-graph-Graph-recompute_derived_facts}
-
-```python
-recompute_derived_facts() -> list[DerivedRuleCount]
-```
-
-Reload the rules file and rebuild derived relationships.
-
-The run uses current asserted relationship evidence and records its
-counts on the latest activation. With no rules file configured or no
-recorded activation, it returns an empty list.
-
-**Returns:**
-
-- <code>list\[[DerivedRuleCount](../../common/data_models/derived_facts/DerivedRuleCount.md)\]</code> – Per-rule edge and skipped cycle counts.
-
-**Raises:**
-
-- <code>[StaleSchemaError](../../schema/errors/StaleSchemaError.md)</code> – Another handle stored a schema that does not
-  match this graph's schema.
-- <code>ValueError</code> – A rules file is configured but no schema is stored,
-  the file is invalid, or a rule names a relation type absent
-  from the stored schema.
-- <code>FileNotFoundError</code> – A configured rules file does not exist.
-- <code>GraphStoreWriteConflictError</code> – Source evidence changed while the
-  rebuild was running.
-
 ## `reevaluate` \{#agrag-ingestion-graph-Graph-reevaluate}
 
 ```python
@@ -639,9 +607,7 @@ edge is deactivated when the answers do not confirm its pair, unless the
 pair still has a pending question or one of its entities failed to
 search. Such an edge stays active and its id appears in
 `matches_unverified`. Nothing outside the input set is compared, and
-nothing calls this automatically. Derived relationships are then rebuilt
-for the whole graph. If a write commits before
-derived-fact refresh fails, retry with :meth:`recompute_derived_facts`.
+nothing calls this automatically.
 
 **Parameters:**
 
@@ -722,12 +688,9 @@ separately, and each invalid result is returned in `errors` with its
 reason. Conflicting results for one item id refuse that item only. A
 result that becomes stale can be refused after earlier results are saved.
 An identical repeat changes nothing. Enrichment items are applied one at
-a time; earlier results may be committed if a later item raises. Match
-verdict changes refresh derived facts once after the batch, including
-when a later item raises. If that refresh fails, the match changes remain
-committed; retry with :meth:`recompute_derived_facts`. An extraction
-result stays accepted when a failure follows its commit, such as a match
-question that could not be stored. That failure is listed in
+a time; earlier results may be committed if a later item raises. An
+extraction result stays accepted when a failure follows its commit, such
+as a match question that could not be stored. That failure is listed in
 `post_commit_failures`. Check `accepted`, `errors` and
 `post_commit_failures`, and resubmit refused items.
 

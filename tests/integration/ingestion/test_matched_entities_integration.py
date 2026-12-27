@@ -1,9 +1,8 @@
-"""Integration proof that derived facts follow matched entities."""
+"""Integration proof that matched entities follow match decisions."""
 
 import hashlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import UUID, uuid4
 
 from agrag.common.data_models.chunk import Chunk
@@ -20,7 +19,7 @@ from agrag.ingestion.resolved_entities import (
     match_id_for,
     write_matches_and_rebuild,
 )
-from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
+from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
@@ -31,7 +30,7 @@ from tests.integration.e2e._artifact import write_artifact
 class _Embedder(Embedder):
     """Return one vector for every text so names resolve as similar."""
 
-    model = "derived-facts-matched-entities-integration"
+    model = "matched-entities-integration"
 
     async def dimensions(self) -> int:
         return FAKE_EMBEDDING_DIMENSIONS
@@ -50,7 +49,7 @@ class _EmptyExtractor(Extractor):
 def _document(key: str, text: str) -> Document:
     return Document(
         text=text,
-        title="derived facts matched entities",
+        title="matched entities",
         uri=key,
         document_key=key,
         source_format=SourceFormat.TXT,
@@ -64,17 +63,15 @@ def _document(key: str, text: str) -> Document:
     )
 
 
-class TestDerivedFactsMatchedEntities:
-    """Supersession facts join the members of a matched group."""
+class TestMatchedEntities:
+    """A match groups its members until the match is deactivated."""
 
-    async def test_matched_members_join_supersession_chain(
-        self, tmp_path: Path
-    ) -> None:
-        """A match between two members links their chain steps in the proof."""
+    async def test_match_groups_members_until_deactivated(self) -> None:
+        """A match between two members groups them until it is deactivated."""
         store = build_test_store()
         label = f"Item_{uuid4().hex[:8]}"
         schema = GraphSchema(
-            name="derived-facts-matched-entities",
+            name="matched-entities",
             version="1",
             entities=[EntityType(label=label, description="A test item")],
             relations=[
@@ -85,15 +82,7 @@ class TestDerivedFactsMatchedEntities:
                 ),
             ],
         )
-        rules_path = tmp_path / "rules.yaml"
-        rules_path.write_text(
-            "rules:\n"
-            "  - id: supersession_head\n"
-            "    kind: supersession\n"
-            "    relation: SUPERSEDES\n",
-            encoding="utf-8",
-        )
-        keys = [f"derived://{uuid4().hex}/{name}" for name in ("ab", "bc")]
+        keys = [f"matched://{uuid4().hex}/{name}" for name in ("ab", "bc")]
         source_rows = [
             (
                 "Alpha SUPERSEDES Beta was recorded in this test source document.",
@@ -114,9 +103,6 @@ class TestDerivedFactsMatchedEntities:
                 embedder=_Embedder(),
                 extractor=_EmptyExtractor(),
                 extraction_settings=ExtractionSettings(mode="hybrid", client_work=True),
-                cutover_settings=CutoverJobSettings(
-                    derived_facts={"rules_file": rules_path}
-                ),
             )
             await graph.add(
                 documents=[
@@ -195,19 +181,6 @@ class TestDerivedFactsMatchedEntities:
             [group] = [entity for entity in matched if entity.name == "Beta Two"]
             assert group.other_names == ["Beta"]
 
-            # A cutover leaves the old group beside the new one until its cleanup.
-            await store.execute_write(
-                "MATCH (entity:_Node {id: $id}) "
-                "CREATE (entity)-[:RESOLVED_AS {id: $edge_id}]->"
-                "(:_Node:ResolvedEntity {id: $group_id})",
-                {
-                    "id": ids["Beta"],
-                    "edge_id": str(uuid4()),
-                    "group_id": str(uuid4()),
-                },
-            )
-            await graph.recompute_derived_facts()
-
             await graph.deactivate_match(beta_match)
             separated = await matched_entities(
                 store,
@@ -226,9 +199,7 @@ class TestDerivedFactsMatchedEntities:
                 "matched_group": group.name,
                 "separated_groups": separated_names,
             }
-            assert write_artifact("derived_facts_matched_entities", artifact) == (
-                artifact
-            )
+            assert write_artifact("matched_entities", artifact) == (artifact)
         finally:
             if graph is not None:
                 await graph.close()

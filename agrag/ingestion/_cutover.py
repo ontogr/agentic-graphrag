@@ -21,7 +21,6 @@ from opentelemetry.trace import Tracer
 from pydantic import TypeAdapter
 
 from agrag.common.data_models.client_work import ChunkLlmWork
-from agrag.common.data_models.derived_facts import DerivedFactsSettings
 from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.vector_record import (
@@ -77,10 +76,6 @@ from agrag.graphdb.errors import (
     GraphStoreWriteConflictError,
 )
 from agrag.ingestion._deferred import replay_deferred
-from agrag.ingestion._derived_facts import (
-    recompute_derived_facts,
-    validate_derived_facts_settings,
-)
 from agrag.ingestion._document_lifecycle import (
     DocumentChange,
     close_open_has_part_edges,
@@ -1018,7 +1013,6 @@ async def run_cutover_job(
         StaleSchemaError: The stored schema changed before the job committed.
     """
     resolved_tracer = get_tracer(tracer)
-    await validate_derived_facts_settings(graph_store, settings.derived_facts)
     with resolved_tracer.start_as_current_span(
         "agrag.ingestion.cutover_job",
         attributes={"agrag.verb": verb, "agrag.document_key": document_key},
@@ -1062,7 +1056,6 @@ async def run_cutover_job(
                 stop_renewal=stop_renewal,
                 renewal_stopped=renewal_stopped,
                 lease_ttl_seconds=settings.lease_ttl_seconds,
-                derived_facts=settings.derived_facts,
                 expected_schema_fingerprint=expected_schema_fingerprint,
             )
         )
@@ -1109,7 +1102,6 @@ async def _run_leased(  # noqa: PLR0915
     stop_renewal: asyncio.Event,
     renewal_stopped: asyncio.Event,
     lease_ttl_seconds: int,
-    derived_facts: DerivedFactsSettings,
     expected_schema_fingerprint: str | None,
 ) -> tuple[T, S, int]:
     """Run the pending, commit, and cleanup phases under a held lease."""
@@ -1195,22 +1187,6 @@ async def _run_leased(  # noqa: PLR0915
     ):
         stop_renewal.set()
         await renewal_stopped.wait()
-        return pending_result, cleanup_result, parts_closed
-    try:
-        await recompute_derived_facts(
-            graph_store,
-            derived_facts,
-            activation_id=activation_id_for_job(job_id) if change is not None else None,
-        )
-    except Exception:
-        stop_renewal.set()
-        await renewal_stopped.wait()
-        _ABANDONED_LEASE_TOKENS.setdefault(graph_store, set()).add(str(token))
-        logger.exception(
-            "Derived facts rebuild failed after Cutover Job %s committed; "
-            "the ingestion succeeded and recovery will retry the rebuild.",
-            job_id,
-        )
         return pending_result, cleanup_result, parts_closed
     stop_renewal.set()
     await renewal_stopped.wait()
