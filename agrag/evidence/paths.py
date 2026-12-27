@@ -407,14 +407,23 @@ async def _show(
             names.append(f"{name} [{handle}]" if name else handle)
         lines = [f"Chain {number}. Through: {'; '.join(names)}"]
         status = ItemStatus.OK
+        documents: dict[str, None] = {}
         for step, (near, far) in enumerate(pairwise(chain), start=1):
             for relation_id in search.before[far][near]:
                 key = (HandleKind.RELATIONSHIP, relation_id)
                 row = row_block(view, *key, loaded.get(key))
                 if row.status is not ItemStatus.OK:
                     status = ItemStatus.PARTIAL
+                documents.update(dict.fromkeys(row.documents))
                 lines.append(f"Step {step}: {row.text}")
-        blocks.append(Block(f"chain {number}", status, "\n".join(lines)))
+        blocks.append(
+            Block(
+                f"chain {number}",
+                status,
+                "\n".join(lines),
+                documents=tuple(documents),
+            )
+        )
     steps = counted(search.steps[search.end], "step")
     return deliver(
         view,

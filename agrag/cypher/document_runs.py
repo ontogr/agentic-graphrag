@@ -147,6 +147,22 @@ def set_unit_query() -> str:
     )
 
 
+def unfinished_run_keys_query() -> str:
+    """Build Cypher listing the keys among some documents whose run is unfinished.
+
+    Documents without a run match nothing.
+
+    Returns:
+        Cypher with ``document_keys`` and ``complete`` parameters. Returns
+        ``document_key`` ordered by key.
+    """
+    return (
+        f"MATCH (r:{DOCUMENT_RUN_LABEL}) "
+        "WHERE r.document_key IN $document_keys AND r.state <> $complete "
+        "RETURN r.document_key AS document_key ORDER BY r.document_key"
+    )
+
+
 def runs_in_state_query() -> str:
     """Build Cypher listing the document keys of runs in one state.
 

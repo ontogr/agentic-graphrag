@@ -17,6 +17,8 @@ The rows of one kind of record that a search found.
 - [**total**](#agrag-common-data_models-record_view-RecordGroup-total) (<code>int</code>) – For entities, relationships and claims, all that were ranked. For
   passages, the rows that this page of the passage search returned, because
   the search does not count all matches.
+- [**unavailable**](#agrag-common-data_models-record_view-RecordGroup-unavailable) (<code>str | None</code>) – The message of the embedder when it could not answer this
+  search, or None.
 
 ## `coverage` \{#agrag-common-data_models-record_view-RecordGroup-coverage}
 
@@ -58,6 +60,12 @@ text: str
 
 ```python
 total: int
+```
+
+## `unavailable` \{#agrag-common-data_models-record_view-RecordGroup-unavailable}
+
+```python
+unavailable: str | None = None
 ```
 
 ## `view_id` \{#agrag-common-data_models-record_view-RecordGroup-view_id}

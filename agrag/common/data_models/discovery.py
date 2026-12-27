@@ -176,6 +176,7 @@ class RankedList(BaseModel, Generic[RecordT]):
         next_cursor: Continues this list after its last hit, or None when no match
             follows.
         detail: What went wrong, or None.
+        unavailable: The message of the embedder when it could not answer, or None.
     """
 
     view: str
@@ -186,6 +187,7 @@ class RankedList(BaseModel, Generic[RecordT]):
     hits: list[DiscoveryHit[RecordT]] = Field(default_factory=list)
     next_cursor: str | None = None
     detail: str | None = None
+    unavailable: str | None = None
 
 
 class RouteResult(BaseModel, Generic[RecordT]):

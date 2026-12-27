@@ -68,6 +68,14 @@ MATCH (:_Node {name: 'Ana'})-[r:TRUSTS]->(:_Node {name: 'Fay'})
 DELETE r
 """
 
+_NAMED_DOCUMENT = re.compile(r"\bD[1-9][0-9]{0,8}[a-z]{0,8}\b")
+
+
+def _named_documents(view: EvidenceView, text: str) -> set[str]:
+    """Return the keys of the documents that a text names by handle."""
+    handles = _NAMED_DOCUMENT.findall(text)
+    return {address.id for handle in handles if (address := view.address(handle))}
+
 
 class TestPaths:
     """Every shortest chain is found, and nothing that is no stated relation."""
@@ -135,6 +143,9 @@ class TestPaths:
         assert page.text == whole.text
         assert len(pages) > 1
         assert [item for part in pages for item in part.items] == whole.items
+        for part in [whole, *pages]:
+            listed = {key for item in part.items for key in item.documents}
+            assert _named_documents(view, part.text) <= listed
 
     async def test_a_visible_change_while_paused_ends_the_search(
         self,

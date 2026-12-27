@@ -199,8 +199,16 @@ async def list_connections(
             continue
         kind, record_id = origin.rows[row]
         if kind is HandleKind.SPAN:
-            [text] = record_rows(view, [origin.sources[record_id]])
-            blocks.append(Block(text.split(",")[0], ItemStatus.OK, text))
+            source = origin.sources[record_id]
+            [text] = record_rows(view, [source])
+            blocks.append(
+                Block(
+                    text.split(",")[0],
+                    ItemStatus.OK,
+                    text,
+                    documents=row_documents(view, source),
+                )
+            )
         else:
             note = origin.notes.get((kind, record_id), "")
             blocks.append(

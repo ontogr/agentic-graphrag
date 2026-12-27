@@ -104,6 +104,21 @@ Update MCP client calls, tool allowlists and workflow prompts to use the `agrag_
 
 The [tools reference](../reference/tools.mdx) lists every tool and argument.
 
+### Replace the removed tools
+
+These 0.0.9 tools are gone. Call the replacement in the second column.
+
+| 0.0.9 tool | Now |
+| --- | --- |
+| `search_evidence`, `entity_search` | `agrag_search`, with `target` set to the kind of record you want. |
+| `fetch_evidence` | `agrag_open` with the ids of the records or original text. |
+| `navigate_document_tree` | `agrag_open` with `scope` set to `previous` or `next` for a passage, or `agrag_list_neighbors` for its links. |
+| `explore_relationships` | `agrag_list_neighbors` with `kind` set to `relationships`, or `agrag_find_path` for the chains between two entities. |
+| `check_citations` | No tool. The server checks the cited sources when a decision is recorded. |
+| `allow_match` | `agrag_lift_keep_apart`. |
+| `apply_schema_patch` | `agrag_apply_schema_additions` for additions, or `agrag_replace_schema` for changes that remove or tighten. |
+| `list_candidates`, `get_candidate_patch`, `review_candidates`, `convert_candidates`, `prune_candidates` | No tool in this version. Resolution candidates are not exposed through MCP. |
+
 ### Expect the default schema on the first add
 
 `agrag_add_document` and `agrag_add_file` no longer refuse a graph with no stored schema. The first add publishes the `default` schema, then writes the document. The job result names the schema it used in `schema` and `version`.

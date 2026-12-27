@@ -34,6 +34,15 @@ async def _search(view: EvidenceView, *args: Any, **kwargs: Any) -> list[RecordG
     )
 
 
+_NAMED_DOCUMENT = re.compile(r"\bD[1-9][0-9]{0,8}[a-z]{0,8}\b")
+
+
+def _named_documents(view: EvidenceView, text: str) -> set[str]:
+    """Return the keys of the documents that a text names by handle."""
+    handles = _NAMED_DOCUMENT.findall(text)
+    return {address.id for handle in handles if (address := view.address(handle))}
+
+
 class TestGroupedSearch:
     """The groups are complete, and one document can be searched alone."""
 
@@ -57,6 +66,10 @@ class TestGroupedSearch:
                 cursor = more.next_cursor
             assert len(read) > 1
             assert read == every.items
+
+        for group in await _search(view, _QUESTION, rows=100, max_bytes=1200):
+            listed = {key for item in group.items for key in item.documents}
+            assert _named_documents(view, group.text) <= listed
 
     async def test_one_document_is_searched_alone_under_the_same_ids(
         self, mill: tuple[GraphStore, Graph]

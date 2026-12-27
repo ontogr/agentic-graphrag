@@ -17,6 +17,7 @@ from agrag.evidence.claims import (
 from agrag.graphdb.base import GraphStore
 from tests.integration._backend import isolated_test_store
 from tests.integration._fake_vector_store import FakeVectorStore
+from tests.integration.retrieval.evidence._corpus import make_document
 from tests.integration.retrieval.evidence._scripted import (
     DOCUMENTS,
     FULL_SCOPE,
@@ -56,18 +57,27 @@ class TestClaimReads:
 
 
 async def test_replaced_then_restored_text_shows_only_the_current_claims() -> None:
-    """Going A to B and back to A shows the claims of A exactly as before."""
+    """Re-saving, then going A to B and back to A, keeps the claims of A as before."""
     vectors = FakeVectorStore(collection_prefix=uuid4().hex[:8])
     async with isolated_test_store() as (real, _):
         graph = await open_mill(real, vector_store=vectors)
         every = await resolve_document_scope(real, FULL_SCOPE)
         before = await _stored(real, vectors, every)
 
+        await graph.update(NOTES, text=DOCUMENTS[NOTES].text)
+        resaved = await _stored(real, vectors, every)
+        edges, passages = await _open_part_edges(real)
+
         await graph.update(NOTES, text="Ren Hale trusts Ada Brook.")
         during = await _stored(real, vectors, every)
         await graph.update(NOTES, text=DOCUMENTS[NOTES].text)
         after = await _stored(real, vectors, every)
+        after_edges, after_passages = await _open_part_edges(real)
 
+        assert _contents(resaved.claims) == _contents(before.claims)
+        assert resaved.nodes == before.nodes
+        assert resaved.vector_ids == before.vector_ids
+        assert edges == passages
         assert [claim.document_key for claim in during.claims] == [LEDGER]
         assert during.nodes == 1
         assert during.vector_ids == sorted(claim.claim_id for claim in during.claims)
@@ -75,6 +85,24 @@ async def test_replaced_then_restored_text_shows_only_the_current_claims() -> No
         assert after.nodes == len(after.claims) == 2
         assert after.vector_ids == sorted(claim.claim_id for claim in after.claims)
         assert after.relations == before.relations
+        assert after_edges == after_passages
+
+        await graph.delete_document(NOTES)
+        removed = await _stored(real, vectors, every)
+        assert [claim.document_key for claim in removed.claims] == [LEDGER]
+        assert removed.vector_ids == sorted(claim.claim_id for claim in removed.claims)
+
+        await graph.add(documents=[make_document(NOTES, DOCUMENTS[NOTES].text)])
+        readded = await _stored(real, vectors, every)
+        readded_edges, readded_passages = await _open_part_edges(real)
+
+        assert _contents(readded.claims) == _contents(before.claims)
+        assert readded.nodes == len(readded.claims) == 2
+        assert readded.vector_ids == sorted(
+            str(claim.claim_id) for claim in readded.claims
+        )
+        assert readded.relations == before.relations
+        assert readded_edges == readded_passages
 
 
 @dataclass(frozen=True)
@@ -107,6 +135,16 @@ async def _stored(
     )
 
 
+async def _open_part_edges(store: GraphStore) -> tuple[int, int]:
+    """Return the open document edges and the distinct passages they reach."""
+    [counted] = await store.execute_read(
+        "MATCH (:Document)-[r:HAS_PART]->(c) WHERE r.invalid_at IS NULL "
+        "RETURN count(r) AS edges, count(DISTINCT c) AS passages",
+        {},
+    )
+    return counted["edges"], counted["passages"]
+
+
 def _contents(claims: list[ClaimRecord]) -> list[dict[str, object]]:
     """Return the content of each claim in document and text order."""
     contents = [_content(claim) for claim in claims]
@@ -119,8 +157,8 @@ def _content(claim: ClaimRecord) -> dict[str, object]:
     """Return a claim without the ids that a re-extraction may regenerate.
 
     Participants are sorted by name, since their order follows the regenerated ids.
-    The version id is left out too: the add path and the update path stamp
-    different version ids on the same text, and the passage id is compared instead.
+    The version id is left out too. The add path stores the text without sections
+    and the update path adds them, so the same text gets different version ids.
     """
     dumped = claim.model_dump(
         exclude={"claim_id", "entity_ids", "holder_id", "version_id"}

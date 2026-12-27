@@ -69,10 +69,11 @@ def record_rows(
 
 
 def row_documents(view: EvidenceView, record: Record) -> tuple[str, ...]:
-    """Return the documents that the row of a record shows without a document handle.
+    """Return the documents that the row of a record shows.
 
-    Only an entity row names its passages by no handle, so every document behind
-    its support counts. An entity with no visible support can still have a row,
+    A row names a document by a handle that can come after the cut of a piece. The
+    reply lists these keys on the item, so the document is remembered even when its
+    handle is not delivered. An entity with no visible support can still have a row,
     when its only passages are superseded. Such a row names no document, so every
     document of the view counts.
 
@@ -81,13 +82,20 @@ def row_documents(view: EvidenceView, record: Record) -> tuple[str, ...]:
         record: The record that the row shows.
 
     Returns:
-        The document keys, in the order of the support. Empty for other records.
+        The document keys, in the order of the support or of the row. Empty for a
+        document, whose row starts with its own handle.
     """
-    if not isinstance(record, DiscoveredEntity):
-        return ()
-    if not record.support:
-        return tuple(view.documents)
-    return tuple(dict.fromkeys(item.document_key for item in record.support))
+    match record:
+        case DiscoveredEntity() if not record.support:
+            return tuple(view.documents)
+        case DiscoveredEntity() | DiscoveredRelation():
+            return tuple(dict.fromkeys(item.document_key for item in record.support))
+        case ClaimRecord():
+            return (record.document_key,)
+        case EvidenceSearchHit() | FetchOutcome() | SourceRef():
+            return (record.document_key,) if record.document_key else ()
+        case _:
+            return ()
 
 
 def _row(view: EvidenceView, record: Record, query: str) -> str:

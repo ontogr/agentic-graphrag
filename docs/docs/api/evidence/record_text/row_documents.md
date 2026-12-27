@@ -9,10 +9,11 @@ sidebar_label: row_documents
 row_documents(view:EvidenceView, record:Record) -> tuple[str, ...]
 ```
 
-Return the documents that the row of a record shows without a document handle.
+Return the documents that the row of a record shows.
 
-Only an entity row names its passages by no handle, so every document behind
-its support counts. An entity with no visible support can still have a row,
+A row names a document by a handle that can come after the cut of a piece. The
+reply lists these keys on the item, so the document is remembered even when its
+handle is not delivered. An entity with no visible support can still have a row,
 when its only passages are superseded. Such a row names no document, so every
 document of the view counts.
 
@@ -23,4 +24,5 @@ document of the view counts.
 
 **Returns:**
 
-- <code>tuple\[str, ...\]</code> – The document keys, in the order of the support. Empty for other records.
+- <code>str</code> – The document keys, in the order of the support or of the row. Empty for a
+- <code>...</code> – document, whose row starts with its own handle.

@@ -510,7 +510,10 @@ async def mcp() -> dict[str, Any]:
         opened_text = " ".join(
             block.text for block in opened.content if isinstance(block, TextContent)
         )
-        _require("Not opened" not in opened_text, "MCP did not open the evidence")
+        _require(
+            search.hits[0].text in opened_text,
+            "MCP did not return the text of the evidence",
+        )
         task = await session.call_tool(
             "agrag_create_task",
             {
