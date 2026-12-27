@@ -428,6 +428,8 @@ class TestExternalPlacementE2E:
             repaired = await graph.repair_vectors()
             assert repaired.kinds[VectorKind.CHUNK].upserted > 0
             assert repaired.kinds[VectorKind.CHUNK].failures == []
+            assert set(repaired.kinds) == set(VectorKind)
+            assert repaired.kinds[VectorKind.RELATION].failures == []
             restored = await search_evidence(
                 store,
                 embedder,

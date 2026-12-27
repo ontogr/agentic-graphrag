@@ -26,13 +26,22 @@ from agrag.evidence import discover
 from agrag.graphdb.base import GraphStore
 from tests.integration._backend import isolated_test_store
 from tests.integration._fake_vector_store import FakeVectorStore
-from tests.integration._matching import configure_server_model, join_first_two
+from tests.integration._matching import (
+    configure_server_model,
+    join_first_two,
+    join_marked,
+)
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 from tests.integration.retrieval.evidence._scripted import (
+    DOCUMENTS,
+    FULL_SCOPE,
     IRA_TRUSTS,
     LATER,
+    LEDGER,
     NEIGHBOURS,
+    NOTES,
     OPEN_SCOPE,
+    SHORT_NAME,
     Facts,
     open_mill,
 )
@@ -55,6 +64,16 @@ async def _search(store: GraphStore) -> tuple[DiscoveryResult, list[str]]:
         store, embedder, _QUESTION, scope=_ALL_DOCUMENTS, routes=_GRAPH_ROUTES
     )
     return result, embedder.texts
+
+
+async def _stored_texts(vector_store: FakeVectorStore) -> list[str]:
+    """Return the text of every record that the external store holds."""
+    texts: list[str] = []
+    for kind in VectorKind:
+        ids = await vector_store.list_ids(kind)
+        records = await vector_store.fetch(kind, ids)
+        texts.extend(record.text for record in records.values())
+    return texts
 
 
 class _RecordingEmbedder(BagOfWordsEmbedder):
@@ -101,35 +120,118 @@ async def stored_mill() -> AsyncGenerator[tuple[GraphStore, _ReadFailingStore], 
 class TestStoredVectors:
     """Graph searches answer from the external store as they do when embedding live."""
 
-    async def test_entity_and_claim_texts_are_not_embedded(
+    async def test_only_the_question_is_embedded(
         self, stored_mill: tuple[GraphStore, _ReadFailingStore]
     ) -> None:
-        """Only the question and the relation texts reach the embedder."""
+        """Entity, claim and relation vectors come from the store."""
         store, vector_store = stored_mill
         live = _RecordingEmbedder()
         expected = await discover(
-            store, live, _QUESTION, scope=OPEN_SCOPE, routes=_GRAPH_ROUTES
+            store, live, _QUESTION, scope=FULL_SCOPE, routes=_GRAPH_ROUTES
         )
         stored = _RecordingEmbedder()
         found = await discover(
             store,
             stored,
             _QUESTION,
-            scope=OPEN_SCOPE,
+            scope=FULL_SCOPE,
             routes=_GRAPH_ROUTES,
             vector_store=vector_store,
         )
 
-        assert expected.entities and expected.claims
-        meaning = [
-            item
-            for item in [*expected.entities.lists, *expected.claims.lists]
-            if item.method == "semantic"
-        ]
-        owned = {hit.matched_text for item in meaning for hit in item.hits}
-        assert owned and owned <= set(live.texts)
-        assert set(stored.texts) == set(live.texts) - owned
+        assert expected.entities and expected.claims and expected.relations
+        assert set(live.texts) > {_QUESTION}
+        assert set(stored.texts) == {_QUESTION}
         assert found == expected
+
+    async def test_every_relation_of_separate_adds_has_its_texts_stored(
+        self,
+    ) -> None:
+        """Every relation of two separate adds has its texts stored."""
+        vector_store = _ReadFailingStore(collection_prefix=uuid4().hex[:8])
+        try:
+            async with isolated_test_store() as (store, _):
+                await open_mill(
+                    store,
+                    vector_store=vector_store,
+                    embedder=_ExactRecordingEmbedder(),
+                    documents={NOTES: DOCUMENTS[NOTES]},
+                )
+                await open_mill(
+                    store,
+                    vector_store=vector_store,
+                    embedder=_ExactRecordingEmbedder(),
+                    documents={LEDGER: DOCUMENTS[LEDGER]},
+                )
+                stored = _RecordingEmbedder()
+                await discover(
+                    store,
+                    stored,
+                    _QUESTION,
+                    scope=FULL_SCOPE,
+                    routes=_GRAPH_ROUTES,
+                    vector_store=vector_store,
+                )
+        finally:
+            await vector_store.close()
+
+        assert set(stored.texts) == {_QUESTION}
+
+    async def test_unreadable_store_fails_the_relation_lists_by_meaning(
+        self, stored_mill: tuple[GraphStore, _ReadFailingStore]
+    ) -> None:
+        """The relation lists by meaning fail; the lists by words answer."""
+        store, vector_store = stored_mill
+        vector_store.down = VectorKind.RELATION
+        result = await discover(
+            store,
+            _RecordingEmbedder(),
+            _QUESTION,
+            scope=OPEN_SCOPE,
+            routes=[DiscoveryRoute.RELATIONS],
+            vector_store=vector_store,
+        )
+
+        assert result.relations
+        lists = {(item.view, item.method): item for item in result.relations.lists}
+        for view in ("endpoints", "typed endpoints", "ontology meaning", "quote"):
+            assert lists[view, "semantic"].status is DiscoveryStatus.FAILED
+        assert lists["endpoints", "lexical"].hits
+
+    @pytest.mark.parametrize("embedder_fails", [False, True])
+    async def test_purge_leaves_no_text_of_the_document_in_the_store(
+        self, monkeypatch: pytest.MonkeyPatch, embedder_fails: bool
+    ) -> None:
+        """A purged name leaves the store, also when the embedder fails in the purge."""
+        async with isolated_test_store() as (store, _):
+            vector_store = _ReadFailingStore(collection_prefix=uuid4().hex[:8])
+            try:
+                graph = await open_mill(
+                    store,
+                    vector_store=vector_store,
+                    embedder=_ExactRecordingEmbedder(),
+                    documents=DOCUMENTS | SHORT_NAME,
+                )
+                configure_server_model(monkeypatch, join_marked("Brook"))
+                await graph.consolidate(apply=True)
+                assert any(match.active for match in await graph.list_matches())
+                await graph.close()
+
+                purger = (
+                    _RelationTextsFail()
+                    if embedder_fails
+                    else _ExactRecordingEmbedder()
+                )
+                graph = await open_mill(
+                    store, vector_store=vector_store, embedder=purger, documents={}
+                )
+                await graph.purge_document(NOTES)
+                texts = await _stored_texts(vector_store)
+            finally:
+                await vector_store.close()
+
+        assert not any("Ada Brook" in text for text in texts)
+        assert any("A. Brook" in text for text in texts)
 
     @pytest.mark.parametrize(
         ("down", "failed", "answering"),

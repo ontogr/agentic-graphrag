@@ -18,7 +18,11 @@ from agrag.common.data_models.vector_record import (
 )
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
-from agrag.ingestion._relation_vectors import refresh_relation_vectors
+from agrag.ingestion._relation_vectors import (
+    delete_unlisted_relation_texts,
+    mark_relation_texts_outdated,
+    refresh_relation_vectors,
+)
 from agrag.ingestion._resolution_maintenance import advance_matching
 from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
 from agrag.ingestion.resolved_entities import (
@@ -57,10 +61,13 @@ async def finish_job(
     records, and then asks the match questions that the created and
     affected entities make possible (see ``advance_matching``). Pruned
     entities are gone before the candidate search, so they cannot take
-    candidate slots from live ones. Last, it stores the texts of the
-    relationships that need them (see ``refresh_relation_vectors``). The
-    live calls and crash recovery both run it, with the lists the job
-    recorded. Running it again changes nothing.
+    candidate slots from live ones. Then it stores the texts of the
+    relationships that need them (see ``refresh_relation_vectors``), and
+    deletes the external relation texts that the job captured and no
+    relationship lists now. When the refresh failed, those texts are marked
+    out of date first, so their vectors are removed although the embedder is
+    down. The live calls and crash recovery both run it, with the lists the
+    job recorded. Running it again changes nothing.
 
     Args:
         affected_entity_ids: Entities that may have lost their last
@@ -98,7 +105,8 @@ async def finish_job(
     if vector_sync is not None:
         deletes: dict[VectorKind, list[UUID]] = {}
         for target in vector_work.deletes:
-            deletes.setdefault(target.kind, []).append(target.id)
+            if target.kind is not VectorKind.RELATION:
+                deletes.setdefault(target.kind, []).append(target.id)
         if affected_entity_ids:
             deletes.setdefault(VectorKind.ENTITY, []).extend(affected_entity_ids)
         for kind, ids in deletes.items():
@@ -128,7 +136,7 @@ async def finish_job(
             llm_enabled=llm_enabled,
         )
     )
-    await refresh_relation_vectors(
+    refreshed = await refresh_relation_vectors(
         graph_store,
         embedder,
         schema,
@@ -140,6 +148,28 @@ async def finish_job(
             *pruned.seed_ids,
         ],
     )
+    relation_texts = [
+        target.id
+        for target in vector_work.deletes
+        if target.kind is VectorKind.RELATION
+    ]
+    if vector_store is not None and relation_texts:
+        try:
+            if not refreshed:
+                await mark_relation_texts_outdated(graph_store, relation_texts)
+            await delete_unlisted_relation_texts(
+                graph_store, vector_store, relation_texts
+            )
+        except Exception as exc:  # noqa: BLE001
+            failures.append(
+                _vector_failure(
+                    exc,
+                    [
+                        VectorTarget(kind=VectorKind.RELATION, id=text_id)
+                        for text_id in relation_texts
+                    ],
+                )
+            )
     return failures
 
 

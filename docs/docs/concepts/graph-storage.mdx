@@ -10,7 +10,7 @@ Relate is the default graph store for Python and MCP. It runs inside the applica
 
 ## Vector placement
 
-One placement covers chunk, claim, entity, and community vectors. `Graph.open` records the store, collection prefix, embedding dimensions, and distance metric in the graph and rejects a different placement on reopening. With external placement, graph nodes have no embedding property and the graph has no vector indexes. The graph still holds source data and full-text indexes. Searches join external ids back to graph nodes to enforce visibility and scope.
+One placement covers the five kinds of vectors: chunks, claims, entities, communities, and relationship texts. `Graph.open` records the store, collection prefix, embedding dimensions, and distance metric in the graph and rejects a different placement on reopening. With external placement, graph nodes and relationships hold no vectors, and the graph has no vector indexes. The graph still holds source data and full-text indexes. Searches join external ids back to graph nodes to enforce visibility and scope.
 
 Placement stays fixed for a graph. Changing stores means re-ingesting into a separate graph. [Choose where vectors live](../guides/choose-where-vectors-live.mdx) to configure Qdrant, Milvus, or Weaviate and repair missing vectors after a failed write.
 
@@ -39,8 +39,8 @@ Keeping both in the selected graph store means graph records and vectors share o
 
 ## How it works
 
-1. Write. `Graph.add` writes documents with their sections, tables and figures, chunks, entities, and relations to the selected graph store. It writes embeddings onto graph nodes for graph-native placement, or to the configured external vector store (Qdrant, Milvus, or Weaviate) for external placement.
-2. Search. Graph-native placement uses the graph store's full-text and vector indexes. External placement searches the vector store and joins its hits back to graph nodes. Hybrid search there combines semantic and lexical (BM25) rankings inside that store.
+1. Write. `Graph.add` writes documents with their sections, tables and figures, chunks, entities, and relations to the selected graph store. It writes embeddings onto graph nodes and relationships for graph-native placement, or to the configured external vector store (Qdrant, Milvus, or Weaviate) for external placement.
+2. Search. Graph-native placement uses the graph store's full-text and vector indexes. External placement searches the vector store and joins its hits back to graph nodes. Hybrid search there combines semantic and lexical (BM25) rankings inside that store. Graph search reads the stored entity, claim, and relationship vectors from the same place in both placements, and it embeds only the texts that have none.
 3. Read. Search reads the full items back from the store.
 
 ## The store

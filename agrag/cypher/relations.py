@@ -240,7 +240,8 @@ def set_relation_texts_query() -> str:
         Parameterized Cypher expecting ``$relation_texts``, a list of maps with
         ``source_id``, ``relation_id``, ``quotes``, ``before`` (the first word of
         each stored entry) and ``texts``. Writes nothing for a row whose
-        relationship no longer has those quotes and entries.
+        relationship no longer has those quotes and entries. Returns the
+        ``relation_id`` of each row that was written.
     """
     return (
         "UNWIND $relation_texts AS row "
@@ -249,7 +250,31 @@ def set_relation_texts_query() -> str:
         "WHERE coalesce(relation.quotes, []) = row.quotes "
         f"AND [entry IN coalesce(relation.{TEXTS_PROPERTY}, []) | "
         "split(entry, ' ')[0]] = row.before "
-        f"SET relation.{TEXTS_PROPERTY} = row.texts"
+        f"SET relation.{TEXTS_PROPERTY} = row.texts "
+        "RETURN row.relation_id AS relation_id"
+    )
+
+
+def mark_relation_texts_outdated_query() -> str:
+    """Build Cypher that marks every stored text of some relations out of date.
+
+    A relation is marked when one of its listed texts is in ``$text_ids``. Each entry
+    of that relation then keeps only its id behind the out-of-date mark, so no search
+    reads its vector and the next refresh makes it again.
+
+    Returns:
+        Parameterized Cypher expecting ``$text_ids``, a list of text id strings.
+    """
+    return (
+        f"MATCH (:{NODE_IDENTITY_LABEL})-[relation]->() "
+        f"WHERE relation.{TEXTS_PROPERTY} IS NOT NULL "
+        f"AND any(entry IN relation.{TEXTS_PROPERTY} "
+        f"WHERE NOT entry STARTS WITH '{OUT_OF_DATE_MARK}' "
+        "AND split(entry, ' ')[0] IN $text_ids) "
+        f"SET relation.{TEXTS_PROPERTY} = "
+        f"[entry IN relation.{TEXTS_PROPERTY} | "
+        f"CASE WHEN entry STARTS WITH '{OUT_OF_DATE_MARK}' THEN entry "
+        f"ELSE '{OUT_OF_DATE_MARK}' + split(entry, ' ')[0] END]"
     )
 
 

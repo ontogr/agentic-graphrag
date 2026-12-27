@@ -4,7 +4,11 @@ from typing import Literal
 
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
-from agrag.common.data_models.relation import QUOTES_PROPERTY, TEXTS_PROPERTY
+from agrag.common.data_models.relation import (
+    OUT_OF_DATE_MARK,
+    QUOTES_PROPERTY,
+    TEXTS_PROPERTY,
+)
 from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
@@ -197,4 +201,52 @@ def relations_needing_texts_query() -> str:
         "RETURN DISTINCT relation.id AS relation_id, "
         f"coalesce(relation.{QUOTES_PROPERTY}, []) AS quotes, "
         f"relation.{TEXTS_PROPERTY} AS texts"
+    )
+
+
+def relation_texts_of_members_query() -> str:
+    """Build the query that returns the stored texts of relations at some entities.
+
+    Returns:
+        Parameterized Cypher expecting ``$member_ids``, a list of entity id strings.
+        Each row holds ``texts``, the entries of one relation that has an end at one
+        of them. A relation appears once.
+    """
+    return (
+        "UNWIND $member_ids AS member_id "
+        f"MATCH (:{NODE_IDENTITY_LABEL} {{id: member_id}})-[relation]-() "
+        f"WHERE relation.{TEXTS_PROPERTY} IS NOT NULL "
+        f"RETURN DISTINCT relation.{TEXTS_PROPERTY} AS texts"
+    )
+
+
+def listed_relation_texts_query() -> str:
+    """Build the query that returns the relations that list some texts as current.
+
+    Returns:
+        Parameterized Cypher expecting ``$ids``, a list of text id strings. Each row
+        holds ``texts``, the entries of one relation that lists one of them without
+        the out-of-date mark.
+    """
+    return (
+        f"MATCH (:{NODE_IDENTITY_LABEL})-[relation]->() "
+        f"WHERE relation.{TEXTS_PROPERTY} IS NOT NULL "
+        f"AND any(entry IN relation.{TEXTS_PROPERTY} "
+        f"WHERE NOT entry STARTS WITH '{OUT_OF_DATE_MARK}' "
+        "AND split(entry, ' ')[0] IN $ids) "
+        f"RETURN relation.{TEXTS_PROPERTY} AS texts"
+    )
+
+
+def all_relation_texts_query() -> str:
+    """Build the query that returns the stored texts of every relation.
+
+    Returns:
+        Cypher with no parameters. Each row holds ``texts``, the entries of one
+        relation that stores any.
+    """
+    return (
+        f"MATCH (:{NODE_IDENTITY_LABEL})-[relation]->() "
+        f"WHERE relation.{TEXTS_PROPERTY} IS NOT NULL "
+        f"RETURN relation.{TEXTS_PROPERTY} AS texts"
     )

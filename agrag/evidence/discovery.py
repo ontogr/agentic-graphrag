@@ -142,6 +142,7 @@ _RELATION_VIEWS = ("endpoints", "typed endpoints", "ontology meaning", "quote")
 # The external collection of the records whose texts a list compares by meaning.
 _STORED_KIND: dict[DiscoveryRoute, VectorKind] = {
     DiscoveryRoute.ENTITIES: VectorKind.ENTITY,
+    DiscoveryRoute.RELATIONS: VectorKind.RELATION,
     DiscoveryRoute.CLAIMS: VectorKind.CLAIM,
 }
 
@@ -234,11 +235,11 @@ async def discover(
     supporting quote. Claims are ranked by words and by meaning over their text.
     Passages come from ``search_evidence`` as it is.
 
-    A stored vector is used only for the text the search needs. Entity and claim
-    vectors come from ``vector_store`` when one is given. Relation texts come from
-    the graph when no ``vector_store`` is given. The embedder makes every other text,
-    so with ``vector_store`` pass a caching embedder that holds about four texts for
-    each relation in scope, and more for a symmetric one.
+    A stored vector is used only for the text the search needs. Entity, claim and
+    relation vectors come from ``vector_store`` when one is given, and from the graph
+    otherwise. The embedder makes every other text, so pass a caching embedder that
+    holds the texts of the scope, about four for each relation and more for a
+    symmetric one.
 
     Args:
         store: The graph store to read.
@@ -254,7 +255,8 @@ async def discover(
             question and scope. Only that list is read on, with any limit. A cursor
             of the passage result belongs to ``search_evidence``.
         vector_store: Optional external vector store. It holds the vectors of the
-            entities and claims, and the passage search reads its chunks.
+            entities, claims and relation texts, and the passage search reads its
+            chunks.
         reranker: Optional reranker of the passage search.
         settings: Settings of the passage search.
         timeout: Timeout in seconds for each store read.
@@ -737,8 +739,8 @@ async def _relations(
 ) -> tuple[int, dict[str, list[_Entry[DiscoveredRelation]]]]:
     """Return every stated relation in scope, once for each view.
 
-    A text that the graph stores for its relation carries that vector, so the
-    lists by meaning do not embed it again.
+    A text that already has a vector in the graph or the external store carries that
+    vector, so the lists by meaning do not embed it again.
     """
     schema = await require_stored_schema(call.store, timeout=call.timeout)
     relations = await read_relations(call.store, resolved, schema, call.timeout)
@@ -777,9 +779,10 @@ async def _relations(
 async def _stored_relation_texts(
     call: _Call, relation_ids: Collection[str]
 ) -> dict[str, dict[UUID, list[float]]]:
-    """Return the stored vectors of the relation texts, by relation id.
+    """Return the vectors that the graph stores for the relation texts, by relation id.
 
-    An external store holds no relation texts, so nothing is read then.
+    With an external store the vectors are read from it by ``_stored_loader``, so
+    nothing is read from the graph then.
     """
     if call.vector_store is not None or not relation_ids:
         return {}
@@ -1269,9 +1272,9 @@ async def _cosine_scores(
         owners: dict[str, UUID] = {}
         for entry in entries:
             for item in entry.texts:
-                record_id = item.member_id if kind is VectorKind.ENTITY else entry.key
+                record_id = _stored_record_id(kind, entry, item)
                 if not item.vector and record_id is not None:
-                    owners.setdefault(item.text, UUID(str(record_id)))
+                    owners.setdefault(item.text, record_id)
         load = _stored_loader(call.vector_store, kind, owners, call.timeout)
     # The routes share the pending vector of the question, so no store read may be
     # part of the call that makes it.
@@ -1282,6 +1285,15 @@ async def _cosine_scores(
         [cosine(question, item.vector or vectors[item.text]) for item in entry.texts]
         for entry in entries
     ]
+
+
+def _stored_record_id(kind: VectorKind, entry: _Entry[Any], item: _Text) -> UUID | None:
+    """Return the id of the external record that holds the text of an entry."""
+    if kind is VectorKind.ENTITY:
+        return None if item.member_id is None else UUID(item.member_id)
+    if kind is VectorKind.RELATION:
+        return relation_text_id(entry.key, item.text)
+    return UUID(entry.key)
 
 
 def _stored_loader(

@@ -119,7 +119,10 @@ from agrag.ingestion._ingest import (
 from agrag.ingestion._ingest_pipeline import ingest_chunks
 from agrag.ingestion._job_cleanup import finish_job
 from agrag.ingestion._mentions import source_name as build_source_name
-from agrag.ingestion._relation_vectors import refresh_relation_vectors
+from agrag.ingestion._relation_vectors import (
+    refresh_relation_vectors,
+    repair_relation_vectors,
+)
 from agrag.ingestion._resolution_maintenance import (
     advance_matching,
     consolidate,
@@ -2187,11 +2190,11 @@ class Graph:
     async def repair_vectors(
         self, kinds: Sequence[VectorKind] | None = None, *, prune: bool = False
     ) -> VectorRepairResult:
-        """Re-embed missing committed vectors and optionally prune absent nodes.
+        """Re-embed missing committed vectors and optionally prune absent ones.
 
         Args:
-            kinds: Collections to repair. None repairs all four kinds.
-            prune: Delete store ids whose nodes no longer exist in the graph.
+            kinds: Collections to repair. None repairs all five kinds.
+            prune: Delete store ids that no node or relationship lists anymore.
 
         Returns:
             Checked, missing, upserted and pruned counts and failures per kind.
@@ -2199,6 +2202,17 @@ class Graph:
         Raises:
             ValueError: The graph uses graph-native vector indexes.
         """
-        if self._vector_sync is None:
+        if self._vector_sync is None or self._vector_store is None:
             raise ValueError("repair_vectors requires an external vector store")
-        return await self._vector_sync.repair(kinds, prune=prune)
+        selected = list(VectorKind) if kinds is None else list(kinds)
+        node_kinds = [kind for kind in selected if kind is not VectorKind.RELATION]
+        result = await self._vector_sync.repair(node_kinds, prune=prune)
+        if VectorKind.RELATION in selected:
+            result.kinds[VectorKind.RELATION] = await repair_relation_vectors(
+                self._graph_store,
+                self._embedder,
+                self._schema,
+                self._vector_store,
+                prune=prune,
+            )
+        return result

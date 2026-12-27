@@ -90,6 +90,7 @@ These `agrag` names changed with no alias. The [API reference](../api/index.md) 
 - `Graph` arguments: `source=` is now `sources=`, `after=` is now `after_key=`, `expect_absent=` is now `require_no_stored_schema=`, and `expect_fingerprint=` is now `expected_fingerprint=`.
 - `TaskStatus` and `DecisionStatus` are now `TaskState` and `DecisionState`, and their `status` fields are now `state`.
 - `Chunk.document_id` is now `Chunk.document_node_id`.
+- A custom `VectorStore` subclass must implement the new `fetch(kind, ids)` method, which returns the stored records for the ids and omits the ids that are not stored.
 
 ## Update MCP clients
 

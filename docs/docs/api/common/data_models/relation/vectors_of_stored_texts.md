@@ -17,5 +17,5 @@ Return the vector of each stored text that carries one.
 
 **Returns:**
 
-- <code>dict\[UUID, list\[float\]\]</code> – The vectors by text id. Out-of-date entries, which keep only the id, and
-- <code>dict\[UUID, list\[float\]\]</code> – entries without a vector are left out.
+- <code>dict\[UUID, list\[float\]\]</code> – The vectors by text id. Entries that keep only the id, out-of-date or not,
+- <code>dict\[UUID, list\[float\]\]</code> – are left out.

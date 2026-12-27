@@ -146,6 +146,15 @@ DOCUMENTS = {
 }
 
 
+# A person who is named by the short form of a name in NOTES.
+SHORT_NAME = {
+    "mill://short-name": Facts(
+        text="A. Brook trusts Ira Moss.",
+        entities={"A. Brook": "Person", "Ira Moss": "Person"},
+        relations=(("TRUSTS", "A. Brook", "Ira Moss", "A. Brook trusts Ira Moss."),),
+    )
+}
+
 # A boat that has the name of a person, and a claim
 # that cites the words of a relation.
 LATER = {
@@ -209,7 +218,7 @@ class ScriptedExtractor(Extractor):
         """Keep the facts of each document by its node id."""
         self._facts = {
             Document.node_id_for(document_key=key): facts
-            for key, facts in (DOCUMENTS | LATER).items()
+            for key, facts in (DOCUMENTS | LATER | SHORT_NAME).items()
         }
 
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
