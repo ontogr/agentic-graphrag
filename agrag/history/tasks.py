@@ -506,8 +506,9 @@ class ConversationHistory:
                 are not known. The task's list then becomes unknown.
 
         Returns:
-            True when the documents were recorded, False for a missing or
-            hidden task.
+            True when the documents were recorded. False for a missing or hidden
+            task, and when a source no longer exists, so its content must not be
+            delivered.
         """
         if not supports and not read_task_names and not read_documents_unknown:
             return False
@@ -519,7 +520,7 @@ class ConversationHistory:
         await self._ensure_schema()
 
         async def work(tx: GraphStoreTransaction) -> bool:
-            await _add_source_provenance(
+            missing = await _add_source_provenance(
                 tx,
                 project_id=self._project_id,
                 task_name=task_name,
@@ -528,7 +529,7 @@ class ConversationHistory:
                 read_keys=set(),
                 unknown=read_documents_unknown,
             )
-            return True
+            return not missing
 
         return bool(await self._store.run_in_transaction(work))
 

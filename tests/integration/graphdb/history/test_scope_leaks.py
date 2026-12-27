@@ -4,6 +4,8 @@ import asyncio
 
 import pytest
 
+from agrag.agents.middleware import RunState
+from agrag.agents.tools.core import make_core_tools
 from agrag.common.data_models.decision import EventSupportInput
 from agrag.common.data_models.task import (
     EventKind,
@@ -15,10 +17,88 @@ from agrag.decisions import DecisionTraces
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from agrag.history import tasks as tasks_module
+from agrag.history.retention import HistoryRetention
 
 
 class TestScopeLeaks:
     """Narrow scopes never receive content or metadata from hidden tasks."""
+
+    async def test_agent_resume_view_scopes_the_task_to_conflicting_decisions(
+        self, store: GraphStore, project: str, documents
+    ) -> None:
+        """A conflict shown to the agent gives its task the other task's documents."""
+        wide = frozenset({documents.keep, documents.harbor})
+        history = ConversationHistory(
+            store, project_id=project, agent_id="wide", scope=wide
+        )
+        decisions = DecisionTraces(
+            store, project_id=project, agent_id="wide", scope=wide
+        )
+        for task_name, conclusion, keys in (
+            ("source", "Keep it.", [documents.harbor]),
+            ("bound", "Drop it.", []),
+        ):
+            await history.create_task(task_name, "Goal", read_document_keys=keys)
+            await history.record_event(task_name, EventKind.NOTE, payload="note")
+            recorded = await decisions.record_decision(
+                task_name,
+                "log",
+                conclusion,
+                "Rationale",
+                supports=[EventSupportInput(task_name=task_name, sequence=1)],
+            )
+            assert recorded.recorded
+        tools = make_core_tools(
+            run_state=RunState(max_tool_calls=5),
+            task_name="bound",
+            history=history,
+            decisions=decisions,
+        )
+
+        view = await {tool.name: tool for tool in tools}["get_task"].ainvoke({})
+        narrow = ConversationHistory(
+            store,
+            project_id=project,
+            agent_id="narrow",
+            scope=frozenset({documents.keep}),
+        )
+
+        assert "Keep it." in view
+        assert (await narrow.get_task("bound")).found is False
+
+    async def test_agent_does_not_receive_an_event_whose_task_was_deleted(
+        self,
+        store: GraphStore,
+        project: str,
+        documents,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A source deleted between the read and its scope record is withheld."""
+        history = ConversationHistory(store, project_id=project, agent_id="agent")
+        await history.create_task("source", "Goal")
+        await history.record_event("source", EventKind.NOTE, payload="harbor words")
+        await history.create_task("bound", "Goal")
+        fetch = history.fetch_event
+
+        async def fetch_then_delete(task_name: str, sequence: int):
+            lookup = await fetch(task_name, sequence)
+            retention = HistoryRetention(store, project_id=project, agent_id="other")
+            assert (await retention.delete_task(task_name)).recorded
+            return lookup
+
+        monkeypatch.setattr(history, "fetch_event", fetch_then_delete)
+        tools = make_core_tools(
+            run_state=RunState(max_tool_calls=5),
+            task_name="bound",
+            history=history,
+            decisions=DecisionTraces(store, project_id=project, agent_id="agent"),
+        )
+
+        reply = await {tool.name: tool for tool in tools}["fetch_event"].ainvoke(
+            {"task_name": "source", "sequence": 1}
+        )
+
+        assert "harbor words" not in reply
 
     @pytest.mark.parametrize("read", ["list_events", "fetch_event"])
     async def test_private_event_written_after_visibility_check_is_not_returned(

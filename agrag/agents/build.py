@@ -16,7 +16,11 @@ from agrag.agents.model import build_chat_model, build_model_middleware
 from agrag.agents.prompts import AGENT_SYSTEM, TASK_SYSTEM
 from agrag.agents.result import AgentRunResult, AgentTaskRef
 from agrag.agents.settings import AgentLLMSettings, AgentSettings
-from agrag.agents.tools.core import make_core_tools, note_decision_read
+from agrag.agents.tools.core import (
+    make_core_tools,
+    note_conflict_reads,
+    note_decision_read,
+)
 from agrag.agents.tools.reading import make_reading_tools
 from agrag.agents.tracing import require_tracing, run_callbacks
 from agrag.common.data_models.agent_answer import AgentAnswer
@@ -216,6 +220,10 @@ class _TaskAgent:
             await self._decisions.continue_decision_review(limit=20)
             lookup = await self._history.get_task(task_name)
             view = lookup.view
+            if view is not None and not await note_conflict_reads(
+                run_state, self._history, task_name, view
+            ):
+                view = view.model_copy(update={"conflicts": []})
             view_json = view.model_dump_json() if view is not None else "{}"
             # The model receives the view's decisions with the question.
             if view is not None:

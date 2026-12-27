@@ -240,15 +240,18 @@ async def _add_source_provenance(
     read_keys: set[str],
     task_names: Sequence[str] = (),
     unknown: bool = False,
-) -> None:
+) -> bool:
     """Add what a task read, and what its cited work read, to its document list.
 
     Event supports and ``task_names`` name tasks, whose document lists are added
     whole. Decision supports name a decision id, and the decisions that it cites
     are followed. Cited work without a document list, or ``unknown``, makes this
     task's list unknown too.
+
+    Returns:
+        Whether one of the named tasks or decisions no longer exists.
     """
-    cited, _ = await _read_source_keys(
+    cited, missing = await _read_source_keys(
         tx,
         project_id=project_id,
         task_names=[
@@ -262,12 +265,13 @@ async def _add_source_provenance(
     params = {"project_id": project_id, "task_name": task_name}
     if unknown or cited is None:
         await tx.execute_write(forget_task_read_keys_query(), params)
-        return
+        return missing
     keys = read_keys | cited
     if keys:
         await tx.execute_write(
             union_task_read_keys_query(), {**params, "keys": sorted(keys)}
         )
+    return missing
 
 
 class DecisionTraces:

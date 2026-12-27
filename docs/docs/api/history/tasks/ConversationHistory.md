@@ -239,8 +239,9 @@ a document list makes this task's list unknown.
 
 **Returns:**
 
-- <code>bool</code> – True when the documents were recorded, False for a missing or
-- <code>bool</code> – hidden task.
+- <code>bool</code> – True when the documents were recorded. False for a missing or hidden
+- <code>bool</code> – task, and when a source no longer exists, so its content must not be
+- <code>bool</code> – delivered.
 
 ## `set_step` \{#agrag-history-tasks-ConversationHistory-set_step}
 
