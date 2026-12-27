@@ -38,16 +38,16 @@ async def refresh_relation_vectors(
     schema: GraphSchema,
     *,
     vector_store: VectorStore | None,
-    entity_ids: Collection[UUID] | None = None,
+    entity_ids: Collection[UUID] = (),
 ) -> None:
     """Make and store the texts of the relationships that need them.
 
-    A relationship needs texts when it stores none, when one of its entries is out of
-    date, or when one of its ends is in the match group of an entity in
+    A relationship needs texts when it stores none, when one of its entries is marked
+    out of date, or when one of its ends is in the match group of an entity in
     ``entity_ids``. The texts that a relationship needs are compared with the stored
     ones, and a relationship with nothing to change is not written. Each text is
-    embedded once for the call. A quote that changed after the read leaves the
-    relationship out of date, and the next refresh makes its texts again.
+    embedded once for the call. A quote or a mark that was written after the read
+    stays, and the next refresh handles it.
 
     Nothing is stored when ``vector_store`` is given, because the search then embeds
     the relation texts itself. A failure is logged as a warning and not raised, so
@@ -58,9 +58,8 @@ async def refresh_relation_vectors(
         embedder: Embeds the texts that the graph does not store.
         schema: The graph schema. Its relation meanings are part of the texts.
         vector_store: The external vector store of the graph, or None.
-        entity_ids: The entities whose match groups are checked. None checks every
-            relationship of the graph. An empty collection checks only the
-            relationships that need texts.
+        entity_ids: Entities whose match groups are also checked, because a shown
+            name can change without a change to a group.
     """
     if vector_store is not None:
         return
@@ -74,21 +73,16 @@ async def _refresh(
     graph_store: GraphStore,
     embedder: Embedder,
     schema: GraphSchema,
-    entity_ids: Collection[UUID] | None,
+    entity_ids: Collection[UUID],
 ) -> None:
     """Refresh the relationships of the call, batch by batch."""
-    group_ids = (
-        await _group_member_ids(graph_store, entity_ids)
-        if entity_ids is not None
-        else []
-    )
+    group_ids = await _group_member_ids(graph_store, entity_ids)
     candidates = await graph_store.execute_read(
         relations_needing_texts_query(),
         {
             "relation_types": [relation.label for relation in schema.relations],
             "scope_ids": [],
             "all_documents": True,
-            "all_relations": entity_ids is None,
             "group_ids": group_ids,
         },
     )
@@ -131,6 +125,7 @@ async def _refresh(
                 "source_id": item.source.stored_id,
                 "relation_id": item.relation_id,
                 "quotes": state["quotes"],
+                "before": [entry.split(" ")[0] for entry in state["texts"] or []],
                 "texts": [
                     stored_text(
                         text_id,

@@ -78,6 +78,7 @@ from agrag.cypher.client_work import (
 from agrag.cypher.documents import document_list_query
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
+from agrag.cypher.relations import mark_relation_texts_query
 from agrag.cypher.stored_schema import (
     STORED_SCHEMA_LABEL,
     add_parent_label_query,
@@ -888,6 +889,11 @@ class Graph:
                     record_placement_if_missing=True,
                 )
                 await _await_indexes_online(graph_store)
+                if schema_changed:
+                    # The texts hold what the schema says, so they are checked again.
+                    await graph_store.execute_write(
+                        mark_relation_texts_query(of_members=False), {}
+                    )
                 await write_stored_schema(
                     graph_store, schema, expected_fingerprint=expected_fingerprint
                 )
@@ -960,7 +966,6 @@ class Graph:
                         graph._embedder,
                         graph._schema,
                         vector_store=graph._vector_store,
-                        entity_ids=None,
                     )
             except (asyncio.CancelledError, Exception):
                 if close_stores_on_error and vector_store is not None:
@@ -1546,7 +1551,6 @@ class Graph:
             self._embedder,
             self._schema,
             vector_store=self._vector_store,
-            entity_ids=None,
         )
         return removed
 
@@ -1642,7 +1646,6 @@ class Graph:
                 self._embedder,
                 self._schema,
                 vector_store=self._vector_store,
-                entity_ids=None,
             )
         return report
 
@@ -1689,7 +1692,6 @@ class Graph:
             self._embedder,
             self._schema,
             vector_store=self._vector_store,
-            entity_ids=None,
         )
         return report
 
@@ -2052,7 +2054,6 @@ class Graph:
                     self._embedder,
                     self._schema,
                     vector_store=self._vector_store,
-                    entity_ids=None,
                 )
         return SubmitOutcome(
             accepted=accepted,

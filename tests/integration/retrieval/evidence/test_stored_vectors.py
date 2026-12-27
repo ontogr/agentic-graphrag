@@ -29,7 +29,9 @@ from tests.integration._fake_vector_store import FakeVectorStore
 from tests.integration._matching import configure_server_model, join_first_two
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 from tests.integration.retrieval.evidence._scripted import (
+    IRA_TRUSTS,
     LATER,
+    NEIGHBOURS,
     OPEN_SCOPE,
     Facts,
     open_mill,
@@ -253,7 +255,8 @@ class TestRelationTextsInTheGraph:
         only the question.
         """
         async with isolated_test_store() as (store, _):
-            graph = await open_mill(store, embedder=_ExactRecordingEmbedder())
+            writer = _ExactRecordingEmbedder()
+            graph = await open_mill(store, embedder=writer)
             configure_server_model(monkeypatch, join_first_two)
             await graph.consolidate(apply=True)
             matched, texts = await _search(store)
@@ -275,7 +278,11 @@ class TestRelationTextsInTheGraph:
             assert texts == [_QUESTION]
             assert not any(match.active for match in await graph.list_matches())
 
+            writer.texts.clear()
             await graph.reevaluate(matched_ids)
+            # The new match changes names, and the quotes keep their vectors.
+            assert any(text.startswith("Source: ") for text in writer.texts)
+            assert not {NEIGHBOURS, IRA_TRUSTS} & set(writer.texts)
             rematched, texts = await _search(store)
             assert texts == [_QUESTION]
             assert any(match.active for match in await graph.list_matches())

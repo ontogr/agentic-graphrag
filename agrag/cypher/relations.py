@@ -202,23 +202,53 @@ def merge_quotes_clause(alias: str, old: str, new: str) -> str:
     )
 
 
-def set_relation_texts_query() -> str:
-    """Build Cypher that stores the texts of relationships whose quotes are unchanged.
+def mark_relation_texts_query(*, of_members: bool) -> str:
+    """Build Cypher that marks stored relation texts to be checked again.
 
-    A relationship is written only when its quotes still equal the ones that the
-    caller read before it made the texts. A quote that changed in between leaves
-    the stored texts out of date, so a later refresh makes them again.
+    A mark is one more entry that holds only the out-of-date mark. The other
+    entries keep their vectors. It is added when a mark is there already, so that
+    a refresh that read the entries before it does not write over it.
+
+    Args:
+        of_members: Mark only the relationships at the entities in $member_ids.
+            Otherwise every relationship that stores texts is marked.
+
+    Returns:
+        Cypher that appends the mark, expecting $member_ids with ``of_members``.
+    """
+    match = (
+        "UNWIND $member_ids AS member_id "
+        f"MATCH (:{NODE_IDENTITY_LABEL} {{id: member_id}})-[relation]-() "
+        if of_members
+        else f"MATCH (:{NODE_IDENTITY_LABEL})-[relation]->() "
+    )
+    return (
+        f"{match}WHERE relation.{TEXTS_PROPERTY} IS NOT NULL "
+        f"SET relation.{TEXTS_PROPERTY} = "
+        f"relation.{TEXTS_PROPERTY} + ['{OUT_OF_DATE_MARK}']"
+    )
+
+
+def set_relation_texts_query() -> str:
+    """Build Cypher that stores the texts of relationships that did not change.
+
+    A relationship is written only when its quotes and the ids of its stored texts
+    still equal the ones that the caller read before it made the texts. A quote or
+    a mark that was written in between stays, so a later refresh handles it.
 
     Returns:
         Parameterized Cypher expecting ``$relation_texts``, a list of maps with
-        ``source_id``, ``relation_id``, ``quotes`` and ``texts``. Writes nothing
-        for a row whose relationship no longer has those quotes.
+        ``source_id``, ``relation_id``, ``quotes``, ``before`` (the first word of
+        each stored entry) and ``texts``. Writes nothing for a row whose
+        relationship no longer has those quotes and entries.
     """
     return (
         "UNWIND $relation_texts AS row "
         f"MATCH (:{NODE_IDENTITY_LABEL} {{id: row.source_id}})"
         "-[relation {id: row.relation_id}]->() "
         "WHERE coalesce(relation.quotes, []) = row.quotes "
+        f"AND [entry IN coalesce(relation.{TEXTS_PROPERTY}, []) | "
+        "split(entry, ' ')[0]] = row.before "
         f"SET relation.{TEXTS_PROPERTY} = row.texts"
     )
 

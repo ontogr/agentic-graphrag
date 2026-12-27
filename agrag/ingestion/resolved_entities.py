@@ -22,6 +22,7 @@ from agrag.common.data_models.resolved_entity import (
 )
 from agrag.cypher.cutover_job_write import add_component_seeds_query
 from agrag.cypher.match_blocks import list_keep_apart_query
+from agrag.cypher.relations import mark_relation_texts_query
 from agrag.cypher.resolution_read import (
     fetch_active_match_neighbors_query,
     fetch_committed_component_decided_at_query,
@@ -288,6 +289,29 @@ async def compute_resolved_entity(
     )
 
 
+async def _remove_memberships(
+    transaction: GraphStoreTransaction, member_ids: list[str]
+) -> None:
+    """Remove the members from their resolved entities and mark their relations.
+
+    A change of a group can change a shown name, so the stored texts of the
+    relationships at the members are marked to be checked. The mark is its own
+    statement because members that are matched for the first time have no
+    membership to remove.
+
+    Args:
+        transaction: The transaction the writes join.
+        member_ids: The entities whose group changes.
+    """
+    parameters = {"member_ids": member_ids}
+    await transaction.execute_write(
+        replace_component_resolved_entities_query(), parameters
+    )
+    await transaction.execute_write(
+        mark_relation_texts_query(of_members=True), parameters
+    )
+
+
 def _raise_for_write_failure(result: UpsertResult | None) -> None:
     """Raise when a graph-store bulk write reports isolated failures."""
     if result is None or not result.failures:
@@ -546,9 +570,8 @@ async def rebuild_resolved_entities(
                 key=lambda member: str(member.id),
             )
             if len(members) < 2:
-                await transaction.execute_write(
-                    replace_component_resolved_entities_query(),
-                    {"member_ids": [str(member.id) for member in members]},
+                await _remove_memberships(
+                    transaction, [str(member.id) for member in members]
                 )
                 return RebuildResult(), members
             decided_at_rows = await transaction.execute_read(
@@ -594,10 +617,7 @@ async def _write_resolved_entity(
         decided_at: When the newest match was decided, stored on each
             membership edge. None stores no timestamp.
     """
-    await transaction.execute_write(
-        replace_component_resolved_entities_query(),
-        {"member_ids": [str(member.id) for member in members]},
-    )
+    await _remove_memberships(transaction, [str(member.id) for member in members])
     _raise_for_write_failure(
         await transaction.upsert_nodes(
             RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]
@@ -684,9 +704,8 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
             {member.id for members in components.values() for member in members},
             key=str,
         )
-        await transaction.execute_write(
-            replace_component_resolved_entities_query(),
-            {"member_ids": [str(member_id) for member_id in all_member_ids]},
+        await _remove_memberships(
+            transaction, [str(member_id) for member_id in all_member_ids]
         )
         rebuilt: list[ResolvedEntity] = []
         for members in sorted(

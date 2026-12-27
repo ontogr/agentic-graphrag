@@ -179,19 +179,18 @@ def relation_texts_query() -> str:
 def relations_needing_texts_query() -> str:
     """Build the query that finds the asserted relations whose texts need a write.
 
-    A relation needs a write when it stores no texts, when one of its entries is out
-    of date, or when one of its ends is in ``$group_ids``. ``$all_relations`` selects
-    every asserted relation, which the refresh checks itself.
+    A relation needs a write when it stores no texts, when one of its entries starts
+    with the out-of-date mark, or when one of its ends is in ``$group_ids``.
 
     Returns:
-        Parameterized Cypher expecting $relation_types, $scope_ids, $all_documents,
-        $all_relations (a boolean) and $group_ids (a list of entity id strings). There
+        Parameterized Cypher expecting $relation_types, $scope_ids, $all_documents
+        and $group_ids (a list of entity id strings). There
         is one row for each relation, with ``relation_id``, ``quotes`` (the quotes it
         stores) and ``texts`` (its stored entries, or null).
     """
     return (
         _asserted_relations_match(None)
-        + f"AND ($all_relations OR size(coalesce(relation.{TEXTS_PROPERTY}, [])) = 0 "
+        + f"AND (size(coalesce(relation.{TEXTS_PROPERTY}, [])) = 0 "
         f"OR any(entry IN coalesce(relation.{TEXTS_PROPERTY}, []) "
         "WHERE entry STARTS WITH '-') "
         "OR source.id IN $group_ids OR target.id IN $group_ids) "
