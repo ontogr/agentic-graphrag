@@ -218,7 +218,9 @@ class ScriptedExtractor(Extractor):
         """Keep the facts of each document by its node id, with ``extra`` ones."""
         self._facts = {
             Document.node_id_for(document_key=key): facts
-            for key, facts in (DOCUMENTS | LATER | SHORT_NAME | dict(extra or {})).items()
+            for key, facts in (
+                DOCUMENTS | LATER | SHORT_NAME | dict(extra or {})
+            ).items()
         }
 
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
