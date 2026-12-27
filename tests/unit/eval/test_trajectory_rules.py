@@ -1,8 +1,8 @@
 """Tests for the trajectory case builder and the structural rules.
 
 Trajectories are built by hand, so no agent or exporter is involved. These
-tests cover the rules that are not plain AgentEvals matching: verifier order,
-retry counting, and how the case carries the trajectory.
+tests cover the rules that are not plain AgentEvals matching: expected tool
+order, and how the case carries the trajectory.
 """
 
 import itertools

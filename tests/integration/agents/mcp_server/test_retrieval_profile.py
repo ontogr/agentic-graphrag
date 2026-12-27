@@ -13,7 +13,7 @@ import anyio
 import pytest
 from mcp import Client
 
-import agrag.mcp_server
+import agrag.evidence
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
@@ -32,7 +32,7 @@ _TOOLS = {
     "agrag_find_path",
 }
 _SKILL = (
-    Path(agrag.mcp_server.__file__).parent
+    Path(agrag.evidence.__file__).parent
     / "retrieval_skills"
     / "agrag-retrieval"
     / "SKILL.md"

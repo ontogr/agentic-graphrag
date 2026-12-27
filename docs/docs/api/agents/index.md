@@ -24,7 +24,6 @@ extra. Importing this package does not require that extra.
 - [**settings**](settings/index.md) – Env-backed LLM and loop config for the agent layer.
 - [**tools**](tools/index.md) – Tools bound to one task run: evidence, navigation, task and decision tools.
 - [**tracing**](tracing/index.md) – Per-run OpenInference tracing for agent runs.
-- [**verification**](verification/index.md) – The structured verdict of the fixed-input verifier.
 
 **Classes:**
 

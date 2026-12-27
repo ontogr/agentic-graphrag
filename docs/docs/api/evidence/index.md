@@ -23,11 +23,13 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**expand**](expand/index.md) – Read the immediate connections of entities, relations, claims and passages.
 - [**fetch**](fetch/index.md) – Fetch the exact text behind evidence ids, limited to the caller's scope.
 - [**grouped**](grouped/index.md) – Search the four kinds of record at once and return one list of rows for each kind.
+- [**guide**](guide/index.md) – The retrieval guide and the schema text that a view of the graph shows.
 - [**ids**](ids/index.md) – Encode and decode evidence ids.
 - [**inspection**](inspection/index.md) – Read what the graph holds about one entity, relation or claim.
 - [**links**](links/index.md) – List the links of known records by handle, one row for each linked record.
 - [**navigate**](navigate/index.md) – Navigate from one evidence passage to its neighbors, within scope and bounds.
 - [**paths**](paths/index.md) – Find the shortest chains of stated relations between two entities.
+- [**reader**](reader/index.md) – Read the five retrieval operations from one view of the graph.
 - [**record_text**](record_text/index.md) – Write stored records and original text as short rows or in full, for a model.
 - [**records**](records/index.md) – Open records and list their links by handle, and deliver the answer in parts.
 - [**render**](render/index.md) – Render validated evidence citations without changing their fetched provenance.
@@ -41,8 +43,12 @@ their queries. Evidence ids name passage text of one version of a document.
 **Classes:**
 
 - [**CrossEncoderReranker**](rerank/CrossEncoderReranker.md) – A reranker backed by a FastEmbed cross-encoder.
+- [**EvidenceReader**](reader/EvidenceReader.md) – Answer retrieval calls from one view of the graph.
 - [**EvidenceView**](view/EvidenceView.md) – One caller's view. `open_view` makes it, and only the host may hold it.
+- [**PageReply**](reader/PageReply.md) – A reply that lists records, with the view that its ids belong to.
+- [**ReadError**](reader/ReadError.md) – A call that the reader cannot answer. The message says what to do.
 - [**SearchCursorError**](cursors/SearchCursorError.md) – A cursor that cannot continue the search or list it was passed to.
+- [**SearchReply**](reader/SearchReply.md) – The groups of a search, with the view that their ids belong to.
 - [**ViewChangedError**](view/ViewChangedError.md) – The view cannot be used for this call. Open a new one.
 
 **Functions:**
@@ -71,4 +77,7 @@ their queries. Evidence ids name passage text of one version of a document.
 
 **Attributes:**
 
+- [**ConnectionKind**](reader/ConnectionKind.md) –
 - [**Reranker**](rerank/Reranker.md) –
+- [**SearchTarget**](reader/SearchTarget.md) –
+- [**SourceWindow**](reader/SourceWindow.md) –

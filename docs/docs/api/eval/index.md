@@ -19,7 +19,6 @@ Needs the `eval` extra: `pip install 'agentic-graphrag[eval]'`.
 - [**resolution**](resolution/index.md) – Resolution quality: B-cubed and pairwise scores of mention clusters.
 - [**settings**](settings/index.md) – Env-backed configuration for the eval judge model.
 - [**trajectory**](trajectory/index.md) – Agent trajectory evaluation: read runs, check structure, judge quality.
-- [**verifier**](verifier/index.md) – Verifier calibration: does the verifier give the right verdict?
 
 **Classes:**
 
@@ -37,8 +36,6 @@ Needs the `eval` extra: `pip install 'agentic-graphrag[eval]'`.
 - [**SpanCapture**](trajectory/SpanCapture.md) – Capture one agent run's spans for `read_trajectory`.
 - [**Trajectory**](trajectory/Trajectory-ref.md) – The ordered steps of one agent run.
 - [**TypeScores**](extraction/TypeScores.md) – Exact-match precision, recall, F1 and example count for one entity type.
-- [**VerdictItem**](verifier/VerdictItem.md) – One fixed verifier input with its gold verdict.
-- [**VerdictReport**](verifier/VerdictReport.md) – Scores of predicted verdicts against gold verdicts.
 
 **Functions:**
 
@@ -58,11 +55,7 @@ Needs the `eval` extra: `pip install 'agentic-graphrag[eval]'`.
 - [**relation_quality_metric**](extraction/relation_quality_metric.md) – Build a metric for relation triple F1 on one test case.
 - [**resolution_case**](resolution/resolution_case.md) – Build a test case that holds predicted and gold clusters.
 - [**run_extractor**](extraction/run_extractor.md) – Run an extractor over gold items and build one test case per item.
-- [**run_verifier**](verifier/run_verifier.md) – Run the verifier over items and return one label per item.
 - [**task_completion**](trajectory/task_completion.md) – Build the judged metric for task completion.
 - [**to_json_case**](adapter/to_json_case.md) – Build a test case that carries structured data as JSON.
 - [**trajectory_case**](trajectory/trajectory_case.md) – Build the test case every trajectory metric scores.
 - [**trajectory_quality**](trajectory/trajectory_quality.md) – Build the judged metric for trajectory quality.
-- [**verdict_case**](verifier/verdict_case.md) – Build a test case with the predicted and the gold verdict.
-- [**verdict_match_metric**](verifier/verdict_match_metric.md) – Build a metric that scores 1.0 when the verdict equals the gold verdict.
-- [**verdict_report**](verifier/verdict_report.md) – Score predicted verdicts against gold verdicts.

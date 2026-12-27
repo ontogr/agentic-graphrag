@@ -19,6 +19,15 @@ from agrag.evidence.inspection import (
 from agrag.evidence.links import list_connections
 from agrag.evidence.navigate import navigate_document_tree
 from agrag.evidence.paths import find_paths
+from agrag.evidence.reader import (
+    ConnectionKind,
+    EvidenceReader,
+    PageReply,
+    ReadError,
+    SearchReply,
+    SearchTarget,
+    SourceWindow,
+)
 from agrag.evidence.record_text import record_rows
 from agrag.evidence.records import open_records
 from agrag.evidence.render import render_citations
@@ -35,10 +44,17 @@ from agrag.evidence.view import (
 
 
 __all__ = [
+    "ConnectionKind",
     "CrossEncoderReranker",
+    "EvidenceReader",
     "EvidenceView",
+    "PageReply",
+    "ReadError",
     "Reranker",
     "SearchCursorError",
+    "SearchReply",
+    "SearchTarget",
+    "SourceWindow",
     "ViewChangedError",
     "check_citations",
     "check_view",

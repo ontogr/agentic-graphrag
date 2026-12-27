@@ -49,14 +49,6 @@ from agrag.eval.trajectory import (
     trajectory_case,
     trajectory_quality,
 )
-from agrag.eval.verifier import (
-    VerdictItem,
-    VerdictReport,
-    run_verifier,
-    verdict_case,
-    verdict_match_metric,
-    verdict_report,
-)
 
 
 __all__ = [
@@ -74,8 +66,6 @@ __all__ = [
     "SpanCapture",
     "Trajectory",
     "TypeScores",
-    "VerdictItem",
-    "VerdictReport",
     "answer_case",
     "cluster_quality_metric",
     "context_precision",
@@ -92,12 +82,8 @@ __all__ = [
     "relation_quality_metric",
     "resolution_case",
     "run_extractor",
-    "run_verifier",
     "task_completion",
     "to_json_case",
     "trajectory_case",
     "trajectory_quality",
-    "verdict_case",
-    "verdict_match_metric",
-    "verdict_report",
 ]
