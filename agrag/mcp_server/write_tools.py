@@ -15,7 +15,6 @@ from pydantic import Field
 from agrag.common.data_models.decision import (
     DecisionSupportInput,
     DocumentSupportInput,
-    EventSupportInput,
     ReaffirmDecisionResult,
     RecordDecisionResult,
     RejectDecisionResult,
@@ -69,25 +68,11 @@ def _require_writable(settings: McpServerSettings) -> None:
         raise ToolError("the server is read-only")
 
 
-def _session_supports(state: SessionState) -> list[SupportInput]:
-    """Return the events and decisions whose documents the session read."""
-    return [
-        *(
-            EventSupportInput(task_name=task_name, sequence=sequence)
-            for task_name, sequence in sorted(state.read_event_refs)
-        ),
-        *(
-            DecisionSupportInput(decision_id=decision_id)
-            for decision_id in sorted(state.read_source_decision_ids)
-        ),
-    ]
-
-
 async def _record_session_reads(state: SessionState, task_name: str) -> None:
     """Record the documents and decisions that the session read on a task.
 
     The scope of a reader then sees the task only where it can see everything the
-    task read. The documents behind the events and decisions that the session read
+    task read. The documents behind the decisions and tasks that the session read
     are recorded too. A store failure raises, so the write does not go on without
     them. A missing or hidden task is left to the write, which reports it.
     """
@@ -97,7 +82,14 @@ async def _record_session_reads(state: SessionState, task_name: str) -> None:
     await state.history.record_decision_reads(
         task_name, sorted(state.read_decision_ids)
     )
-    await state.history.record_source_reads(task_name, _session_supports(state))
+    await state.history.record_source_reads(
+        task_name,
+        [
+            DecisionSupportInput(decision_id=decision_id)
+            for decision_id in sorted(state.read_decision_ids)
+        ],
+        read_task_names=sorted(state.read_task_names),
+    )
 
 
 async def _record_decision_task_reads(state: SessionState, decision_id: UUID) -> None:
@@ -153,7 +145,7 @@ def register_write_tools(  # noqa: PLR0915
                 request_id=request_id,
                 read_document_keys=sorted(state.read_document_keys),
                 read_decision_ids=sorted(state.read_decision_ids),
-                read_supports=_session_supports(state),
+                read_task_names=sorted(state.read_task_names),
             )
 
         return await bounded_result(

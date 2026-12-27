@@ -989,11 +989,12 @@ class TestMcpScopeAttribution:
     async def test_task_from_a_read_decision_and_event_hides_from_narrow_scope(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
     ) -> None:
-        """A task made after reading a decision and an event hides from narrow scope.
+        """A task made after reading a decision, an event or a task hides.
 
         The decision and the event rest on a harbor document, which the second
         session never opens itself. Its server is a new one, so the second session
-        starts with no reads of its own.
+        starts with no reads of its own. The restricted task was made after the
+        first session opened the harbor document, and it has no decision or event.
         """
         project_id, agent_id = history_identity
         shared_settings = {
@@ -1028,6 +1029,15 @@ class TestMcpScopeAttribution:
             opened = await client.call_tool("agrag_open", {"ids": [harbor_id]})
             printed = re.findall(r"ev1:[^\s\]]+", text_of(opened))
             assert printed, text_of(opened)
+            restricted = await client.call_tool(
+                "agrag_create_task",
+                {
+                    "task_name": "restricted",
+                    "goal": "Keep the harbor log",
+                    "request_id": "restricted-create",
+                },
+            )
+            assert restricted.structured_content["recorded"] is True
             noted = await client.call_tool(
                 "agrag_record_event",
                 {
@@ -1078,6 +1088,28 @@ class TestMcpScopeAttribution:
             hidden = await client.call_tool("agrag_get_task", {"task_name": "derived"})
 
         assert hidden.structured_content["found"] is False
+
+        async with Client(
+            build_server(evidence_env.store, BagOfWordsEmbedder(), wide_settings)
+        ) as client:
+            seen = await client.call_tool("agrag_get_task", {"task_name": "restricted"})
+            assert seen.structured_content["found"] is True
+            derived = await client.call_tool(
+                "agrag_create_task",
+                {
+                    "task_name": "derived-from-task",
+                    "goal": "Act on the restricted task",
+                    "request_id": "derived-from-task-create",
+                },
+            )
+            assert derived.structured_content["recorded"] is True
+
+        async with Client(narrow) as client:
+            hidden_from_task = await client.call_tool(
+                "agrag_get_task", {"task_name": "derived-from-task"}
+            )
+
+        assert hidden_from_task.structured_content["found"] is False
 
     async def test_task_from_an_entity_row_of_two_documents_hides_from_one(
         self, mill: tuple[GraphStore, Graph]
