@@ -35,7 +35,7 @@ from agrag.common.data_models.record_view import (
     RecordReply,
 )
 from agrag.common.data_models.scope import DocumentScope, parse_document_scope
-from agrag.embedding.base import Embedder
+from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.evidence.cursors import SearchCursorError, digest
 from agrag.evidence.delivery import Block, deliver, sent_size
 from agrag.evidence.discovery import discover
@@ -105,6 +105,7 @@ class _Found:
         whole: Whether every part of the route ran.
         searched: Whether the route ran at all.
         following: For passages, the cursor of the next page.
+        unavailable: Why the embedder could not answer, when it said so.
     """
 
     records: Sequence[Record]
@@ -112,6 +113,7 @@ class _Found:
     whole: bool = True
     searched: bool = True
     following: str | None = None
+    unavailable: str | None = None
 
 
 async def search_records(
@@ -333,6 +335,12 @@ async def _passages(
         )
     except SearchCursorError:
         raise
+    except EmbeddingUnavailableError as error:
+        return {
+            DiscoveryRoute.PASSAGES: _Found(
+                [], _FAILED, whole=False, searched=False, unavailable=str(error)
+            )
+        }
     except Exception:
         _LOGGER.exception("The passage search raised")
         result = EvidenceSearchResult(status=EvidenceSearchStatus.FAILED)
@@ -455,6 +463,7 @@ def _group(
     return RecordGroup(
         route=request.route,
         searched=found.searched,
+        unavailable=found.unavailable,
         **reply.model_dump(exclude={"next_cursor"}),
         next_cursor=following,
     )

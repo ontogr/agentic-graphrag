@@ -773,11 +773,19 @@ class TestOwnerAuthentication:
                 health,
                 headers={"Authorization": f"Bearer {discovery['bearer']}"},
             )
+            undecodable = plain.post(
+                discovery["endpoint"],
+                headers={
+                    "Authorization": f"Bearer {discovery['bearer']}",
+                    "x-agrag-session": b"\xff\xfe",
+                },
+            )
 
         assert missing.status_code == 401
         assert wrong.status_code == 401
         assert right.status_code == 200
         assert right.json()["generation"] == discovery["generation"]
+        assert undecodable.status_code == 400
 
     async def test_wrong_bearer_on_a_live_owner_names_the_discovery_file(
         self, owned_graph: tuple[dict[str, str], Path]
@@ -1192,8 +1200,11 @@ class TestOwnerElicitation:
         for key in keys:
             evidence_id = span_evidence_id(key, _DOCUMENT_TEXT, 0, len(_DOCUMENT_TEXT))
             opened = await client.call_tool("agrag_open", {"ids": [evidence_id]})
+            assert opened.is_error is False, text_of(opened)
             if _DOCUMENT_TEXT in text_of(opened):
                 visible.add(key)
+                continue
+            assert "Not opened" in text_of(opened)
         return visible
 
 

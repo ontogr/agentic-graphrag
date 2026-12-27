@@ -5,7 +5,7 @@ agent does. The mill has a document that the scope leaves out.
 """
 
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,13 +14,21 @@ import pytest
 from mcp import Client
 
 import agrag.mcp_server
+from agrag.chunking import Chunker
 from agrag.common.data_models.chunk import CHUNK_LABEL
+from agrag.embedding.base import EmbeddingUnavailableError
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
+from agrag.ingestion.settings import ExtractionSettings
+from agrag.mcp_server.server import build_server
+from agrag.mcp_server.settings import McpServerSettings
 from tests.integration._backend import isolated_test_store
 from tests.integration.agents.mcp_server._graph_client import graph_server, text_of
 from tests.integration.retrieval.evidence import _scripted as mill
-from tests.integration.retrieval.evidence._corpus import make_document
+from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
+    make_document,
+)
 
 
 _QUESTION = "Who said that the mill wheel is cracked?"
@@ -46,6 +54,44 @@ _DIARY_DAYS = [
     for number in range(60)
 ]
 _DIARY_TEXT = "\n\n".join([*_DIARY_DAYS, "Das Buch gehört Jörg."])
+
+
+_PARTLY = "mill://partly"
+_PARTLY_MARKER = "Explode"
+_PARTLY_TEXT = "\n\n".join(
+    [
+        f"Harbour lamp {number} was lit at dusk and trimmed by the keeper."
+        for number in range(120)
+    ]
+    + [f"{_PARTLY_MARKER}. The harbour lamp was repaired afterwards."]
+)
+
+
+class _StopsAtMarker(BagOfWordsEmbedder):
+    """Fail the embedding of any text that holds the marker."""
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Raise when a text holds the marker, so the add stops partway."""
+        if any(_PARTLY_MARKER in text for text in texts):
+            raise RuntimeError("embedder unavailable")
+        return await super().embed(texts)
+
+
+class _ReadyAfterOneEmbed(BagOfWordsEmbedder):
+    """Report the model as still preparing for the first query, then as ready."""
+
+    def __init__(self) -> None:
+        """Start with the first embedding still to be answered."""
+        self.calls = 0
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Raise the preparing error on the first call only."""
+        self.calls += 1
+        if self.calls == 1:
+            raise EmbeddingUnavailableError(
+                "the embedding model is still preparing; retry when it is ready"
+            )
+        return await super().embed(texts)
 
 
 class _NoPassageIndex:
@@ -260,7 +306,11 @@ class TestRetrievalProfile:
     async def test_a_failed_passage_search_leaves_the_graph_usable(
         self, store: GraphStore, graph: Graph
     ) -> None:
-        """Claims are still found, and the search that failed is named."""
+        """Claims are still found, the failed search is named, and a partial add reads.
+
+        A document whose add stopped partway keeps the passages it saved. They are
+        searchable and open whole, and nothing of the unsaved part shows.
+        """
         broken = _NoPassageIndex(store)
         async with _client(broken) as client:
             graph_only = await _call(client, "agrag_search", query=_QUESTION)
@@ -274,6 +324,47 @@ class TestRetrievalProfile:
         assert "Every search ran" in graph_only
         assert "The mill wheel is cracked." in graph_only
         assert "Nothing is known" in alone
+
+        stopped = await Graph.open(
+            schema=mill.SCHEMA,
+            graph_store=store,
+            embedder=_StopsAtMarker(),
+            extractor=mill.ScriptedExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            chunker=Chunker(size=400),
+        )
+        with pytest.raises(RuntimeError, match="embedder unavailable"):
+            await stopped.add(documents=[make_document(_PARTLY, _PARTLY_TEXT)])
+        run = await stopped.document_run_status(_PARTLY)
+        assert run is not None
+        assert run.chunks_done > 0 and run.chunks_left == 1
+        async with _client(store, _PARTLY) as client:
+            partial_search = await _call(
+                client, "agrag_search", query="harbour lamp dusk", target="passages"
+            )
+            partial_ids = _ids(partial_search, "P")
+            partial_open = await _call(client, "agrag_open", ids=partial_ids[:1])
+            assert "Status: Every search ran." in partial_search
+            assert "Harbour lamp 0 was lit" in partial_search
+            assert "repaired afterwards" not in partial_search
+            assert "Original text." in partial_open
+            assert "Status: Complete." in partial_open
+            assert "Harbour lamp 0 was lit" in partial_open
+        racing = build_server(
+            store,
+            _ReadyAfterOneEmbed(),
+            McpServerSettings(
+                profile="retrieval",
+                scope_document_keys=",".join(sorted(mill.OPEN_SCOPE)),
+                read_only=False,
+            ),
+        )
+        async with Client(racing) as client:
+            raced = await _refusal(
+                client, "agrag_search", query=_QUESTION, target="passages"
+            )
+        assert "still preparing" in raced
+        assert "a part of the search failed" not in raced
         assert "The mill wheel is cracked." in connected
         assert "Every search ran" in connected
 
@@ -322,6 +413,20 @@ class TestRetrievalProfile:
         assert found_rows[0] == found_rows[1]
         assert answers[0] == answers[1]
         assert "灯台の光は消えなかった。" in answers[0][2]
+        async with _client(
+            store, _DIARY, max_reply_bytes=4000, max_response_chars=1000
+        ) as client:
+            small_limit = await _all_pages(client, "agrag_get_started")
+            small_search = await _call(client, "agrag_search", query="Brücke Fluß")
+        assert "Status: Every search ran." in small_search
+        assert (
+            re.sub(
+                r"\b([A-Z])\d+[a-z]{4}\b",
+                r"\1",
+                _joined(small_limit, whole_starts=True),
+            )
+            == answers[0][0]
+        )
 
     async def test_a_changed_document_ends_the_ids_and_cursors(
         self, store: GraphStore, graph: Graph

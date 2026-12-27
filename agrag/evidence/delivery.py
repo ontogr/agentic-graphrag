@@ -133,6 +133,7 @@ def deliver(
                     handle=block.handle,
                     status=block.status,
                     documents=list(block.documents),
+                    read_evidence_id=block.evidence_id,
                     evidence_id=block.evidence_id,
                 )
                 for block in blocks[:count]
@@ -169,6 +170,7 @@ def deliver(
             status=block.status,
             whole=whole,
             documents=list(block.documents),
+            read_evidence_id=block.evidence_id,
             evidence_id=block.evidence_id if done else None,
         )
     ]

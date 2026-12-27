@@ -90,7 +90,11 @@ async def _fetches_in_full(client: Client, text: str) -> bool:
     """Report whether opening the passage with this text still returns it."""
     evidence_id = span_evidence_id(_KEY, text, 0, len(text))
     opened = await client.call_tool("agrag_open", {"ids": [evidence_id]})
-    return text in text_of(opened)
+    assert opened.is_error is False, text_of(opened)
+    if text in text_of(opened):
+        return True
+    assert "Not opened" in text_of(opened)
+    return False
 
 
 class TestMcpDestructiveGraphTools:

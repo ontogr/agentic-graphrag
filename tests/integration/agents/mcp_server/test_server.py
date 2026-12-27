@@ -210,7 +210,9 @@ class TestOpenReplies:
 
         assert result.is_error is False
         assert GOLD_SENTENCE in _text(result)
-        assert _text(result).count("Not opened.") == 2
+        refusals = re.findall(r"^\S+  (Not opened\..*)$", _text(result), flags=re.M)
+        assert len(refusals) == 2
+        assert refusals[0] == refusals[1]
 
     async def test_document_reply_shows_the_stored_title_and_address(
         self, evidence_env: EvidenceEnv

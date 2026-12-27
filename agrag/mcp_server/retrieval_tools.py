@@ -120,6 +120,8 @@ _ROWS, _ROWS_OF_ONE_KIND = 10, 40
 _LINKS_TOGETHER = 100
 # Room for the status lines around the text of an operation.
 _FRAME_BYTES = 1200
+# The smallest reply size of the read tools, whatever the response limit.
+_MIN_REPLY_BYTES = 4000
 # Consonants only, so that the end of an id is never a word.
 _TAG_LETTERS = "bcdfghjkmnpqrstvwxz"
 _TAG_LENGTH = 4
@@ -202,7 +204,7 @@ def register_retrieval_tools(  # noqa: PLR0915
         retrieval_settings: Settings of the passage search.
         remember_reads: Whether a session keeps what its replies show. Task writes
             then record the documents, and an open call keeps the original text
-            that it delivers whole as fetched.
+            that it delivers as read. Only text delivered to its end can be cited.
     """
 
     async def answer(
@@ -383,11 +385,7 @@ def register_retrieval_tools(  # noqa: PLR0915
         if remember_reads:
             state = sessions.state(ctx)
             _remember(state, view, [reply.text], reply.items)
-            await _keep_original_text(
-                store,
-                state,
-                [item.evidence_id for item in reply.items if item.evidence_id],
-            )
+            await _keep_original_text(store, state, reply.items)
         return _page(view, "agrag_open", reply, changed=changed)
 
     @server.tool(
@@ -495,9 +493,13 @@ def _remember(
 
 
 async def _keep_original_text(
-    store: GraphStore, state: SessionState, evidence_ids: Sequence[str]
+    store: GraphStore, state: SessionState, items: Sequence[ReplyItem]
 ) -> None:
     """Keep the original text that an open call delivered, as fetch did.
+
+    Every delivered piece counts as consulted, so a decision that read it is
+    reviewed when the text changes. Only text delivered to its end is kept as
+    fetched, which is what lets a decision cite it.
 
     The text is read again by its evidence id, so the session holds the same record
     that a fetch of it would give. A failed read is logged and keeps nothing, and the
@@ -506,15 +508,20 @@ async def _keep_original_text(
     Args:
         store: The graph store to read.
         state: The session that keeps the outcomes.
-        evidence_ids: The evidence ids that the reply printed for whole text.
+        items: The items of the reply. Each names the text it delivered and, once
+            that text reached its end, the evidence id that can be cited.
     """
-    if not evidence_ids:
+    read_ids = list(
+        dict.fromkeys(item.read_evidence_id for item in items if item.read_evidence_id)
+    )
+    if not read_ids:
         return
+    complete = {item.evidence_id for item in items if item.evidence_id}
     settings = state.settings
     try:
         result = await fetch_evidence(
             store,
-            evidence_ids,
+            read_ids,
             scope=settings.scope,
             timeout=settings.request_deadline_seconds,
         )
@@ -527,7 +534,7 @@ async def _keep_original_text(
         {
             outcome.evidence_id: outcome
             for outcome in result.outcomes
-            if outcome.status is FetchStatus.OK
+            if outcome.status is FetchStatus.OK and outcome.evidence_id in complete
         }
     )
     state.consulted_evidence.update(
@@ -577,8 +584,15 @@ async def _replace_view(
 
 
 def _room(settings: McpServerSettings) -> int:
-    """Return the bytes that the text of an operation may take."""
-    return min(settings.max_reply_bytes, settings.max_response_chars) - _FRAME_BYTES
+    """Return the bytes that the text of an operation may take.
+
+    A response limit below ``_MIN_REPLY_BYTES`` does not lower the reply size of the
+    read tools under that minimum.
+    """
+    reply = max(
+        min(settings.max_reply_bytes, settings.max_response_chars), _MIN_REPLY_BYTES
+    )
+    return reply - _FRAME_BYTES
 
 
 def _state_line(view: EvidenceView, *, changed: bool) -> str:
@@ -649,6 +663,9 @@ def _guide_page(
 
 async def _why_incomplete(embedder: Embedder, groups: list[RecordGroup]) -> str:
     """Return why a group of a search is incomplete, when one is."""
+    for group in groups:
+        if group.unavailable is not None:
+            return group.unavailable
     if any(group.coverage is EvidenceCoverage.INTERRUPTED for group in groups):
         try:
             await embedder.dimensions()

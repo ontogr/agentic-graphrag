@@ -49,6 +49,14 @@ _MODEL_PREPARATION_POLL_SECONDS = 0.25
 _PREPARING_MESSAGE = "still preparing"
 
 
+def _owner_logs(runtime: Path) -> str:
+    """Return the path and text of every owner log under a runtime folder."""
+    return "\n".join(
+        f"{path}:\n{path.read_text(encoding='utf-8')}"
+        for path in sorted(runtime.rglob("owner.log"))
+    )
+
+
 class _TopicEmbedder(Embedder):
     """Keep semantic ranking deterministic without model downloads."""
 
@@ -207,7 +215,7 @@ class TestExternalPlacementE2E:
 
     @pytest.mark.parametrize("backend", _BACKENDS)
     async def test_mcp_subprocess_searches_external_placement(
-        self, backend: str
+        self, backend: str, tmp_path: Path
     ) -> None:
         """The configured CLI opens, searches and closes a real external index."""
         store = build_test_store()
@@ -235,6 +243,9 @@ class TestExternalPlacementE2E:
             )
             args = ["-m", "agrag.mcp_server"]
             repo_root = Path(__file__).resolve().parents[3]
+            runtime = tmp_path / "runtime"
+            runtime.mkdir()
+            runtime.chmod(0o700)
             if os.environ.get("COVERAGE_FILE"):
                 args = [
                     "-m",
@@ -250,6 +261,7 @@ class TestExternalPlacementE2E:
                 env={
                     **os.environ,
                     "PYTHONPATH": str(repo_root),
+                    "XDG_RUNTIME_DIR": str(runtime),
                     "MCP_GRAPH_STORE": "neo4j",
                     "MCP_VECTOR_STORE": backend,
                     "MCP_SCOPE_DOCUMENT_KEYS": key,
@@ -269,7 +281,9 @@ class TestExternalPlacementE2E:
                     )
                     reply = text_of(result)
                     if _PREPARING_MESSAGE not in reply:
-                        assert result.is_error is False, reply
+                        assert result.is_error is False, (
+                            f"{reply}\n{_owner_logs(runtime)}"
+                        )
                         break
                     if time.monotonic() >= deadline:
                         raise AssertionError(reply)

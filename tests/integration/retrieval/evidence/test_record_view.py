@@ -72,6 +72,15 @@ async def entity(store: GraphStore, view: EvidenceView, name: str) -> str:
 TRUSTS = "\u2500\u2500TRUSTS\u2500\u2500\u2192"
 
 
+_NAMED_DOCUMENT = re.compile(r"\bD[1-9][0-9]{0,8}[a-z]{0,8}\b")
+
+
+def _named_documents(view: EvidenceView, text: str) -> set[str]:
+    """Return the keys of the documents that a text names by handle."""
+    handles = _NAMED_DOCUMENT.findall(text)
+    return {address.id for handle in handles if (address := view.address(handle))}
+
+
 class FlakyStore:
     """A store whose reads fail while a word of the query is set."""
 
@@ -282,6 +291,8 @@ class TestListConnections:
 
         assert len(whole.items) == whole.total > 3
         assert read == whole.items
+        listed = {key for item in whole.items for key in item.documents}
+        assert _named_documents(view, whole.text) <= listed
 
     async def test_a_relation_shows_every_open_source_and_no_hidden_one(
         self, mill: tuple[GraphStore, Graph]

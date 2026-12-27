@@ -847,6 +847,34 @@ class TestMcpHistoryTools:
                 },
             )
             first = text_of(await client.call_tool("agrag_open", {"ids": [whole]}))
+            noted = await client.call_tool(
+                "agrag_record_event",
+                {
+                    "task_name": "long",
+                    "kind": "note",
+                    "payload": "Read the first piece",
+                    "request_id": "long-note",
+                },
+            )
+            piece = await client.call_tool(
+                "agrag_record_decision",
+                {
+                    "task_name": "long",
+                    "choice_key": "piece",
+                    "conclusion": "Keep the lock steady.",
+                    "rationale": "The first piece says so.",
+                    "request_id": "piece",
+                    "assumptions": [],
+                    "open_questions": [],
+                    "supports": [
+                        {
+                            "task_name": "long",
+                            "sequence": noted.structured_content["event"]["sequence"],
+                        }
+                    ],
+                },
+            )
+            assert piece.structured_content["decision"]["review_state"] == "clear"
             page = first
             early = await client.call_tool("agrag_record_decision", arguments("early"))
             assert early.structured_content["recorded"] is False
@@ -856,6 +884,18 @@ class TestMcpHistoryTools:
                     await client.call_tool("agrag_open", {"cursor": cursors[0]})
                 )
             late = await client.call_tool("agrag_record_decision", arguments("late"))
+
+            await evidence_env.graph.add(
+                documents=[make_document(key, text + " Revised.")]
+            )
+            reviewed = await client.call_tool(
+                "agrag_get_decision",
+                {"decision_id": piece.structured_content["decision"]["id"]},
+            )
+            assert (
+                reviewed.structured_content["decision"]["review_reason"]
+                == "consulted_source_changed"
+            )
 
         assert "Characters 1 to" in first
         assert late.structured_content["recorded"] is True
@@ -887,6 +927,16 @@ class TestMcpScopeAttribution:
             BagOfWordsEmbedder(),
             McpServerSettings(scope_document_keys=evidence_env.keep, **shared_settings),
         )
+        async with Client(narrow) as client:
+            await client.call_tool(
+                "agrag_create_task",
+                {
+                    "task_name": "contested",
+                    "goal": "Keep the lighthouse notes",
+                    "request_id": "contested-create",
+                },
+            )
+
         async with Client(wide) as client:
             await client.call_tool(
                 "agrag_create_task",
@@ -921,13 +971,26 @@ class TestMcpScopeAttribution:
                 },
             )
             assert recorded.structured_content["recorded"] is True
+            refused = await client.call_tool(
+                "agrag_create_task",
+                {
+                    "task_name": "contested",
+                    "goal": "Read the harbor log",
+                    "request_id": "contested-retry",
+                },
+            )
+            assert refused.structured_content["error"] == "task_exists"
 
         async with Client(narrow) as client:
             hidden = await client.call_tool(
                 "agrag_get_task", {"task_name": "attributed"}
             )
+            untouched = await client.call_tool(
+                "agrag_get_task", {"task_name": "contested"}
+            )
 
         assert hidden.structured_content["found"] is False
+        assert untouched.structured_content["found"] is True
 
     async def test_task_from_an_entity_row_of_two_documents_hides_from_one(
         self, mill: tuple[GraphStore, Graph]
