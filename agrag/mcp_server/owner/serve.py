@@ -9,14 +9,14 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from concurrent.futures import Future
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 from functools import partial
-from typing import get_args
 
 import anyio
 import uvicorn
+from anyio.abc import TaskGroup, TaskStatus
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
@@ -281,8 +281,9 @@ async def _serve_graph(  # noqa: PLR0915
     try:
         if vectors is not None:
             await vectors.initialize()
-        servers = {
-            profile: build_server(
+
+        def build(profile: McpProfile) -> MCPServer:
+            return build_server(
                 store,
                 OwnerEmbedder(embedder, readiness),
                 settings.model_copy(update={"profile": profile}),
@@ -293,11 +294,10 @@ async def _serve_graph(  # noqa: PLR0915
                 sessions=sessions,
                 graph_slot=graph,
             )
-            for profile in get_args(McpProfile)
-        }
+
         readiness.state = OwnerReadinessState.OPENING_STORE
         await _listen(
-            servers,
+            build,
             owner_settings,
             layout,
             jobs,
@@ -314,7 +314,7 @@ async def _serve_graph(  # noqa: PLR0915
 
 
 def _profile_app(
-    servers: Mapping[McpProfile, MCPServer], sessions: SessionRegistry
+    build: Callable[[McpProfile], MCPServer], sessions: SessionRegistry
 ) -> Starlette:
     """Return an app that sends each request to the server of its declared profile.
 
@@ -322,19 +322,39 @@ def _profile_app(
     that it opened. A session that declares another profile later finds no session
     on that server and is refused. A declaration that cannot be read is refused
     too, so no request reaches the full profile by accident.
+
+    The full server starts with the app and runs the jobs. A server takes long
+    enough to build that building all of them would delay the first listing, so
+    each other server starts when the first session of its profile arrives.
     """
-    apps = {
-        profile: server.streamable_http_app(session_idle_timeout=None, host="127.0.0.1")
-        for profile, server in servers.items()
-    }
+    apps: dict[McpProfile, Starlette] = {}
+    running: list[TaskGroup] = []
+    starting = anyio.Lock()
+    closing = anyio.Event()
     header = OWNER_SESSION_HEADER.encode("ascii")
+
+    async def run(
+        profile: McpProfile,
+        *,
+        task_status: TaskStatus[None] = anyio.TASK_STATUS_IGNORED,
+    ) -> None:
+        app = build(profile).streamable_http_app(
+            session_idle_timeout=None, host="127.0.0.1"
+        )
+        async with app.router.lifespan_context(app):
+            apps[profile] = app
+            task_status.started()
+            await closing.wait()
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
-        async with AsyncExitStack() as stack:
-            for app in apps.values():
-                await stack.enter_async_context(app.router.lifespan_context(app))
-            yield
+        async with anyio.create_task_group() as group:
+            running.append(group)
+            await group.start(run, "full")
+            try:
+                yield
+            finally:
+                closing.set()
 
     async def route(scope: Scope, receive: Receive, send: Send) -> None:
         try:
@@ -346,13 +366,16 @@ def _profile_app(
             )
             await response(scope, receive, send)
             return
+        async with starting:
+            if profile not in apps:
+                await running[0].start(run, profile)
         await apps[profile](scope, receive, send)
 
     return Starlette(lifespan=lifespan, routes=[Mount("/", app=route)])
 
 
 async def _listen(
-    servers: Mapping[McpProfile, MCPServer],
+    build: Callable[[McpProfile], MCPServer],
     owner_settings: OwnerSettings,
     layout: OwnerLayout,
     jobs: JobManager,
@@ -376,7 +399,7 @@ async def _listen(
         drain_requested.set()
 
     guard = OwnerGuard(
-        _profile_app(servers, sessions),
+        _profile_app(build, sessions),
         bearer=bearer,
         port=port,
         generation=generation,

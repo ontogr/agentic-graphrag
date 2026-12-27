@@ -15,17 +15,20 @@ from agrag.mcp_server.setup_command import main as setup_main
 
 _EXIT_INVALID_SETTINGS = 2
 _EXIT_OWNER_UNAVAILABLE = 1
-_USAGE = """usage: agrag-mcp [--profile full|retrieval]
+_USAGE = """usage: agrag-mcp [--profile full|ingestion|retrieval-memory]
        agrag-mcp command
 
 With no command, serve the evidence tools over stdio for an MCP client.
 
 options:
-  --profile full        serve every tool (the default)
-  --profile retrieval   serve only the five read-only retrieval tools
+  --profile full              serve every tool (the default)
+  --profile ingestion         serve the tools that import and maintain documents
+  --profile retrieval-memory  serve the tools that answer questions and keep
+                              tasks and decisions
 
 commands:
-  setup codex|claude   install the server and register it with a coding client
+  setup codex|claude [--profile name]
+                       install the server and register it with a coding client
   install-skills       write the workflow guides into the project folders
 
 The server reads its settings from the MCP_* and RELATE_* environment variables.

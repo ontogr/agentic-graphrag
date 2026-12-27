@@ -16,6 +16,9 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import get_args
+
+from agrag.mcp_server.settings import McpProfile
 
 
 PACKAGE_NAME = "agentic-graphrag"
@@ -27,7 +30,7 @@ CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
 
 def main(argv: Sequence[str], *, run: CommandRunner | None = None) -> int:
-    """Parse ``setup <client>`` and run the setup for that client.
+    """Parse ``setup <client> [--profile name]`` and set that client up.
 
     Args:
         argv: Arguments starting with the ``setup`` command.
@@ -44,24 +47,32 @@ def main(argv: Sequence[str], *, run: CommandRunner | None = None) -> int:
     )
     parser.add_argument("command", choices=("setup",))
     parser.add_argument("client", choices=CLIENTS)
+    parser.add_argument("--profile", choices=get_args(McpProfile))
     arguments = parser.parse_args(argv)
-    return setup_client(arguments.client, run=run or _run_command)
+    return setup_client(
+        arguments.client, profile=arguments.profile, run=run or _run_command
+    )
 
 
-def setup_client(client: str, *, run: CommandRunner) -> int:
+def setup_client(
+    client: str, *, profile: McpProfile | None = None, run: CommandRunner
+) -> int:
     """Install the uv tool, prepare the model and register the server.
 
     Args:
         client: Name of the coding client, one of ``CLIENTS``.
+        profile: The tool profile that the registered server starts with. None
+            registers no profile, so ``MCP_PROFILE`` or the default applies.
         run: Runs one command and returns its result.
 
     Returns:
         Zero on success, otherwise one.
     """
+    args = [] if profile is None else ["--profile", profile]
     client_cli = shutil.which(client)
     if client_cli is None:
         print(f"{client} is not on PATH; register the server by hand:", file=sys.stderr)
-        _print_portable_configuration(SERVER_COMMAND)
+        _print_portable_configuration(SERVER_COMMAND, args)
         return 1
     if shutil.which("uv") is None:
         print(
@@ -81,7 +92,7 @@ def setup_client(client: str, *, run: CommandRunner) -> int:
     command = _server_command(run)
 
     if client == "codex":
-        registered = run([client_cli, "mcp", "add", SERVER_NAME, "--", command])
+        registered = run([client_cli, "mcp", "add", SERVER_NAME, "--", command, *args])
     else:
         # The Claude CLI refuses to add a name that already exists, so the entry
         # is removed first. A missing entry makes remove fail, which is expected.
@@ -96,13 +107,14 @@ def setup_client(client: str, *, run: CommandRunner) -> int:
                 SERVER_NAME,
                 "--",
                 command,
+                *args,
             ]
         )
     if registered.returncode != 0:
         _report_failure(f"{client} mcp add", registered)
         return 1
     print(f"registered {SERVER_NAME} with {client}")
-    _print_portable_configuration(command)
+    _print_portable_configuration(command, args)
     return 0
 
 
@@ -142,9 +154,9 @@ def _prepare_embedding_model() -> None:
         print(f"embedding model {settings.model_name} is ready", flush=True)
 
 
-def _print_portable_configuration(command: str) -> None:
+def _print_portable_configuration(command: str, args: list[str]) -> None:
     """Print a stdio entry for clients that are configured by hand."""
-    entry = {"command": command, "args": []}
+    entry = {"command": command, "args": args}
     print(json.dumps({"mcpServers": {SERVER_NAME: entry}}, indent=2))
 
 

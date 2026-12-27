@@ -24,9 +24,9 @@ class CachedEmbedder(Embedder):
     stored and returned as copies, so callers cannot mutate them.
     """
 
-    # The search of the retrieval profile compares four texts of each relation in
-    # scope. Texts that fall out of the cache are read again from the vector store
-    # when the search has one, and embedded otherwise.
+    # Graph search compares four texts of each relation in scope. Texts that fall out
+    # of the cache are read again from the vector store when the search has one, and
+    # embedded otherwise.
     def __init__(self, inner: Embedder, *, maxsize: int = 20000) -> None:
         """Build the cached embedder.
 

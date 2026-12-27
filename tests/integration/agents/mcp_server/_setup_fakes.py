@@ -91,9 +91,9 @@ def write_fake_clis(bin_dir: Path) -> None:
     write_executable(bin_dir / "claude", _FAKE_CLAUDE)
 
 
-def run_setup(client: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def run_setup(client: str, monkeypatch: pytest.MonkeyPatch, *more: str) -> None:
     """Run the command as ``agentic-graphrag setup <client>`` and expect success."""
-    monkeypatch.setattr(sys, "argv", ["agentic-graphrag", "setup", client])
+    monkeypatch.setattr(sys, "argv", ["agentic-graphrag", "setup", client, *more])
     with pytest.raises(SystemExit) as raised:
         main()
     assert raised.value.code == 0

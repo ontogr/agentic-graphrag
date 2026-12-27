@@ -1,4 +1,4 @@
-"""The five read-only tools of the retrieval profile, served over MCP.
+"""The five read-only retrieval tools, served over MCP.
 
 Each tool passes one call to the ``EvidenceReader`` of its session and returns the reply
 text. The session remembers the documents and the original text that its replies show,
@@ -80,9 +80,12 @@ def register_retrieval_tools(
     vector_store: VectorStore | None,
     reranker: Reranker | None,
     retrieval_settings: RetrievalSettings,
-    remember_reads: bool = False,
 ) -> None:
     """Register the five retrieval tools on a server.
+
+    A session keeps what its replies show. Task writes record those documents, and
+    an open call keeps the original text that it delivers as read. Only text
+    delivered to its end can be cited.
 
     Args:
         server: The server that receives the tools.
@@ -92,9 +95,6 @@ def register_retrieval_tools(
         vector_store: Optional external vector store of the graph.
         reranker: Optional reranker of the passage search.
         retrieval_settings: Settings of the passage search.
-        remember_reads: Whether a session keeps what its replies show. Task writes
-            then record the documents, and an open call keeps the original text
-            that it delivers as read. Only text delivered to its end can be cited.
     """
 
     def reader_of(ctx: Context[Any, Any]) -> EvidenceReader:
@@ -144,15 +144,14 @@ def register_retrieval_tools(
         reply = await _read(
             reader_of(ctx).search(query, target=target, within=within, cursor=cursor)
         )
-        if remember_reads:
-            state = sessions.state(ctx)
-            state.read_document_keys.update(
-                shown_document_keys(
-                    reply.view,
-                    [group.text for group in reply.groups],
-                    [item for group in reply.groups for item in group.items],
-                )
+        state = sessions.state(ctx)
+        state.read_document_keys.update(
+            shown_document_keys(
+                reply.view,
+                [group.text for group in reply.groups],
+                [item for group in reply.groups for item in group.items],
             )
+        )
         if reply.nothing_known:
             raise ToolError(reply.text)
         return reply.text
@@ -171,21 +170,18 @@ def register_retrieval_tools(
     ) -> str:
         """Open records and original text by id."""
         reply = await _read(reader_of(ctx).open_ids(ids, scope=scope, cursor=cursor))
-        if remember_reads:
-            state = sessions.state(ctx)
-            state.read_document_keys.update(
-                shown_document_keys(
-                    reply.view, [reply.records.text], reply.records.items
-                )
-            )
-            await keep_delivered_text(
-                store,
-                reply.records.items,
-                scope=state.settings.scope,
-                timeout=state.settings.request_deadline_seconds,
-                fetches=state.fetched_evidence,
-                consulted=state.consulted_evidence,
-            )
+        state = sessions.state(ctx)
+        state.read_document_keys.update(
+            shown_document_keys(reply.view, [reply.records.text], reply.records.items)
+        )
+        await keep_delivered_text(
+            store,
+            reply.records.items,
+            scope=state.settings.scope,
+            timeout=state.settings.request_deadline_seconds,
+            fetches=state.fetched_evidence,
+            consulted=state.consulted_evidence,
+        )
         return reply.text
 
     @server.tool(
@@ -207,8 +203,7 @@ def register_retrieval_tools(
                 ids, kind=kind, relation=relation, cursor=cursor
             )
         )
-        if remember_reads:
-            _remember_page(sessions.state(ctx), reply)
+        _remember_page(sessions.state(ctx), reply)
         return reply.text
 
     @server.tool(
@@ -225,8 +220,7 @@ def register_retrieval_tools(
     ) -> str:
         """Find the shortest chains between two entities."""
         reply = await _read(reader_of(ctx).find_path(start, end, cursor=cursor))
-        if remember_reads:
-            _remember_page(sessions.state(ctx), reply)
+        _remember_page(sessions.state(ctx), reply)
         return reply.text
 
 

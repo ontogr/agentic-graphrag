@@ -1,9 +1,9 @@
 """Build the local MCP server that exposes the evidence operations as tools.
 
-The full profile serves every tool, and the retrieval profile serves five read-only
-ones. Each tool is a thin layer over ``agrag.evidence`` or the project-scoped history
-and decision services. The layer adds trusted scope, output limits, and write
-gates.
+The full profile serves every tool, and the ingestion and retrieval-memory profiles
+serve a part of them. Each tool is a thin layer over ``agrag.evidence`` or the
+project-scoped history and decision services. The layer adds trusted scope, output
+limits, and write gates.
 """
 
 import logging
@@ -34,7 +34,12 @@ from agrag.mcp_server.client_work_tools import register_client_work_tools
 from agrag.mcp_server.graph_destructive_tools import register_graph_destructive_tools
 from agrag.mcp_server.graph_slot import GraphSlot
 from agrag.mcp_server.graph_write_tools import register_graph_write_tools
-from agrag.mcp_server.guidance import SERVER_INSTRUCTIONS, register_guide_tool
+from agrag.mcp_server.guidance import (
+    INGESTION_INSTRUCTIONS,
+    MEMORY_INSTRUCTIONS,
+    SERVER_INSTRUCTIONS,
+    register_guide_tool,
+)
 from agrag.mcp_server.jobs import JobManager, register_job_tools
 from agrag.mcp_server.packaged_skills import load_packaged_skills
 from agrag.mcp_server.read_tools import (
@@ -42,12 +47,9 @@ from agrag.mcp_server.read_tools import (
     register_history_read_tools,
     register_resource_read_tools,
 )
-from agrag.mcp_server.retrieval_tools import (
-    RETRIEVAL_INSTRUCTIONS,
-    register_retrieval_tools,
-)
+from agrag.mcp_server.retrieval_tools import register_retrieval_tools
 from agrag.mcp_server.sessions import SessionRegistry
-from agrag.mcp_server.settings import McpServerSettings
+from agrag.mcp_server.settings import McpProfile, McpServerSettings
 from agrag.mcp_server.skills_extension import SkillsExtension
 from agrag.mcp_server.write_tools import register_write_tools
 from agrag.retrieval.settings import RetrievalSettings
@@ -56,6 +58,72 @@ from agrag.vectordb.base import VectorStore
 
 _LOGGER = logging.getLogger(__name__)
 _SERVER_NAME = "agrag-evidence"
+
+_SHARED_TOOLS = {"agrag_guide", "agrag_list_documents"}
+_INGESTION_TOOLS = frozenset(
+    _SHARED_TOOLS
+    | {
+        "agrag_add_document",
+        "agrag_add_file",
+        "agrag_update_document",
+        "agrag_delete_document",
+        "agrag_get_job",
+        "agrag_cancel_job",
+        "agrag_list_pending_work",
+        "agrag_submit_work_results",
+        "agrag_get_schema",
+        "agrag_preview_schema_source",
+        "agrag_apply_schema_additions",
+        "agrag_replace_schema",
+        "agrag_list_matches",
+        "agrag_deactivate_match",
+        "agrag_lift_keep_apart",
+        "agrag_consolidate_entities",
+        "agrag_reevaluate_matches",
+        "agrag_preview_communities",
+        "agrag_apply_communities",
+        "agrag_repair_vectors",
+        "agrag_prune_vectors",
+    }
+)
+_RETRIEVAL_MEMORY_TOOLS = frozenset(
+    _SHARED_TOOLS
+    | {
+        "agrag_get_started",
+        "agrag_search",
+        "agrag_open",
+        "agrag_list_neighbors",
+        "agrag_find_path",
+        "agrag_search_themes",
+        "agrag_create_task",
+        "agrag_get_task",
+        "agrag_set_step",
+        "agrag_list_steps",
+        "agrag_record_event",
+        "agrag_list_events",
+        "agrag_fetch_event",
+        "agrag_record_decision",
+        "agrag_search_decisions",
+        "agrag_get_decision",
+        "agrag_list_conflicts",
+        "agrag_list_support_history",
+        "agrag_list_decisions",
+        "agrag_list_decisions_for_review",
+        "agrag_supersede_decision",
+        "agrag_reaffirm_decision",
+        "agrag_continue_decision_review",
+        "agrag_reject_decision",
+        "agrag_delete_task",
+        "agrag_redact_event",
+    }
+)
+# The instructions and the tools of each profile. The full profile is the union of
+# the narrow ones.
+_PROFILES: dict[McpProfile, tuple[str, frozenset[str]]] = {
+    "full": (SERVER_INSTRUCTIONS, _INGESTION_TOOLS | _RETRIEVAL_MEMORY_TOOLS),
+    "ingestion": (INGESTION_INSTRUCTIONS, _INGESTION_TOOLS),
+    "retrieval-memory": (MEMORY_INSTRUCTIONS, _RETRIEVAL_MEMORY_TOOLS),
+}
 
 
 @dataclass
@@ -87,7 +155,7 @@ async def _report_busy_graph(
 
 def _store_lifespan(
     store: GraphStore,
-    jobs: JobManager | None,
+    jobs: JobManager,
     settings: McpServerSettings,
 ) -> Callable[[MCPServer], AbstractAsyncContextManager[_ServerState]]:
     """Return a lifespan that connects the store once per server process.
@@ -95,8 +163,7 @@ def _store_lifespan(
     Args:
         store: The graph store the server reads. The lifespan connects it but
             does not close it.
-        jobs: Manager whose background tasks keep running until shutdown. None
-            for a server without jobs, which then writes nothing at startup.
+        jobs: Manager whose background tasks keep running until shutdown.
         settings: The default document scope to diagnose at startup.
 
     Returns:
@@ -123,13 +190,17 @@ def _store_lifespan(
                         "%d document scope entries match no stored document",
                         len(resolved.unmatched),
                     )
-            if jobs is None:
-                yield _ServerState()
+            if jobs.task_group is not None:
+                # Another server of this process already runs the jobs.
+                yield _ServerState(jobs=jobs, task_group=jobs.task_group)
                 return
             await jobs.mark_expired()
             async with anyio.create_task_group() as group:
                 jobs.task_group = group
-                yield _ServerState(jobs=jobs, task_group=group)
+                try:
+                    yield _ServerState(jobs=jobs, task_group=group)
+                finally:
+                    jobs.task_group = None
         except Exception:
             _LOGGER.exception("Could not prepare MCP jobs")
             raise
@@ -223,23 +294,6 @@ def build_server(  # noqa: PLR0915
         retrieval = retrieval_settings or RetrievalSettings()
     sessions = sessions or SessionRegistry(store, settings)
     cached_embedder = CachedEmbedder(embedder)
-    if settings.profile == "retrieval":
-        retrieval_server = MCPServer(
-            name=_SERVER_NAME,
-            instructions=RETRIEVAL_INSTRUCTIONS,
-            middleware=[_report_busy_graph],
-            lifespan=_store_lifespan(store, None, settings),
-        )
-        register_retrieval_tools(
-            retrieval_server,
-            store,
-            cached_embedder,
-            sessions,
-            vector_store=vector_store,
-            reranker=reranker,
-            retrieval_settings=retrieval,
-        )
-        return retrieval_server
     jobs = jobs or JobManager(store)
     graph_slot = graph_slot or GraphSlot(
         store, cached_embedder, vector_store, extractor
@@ -272,9 +326,10 @@ def build_server(  # noqa: PLR0915
             )
 
     skills = load_packaged_skills()
+    instructions, menu = _PROFILES[settings.profile]
     server = MCPServer(
         name=_SERVER_NAME,
-        instructions=SERVER_INSTRUCTIONS,
+        instructions=instructions,
         extensions=[SkillsExtension(skills)],
         middleware=[_report_busy_graph, admit_mutations],
         lifespan=_store_lifespan(store, jobs, settings),
@@ -301,7 +356,8 @@ def build_server(  # noqa: PLR0915
         vector_store=vector_store,
         reranker=reranker,
         retrieval_settings=retrieval,
-        remember_reads=True,
     )
+    for name in _PROFILES["full"][1] - menu:
+        server.remove_tool(name)
 
     return server
