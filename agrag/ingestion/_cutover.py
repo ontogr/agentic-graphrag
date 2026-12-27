@@ -1126,10 +1126,7 @@ async def _run_leased(  # noqa: PLR0915
     created = list(created_entity_ids)
     try:
         vector_work = await _build_vector_work(
-            graph_store,
-            deferred,
-            change,
-            in_place=in_place,
+            graph_store, deferred, change, in_place=in_place
         )
     except (asyncio.CancelledError, Exception):
         await _rollback(
