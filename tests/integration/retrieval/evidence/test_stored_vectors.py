@@ -369,6 +369,29 @@ class TestRelationRecordsInAnExternalStore:
         assert vector_store.before_delete is None
         assert before <= after
 
+    async def test_purge_removes_records_that_a_refresh_failed_to_delete(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An old text whose deletion failed leaves the store with its document."""
+        async with isolated_test_store() as (store, _):
+            vector_store = _DeletingStore(collection_prefix=uuid4().hex[:8])
+            graph = await open_mill(
+                store, vector_store=vector_store, documents=DOCUMENTS | SHORT_NAME
+            )
+            configure_server_model(monkeypatch, join_marked("Brook"))
+
+            async def fail() -> None:
+                raise ConnectionError("the vector store is unreachable")
+
+            vector_store.before_delete = fail
+            report = await graph.consolidate(apply=True)
+            await graph.purge_document(NOTES)
+            texts = await _relation_record_texts(vector_store)
+
+        assert vector_store.before_delete is None
+        assert [f.error_type for f in report.failures] == ["PartialRelationWriteError"]
+        assert not any("Ada Brook" in text for text in texts)
+
     @pytest.mark.parametrize("never_listed", [False, True])
     async def test_repair_counts_every_record_that_it_restores(
         self, never_listed: bool

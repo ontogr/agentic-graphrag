@@ -103,17 +103,28 @@ async def refresh_relation_vectors(
 
 
 class PartialRelationWriteError(Exception):
-    """The external store took records that the graph could not list as current.
+    """A write stopped between the external store and the graph listing.
 
     Attributes:
-        text_ids: The ids of those records. Their relationships list them as out of
-            date, so a later refresh writes them again.
+        text_ids: The ids that the write was adding or replacing. The graph still
+            lists them, so a later refresh or cleanup handles their records.
     """
 
     def __init__(self, text_ids: Sequence[UUID], cause: Exception) -> None:
-        """Keep the ids and name the graph failure."""
-        super().__init__(f"relation texts were not listed: {cause}")
+        """Keep the ids and name the failure."""
+        super().__init__(f"relation records were not written: {cause}")
         self.text_ids = list(text_ids)
+
+    def stage_failure(self) -> StageFailure:
+        """Record the failure in the shape that write results report."""
+        trace_id, span_id = record_stage_failure(self)
+        return StageFailure(
+            item_id=",".join(str(text_id) for text_id in self.text_ids),
+            error_type=type(self).__name__,
+            error_message=str(self),
+            trace_id=trace_id,
+            span_id=span_id,
+        )
 
 
 @dataclass(frozen=True)
@@ -210,11 +221,11 @@ async def _write_batch(
     pending: Sequence[_Pending],
     vectors_by_text: Mapping[str, list[float]],
 ) -> None:
-    """Write the texts of one batch and delete the records that it unlists.
+    """Write the texts of one batch and delete the records that it replaces.
 
-    With ``vector_store``, the new ids are listed as out of date, then their records
-    are written, then the ids are listed as current. A relationship that changed in
-    between is skipped, and the records that nothing lists as current are deleted.
+    Raises:
+        PartialRelationWriteError: A failure left the external store and the graph
+            listing out of step for some ids.
     """
     rows: list[dict[str, Any]] = []
     records: list[VectorRecord] = []
@@ -240,6 +251,14 @@ async def _write_batch(
                     )
                 )
         stored_entries = list(entry.state["texts"] or [])
+        if vector_store is not None:
+            # Replaced ids stay listed until their records are deleted.
+            texts.extend(
+                f"{OUT_OF_DATE_MARK}{text_id}"
+                for text_id in sorted(
+                    listed_text_ids(stored_entries) - set(entry.needed)
+                )
+            )
         rows.append(
             {
                 "source_id": entry.item.source.stored_id,
@@ -250,23 +269,51 @@ async def _write_batch(
                 "texts": texts,
             }
         )
-    if vector_store is not None and records:
+    if vector_store is None:
+        await _set_texts(graph_store, rows)
+        return
+    changed = [record.id for record in records]
+    for entry in pending:
+        stored = entry.state["texts"] or []
+        changed.extend(listed_text_ids(stored) - set(entry.needed))
+    try:
+        await _write_external(graph_store, vector_store, pending, rows, records)
+    except Exception as exc:
+        if not changed:
+            raise
+        raise PartialRelationWriteError(changed, exc) from exc
+
+
+async def _write_external(
+    graph_store: GraphStore,
+    vector_store: VectorStore,
+    pending: Sequence[_Pending],
+    rows: list[dict[str, Any]],
+    records: list[VectorRecord],
+) -> None:
+    """Write one batch to the external store and the graph.
+
+    The new ids are listed as out of date, then their records are written, then
+    the ids are listed as current. A relationship that changed in between is
+    skipped. Replaced ids leave the listing after their records are deleted.
+    """
+    if records:
         records = await _list_before_writing(graph_store, rows, records)
         if records:
             await vector_store.upsert(VectorKind.RELATION, records)
-    try:
-        written = await _set_texts(graph_store, rows)
-    except Exception as exc:
-        if not records:
-            raise
-        raise PartialRelationWriteError([record.id for record in records], exc) from exc
-    if vector_store is None:
-        return
+    written = await _set_texts(graph_store, rows)
     if records:
         await _mark_missing_records(graph_store, vector_store, records)
     await delete_unlisted_relation_texts(
         graph_store, vector_store, _replaced_ids(pending, written)
     )
+    cleared: list[dict[str, Any]] = []
+    for row in rows:
+        kept = [t for t in row["texts"] if not t.startswith(OUT_OF_DATE_MARK)]
+        if row["relation_id"] in written and len(kept) < len(row["texts"]):
+            cleared.append({**row, "before": row["texts"], "texts": kept})
+    if cleared:
+        await _set_texts(graph_store, cleared)
 
 
 def _replaced_ids(pending: Sequence[_Pending], written: set[str]) -> list[UUID]:

@@ -150,15 +150,7 @@ async def finish_job(
         ],
     )
     if isinstance(refresh_error, PartialRelationWriteError):
-        failures.append(
-            _vector_failure(
-                refresh_error,
-                [
-                    VectorTarget(kind=VectorKind.RELATION, id=text_id)
-                    for text_id in refresh_error.text_ids
-                ],
-            )
-        )
+        failures.append(refresh_error.stage_failure())
     relation_texts = [
         target.id
         for target in vector_work.deletes

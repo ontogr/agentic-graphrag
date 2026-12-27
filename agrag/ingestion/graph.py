@@ -120,6 +120,7 @@ from agrag.ingestion._ingest_pipeline import ingest_chunks
 from agrag.ingestion._job_cleanup import finish_job
 from agrag.ingestion._mentions import source_name as build_source_name
 from agrag.ingestion._relation_vectors import (
+    PartialRelationWriteError,
     refresh_relation_vectors,
     repair_relation_vectors,
 )
@@ -1644,12 +1645,15 @@ class Graph:
             llm_enabled=self._llm_enabled,
         )
         if apply:
-            await refresh_relation_vectors(
+            error = await refresh_relation_vectors(
                 self._graph_store,
                 self._embedder,
                 self._schema,
                 vector_store=self._vector_store,
             )
+            if isinstance(error, PartialRelationWriteError):
+                failures = [*report.failures, error.stage_failure()]
+                report = report.model_copy(update={"failures": failures})
         return report
 
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
@@ -2052,12 +2056,18 @@ class Graph:
                     PostCommitFailure(item_id=results[-1].item_id, failure=failure)
                     for failure in failures
                 )
-                await refresh_relation_vectors(
+                error = await refresh_relation_vectors(
                     self._graph_store,
                     self._embedder,
                     self._schema,
                     vector_store=self._vector_store,
                 )
+                if isinstance(error, PartialRelationWriteError):
+                    post_commit_failures.append(
+                        PostCommitFailure(
+                            item_id=results[-1].item_id, failure=error.stage_failure()
+                        )
+                    )
         return SubmitOutcome(
             accepted=accepted,
             errors=errors,
