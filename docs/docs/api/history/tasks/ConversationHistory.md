@@ -23,6 +23,7 @@ returns `request_id_reused`.
 - [**get_task**](#agrag-history-tasks-ConversationHistory-get_task) – Read the bounded resume view of a task.
 - [**list_events**](#agrag-history-tasks-ConversationHistory-list_events) – Read events of a task in sequence order, one page at a time.
 - [**list_steps**](#agrag-history-tasks-ConversationHistory-list_steps) – Read one bounded page of steps, with a name cursor for continuation.
+- [**read_source_documents**](#agrag-history-tasks-ConversationHistory-read_source_documents) – Read the documents behind history content that is about to be delivered.
 - [**record_decision_reads**](#agrag-history-tasks-ConversationHistory-record_decision_reads) – Persist decision ids delivered to a task without writing an event.
 - [**record_document_reads**](#agrag-history-tasks-ConversationHistory-record_document_reads) – Persist document keys delivered to a task without writing an event.
 - [**record_event**](#agrag-history-tasks-ConversationHistory-record_event) – Append one raw event to a task.
@@ -41,7 +42,7 @@ returns `request_id_reused`.
 ## `create_task` \{#agrag-history-tasks-ConversationHistory-create_task}
 
 ```python
-create_task(task_name:str, goal:str, *, request_id:str | None = None, read_document_keys:Sequence[str] = (), read_decision_ids:Sequence[str] = (), read_task_names:Sequence[str] = ()) -> CreateTaskResult
+create_task(task_name:str, goal:str, *, request_id:str | None = None, read_document_keys:Sequence[str] = (), read_decision_ids:Sequence[str] = (), read_task_names:Sequence[str] = (), read_documents_unknown:bool = False) -> CreateTaskResult
 ```
 
 Create a task, or return the existing task of that name.
@@ -61,6 +62,8 @@ the reads it has.
   task existed. They are stored with the new task.
 - **read_task_names** (<code>Sequence\[str\]</code>) – Names of the tasks the caller read before the task
   existed. The documents behind them are stored with the new task.
+- **read_documents_unknown** (<code>bool</code>) – Whether the caller read content whose
+  documents are not known. The new task then has no document list.
 
 **Returns:**
 
@@ -123,6 +126,27 @@ list_steps(task_name:str, state:StepState, *, after_name:str | None = None, limi
 ```
 
 Read one bounded page of steps, with a name cursor for continuation.
+
+## `read_source_documents` \{#agrag-history-tasks-ConversationHistory-read_source_documents}
+
+```python
+read_source_documents(*, task_names:Sequence[str] = (), decision_ids:Sequence[str] = ()) -> tuple[set[str] | None, bool]
+```
+
+Read the documents behind history content that is about to be delivered.
+
+A caller that records its reads later keeps these documents, so they are
+known after a source task is deleted.
+
+**Parameters:**
+
+- **task_names** (<code>Sequence\[str\]</code>) – Names of the tasks whose content is delivered.
+- **decision_ids** (<code>Sequence\[str\]</code>) – Ids of the decisions whose content is delivered.
+
+**Returns:**
+
+- <code>set\[str\] | None</code> – The document keys, or None when they are not known, and whether one
+- <code>bool</code> – of the named tasks or decisions no longer exists.
 
 ## `record_decision_reads` \{#agrag-history-tasks-ConversationHistory-record_decision_reads}
 
@@ -196,7 +220,7 @@ event records the hash of the full text. No model is called.
 ## `record_source_reads` \{#agrag-history-tasks-ConversationHistory-record_source_reads}
 
 ```python
-record_source_reads(task_name:str, supports:Sequence[SupportInput], *, read_task_names:Sequence[str] = ()) -> bool
+record_source_reads(task_name:str, supports:Sequence[SupportInput], *, read_task_names:Sequence[str] = (), read_documents_unknown:bool = False) -> bool
 ```
 
 Persist the documents behind history content delivered to a task.
@@ -210,6 +234,8 @@ a document list makes this task's list unknown.
 - **task_name** (<code>str</code>) – The task that received the content.
 - **supports** (<code>Sequence\[[SupportInput](../../common/data_models/decision/SupportInput.md)\]</code>) – The events or decisions whose content was delivered.
 - **read_task_names** (<code>Sequence\[str\]</code>) – Names of the tasks whose content was delivered.
+- **read_documents_unknown** (<code>bool</code>) – Whether content was delivered whose documents
+  are not known. The task's list then becomes unknown.
 
 **Returns:**
 

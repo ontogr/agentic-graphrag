@@ -86,6 +86,7 @@ from agrag.decisions import (
     DecisionTraces,
     _add_source_provenance,
     _decision_from_row,
+    _read_source_keys,
 )
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.errors import GraphStoreConstraintViolationError
@@ -310,6 +311,7 @@ class ConversationHistory:
         read_document_keys: Sequence[str] = (),
         read_decision_ids: Sequence[str] = (),
         read_task_names: Sequence[str] = (),
+        read_documents_unknown: bool = False,
     ) -> CreateTaskResult:
         """Create a task, or return the existing task of that name.
 
@@ -327,6 +329,8 @@ class ConversationHistory:
                 task existed. They are stored with the new task.
             read_task_names: Names of the tasks the caller read before the task
                 existed. The documents behind them are stored with the new task.
+            read_documents_unknown: Whether the caller read content whose
+                documents are not known. The new task then has no document list.
 
         Returns:
             The task when recorded. Otherwise ``task_exists`` when the name is
@@ -345,6 +349,7 @@ class ConversationHistory:
                 read_document_keys=read_document_keys,
                 read_decision_ids=read_decision_ids,
                 read_task_names=read_task_names,
+                read_documents_unknown=read_documents_unknown,
             ),
         )
 
@@ -485,6 +490,7 @@ class ConversationHistory:
         supports: Sequence[SupportInput],
         *,
         read_task_names: Sequence[str] = (),
+        read_documents_unknown: bool = False,
     ) -> bool:
         """Persist the documents behind history content delivered to a task.
 
@@ -496,12 +502,14 @@ class ConversationHistory:
             task_name: The task that received the content.
             supports: The events or decisions whose content was delivered.
             read_task_names: Names of the tasks whose content was delivered.
+            read_documents_unknown: Whether content was delivered whose documents
+                are not known. The task's list then becomes unknown.
 
         Returns:
             True when the documents were recorded, False for a missing or
             hidden task.
         """
-        if not supports and not read_task_names:
+        if not supports and not read_task_names and not read_documents_unknown:
             return False
         task = await _find_task(
             self._store, self._project_id, task_name, scope=self._scope
@@ -518,10 +526,34 @@ class ConversationHistory:
                 supports=supports,
                 task_names=read_task_names,
                 read_keys=set(),
+                unknown=read_documents_unknown,
             )
             return True
 
         return bool(await self._store.run_in_transaction(work))
+
+    async def read_source_documents(
+        self, *, task_names: Sequence[str] = (), decision_ids: Sequence[str] = ()
+    ) -> tuple[set[str] | None, bool]:
+        """Read the documents behind history content that is about to be delivered.
+
+        A caller that records its reads later keeps these documents, so they are
+        known after a source task is deleted.
+
+        Args:
+            task_names: Names of the tasks whose content is delivered.
+            decision_ids: Ids of the decisions whose content is delivered.
+
+        Returns:
+            The document keys, or None when they are not known, and whether one
+            of the named tasks or decisions no longer exists.
+        """
+        return await _read_source_keys(
+            self._store,
+            project_id=self._project_id,
+            task_names=task_names,
+            decision_ids=decision_ids,
+        )
 
     async def set_step(
         self,
@@ -1007,6 +1039,7 @@ class ConversationHistory:
         read_document_keys: Sequence[str],
         read_decision_ids: Sequence[str],
         read_task_names: Sequence[str],
+        read_documents_unknown: bool,
     ) -> CreateTaskResult:
         """Create the task, or return an existing visible one with the same goal."""
         existing = await _find_task_row(
@@ -1042,6 +1075,7 @@ class ConversationHistory:
             ],
             task_names=read_task_names,
             read_keys=set(),
+            unknown=read_documents_unknown,
         )
         task = Task(
             id=task_id,

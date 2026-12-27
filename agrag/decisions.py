@@ -181,6 +181,56 @@ def _outcome_keys(outcomes: Sequence[FetchOutcome]) -> set[str]:
     return {key for outcome in outcomes if (key := outcome.document_key)}
 
 
+async def _read_source_keys(
+    reader: GraphStore | GraphStoreTransaction,
+    *,
+    project_id: str,
+    task_names: Sequence[str],
+    decision_ids: Sequence[str],
+) -> tuple[set[str] | None, bool]:
+    """Read the documents behind tasks and decisions, with the work they cite.
+
+    The walk repeats over the decisions that the decisions cite until no new id
+    appears, so a citation cannot escape scope through an older task.
+
+    Returns:
+        The document keys, or None when some of that work has no document list,
+        and whether one of the named tasks or decisions no longer exists.
+    """
+    pending_task_names = sorted(set(task_names))
+    cited_ids = set(decision_ids)
+    named = set(pending_task_names) | cited_ids
+    missing = False
+    keys: set[str] = set()
+    visited: set[str] = set()
+    while pending_task_names or (cited_ids - visited):
+        pending = sorted(cited_ids - visited)
+        visited.update(pending)
+        rows = await reader.execute_read(
+            support_source_read_keys_query(),
+            {
+                "project_id": project_id,
+                "task_names": pending_task_names,
+                "decision_ids": pending,
+            },
+        )
+        # The first read returns a row for every named source that exists.
+        missing = missing or bool(named - {row["source"] for row in rows})
+        named = set()
+        if any(row["keys"] is None for row in rows):
+            return None, missing
+        for row in rows:
+            keys.update(row["keys"])
+        pending_task_names = []
+        if pending:
+            cited = await reader.execute_read(
+                cited_decision_ids_query(),
+                {"project_id": project_id, "decision_ids": pending},
+            )
+            cited_ids.update(str(row["decision_id"]) for row in cited)
+    return keys, missing
+
+
 async def _add_source_provenance(
     tx: GraphStoreTransaction,
     *,
@@ -189,48 +239,31 @@ async def _add_source_provenance(
     supports: Sequence[SupportInput],
     read_keys: set[str],
     task_names: Sequence[str] = (),
+    unknown: bool = False,
 ) -> None:
     """Add what a task read, and what its cited work read, to its document list.
 
     Event supports and ``task_names`` name tasks, whose document lists are added
-    whole. Decision supports name a decision id, and the walk repeats over the
-    decisions that those decisions cite until no new id appears, so a citation
-    cannot escape scope through an older task. Cited work without a document
-    list makes this task's list unknown too.
+    whole. Decision supports name a decision id, and the decisions that it cites
+    are followed. Cited work without a document list, or ``unknown``, makes this
+    task's list unknown too.
     """
-    pending_task_names = sorted(
-        {item.task_name for item in supports if isinstance(item, EventSupportInput)}
-        | set(task_names)
+    cited, _ = await _read_source_keys(
+        tx,
+        project_id=project_id,
+        task_names=[
+            *task_names,
+            *(i.task_name for i in supports if isinstance(i, EventSupportInput)),
+        ],
+        decision_ids=[
+            i.decision_id for i in supports if isinstance(i, DecisionSupportInput)
+        ],
     )
-    decision_ids = {
-        item.decision_id for item in supports if isinstance(item, DecisionSupportInput)
-    }
-    keys = set(read_keys)
     params = {"project_id": project_id, "task_name": task_name}
-    visited: set[str] = set()
-    while pending_task_names or (decision_ids - visited):
-        pending = sorted(decision_ids - visited)
-        visited.update(pending)
-        rows = await tx.execute_read(
-            support_source_read_keys_query(),
-            {
-                "project_id": project_id,
-                "task_names": pending_task_names,
-                "decision_ids": pending,
-            },
-        )
-        if any(row["keys"] is None for row in rows):
-            await tx.execute_write(forget_task_read_keys_query(), params)
-            return
-        for row in rows:
-            keys.update(row["keys"])
-        pending_task_names = []
-        if pending:
-            cited = await tx.execute_read(
-                cited_decision_ids_query(),
-                {"project_id": project_id, "decision_ids": pending},
-            )
-            decision_ids.update(str(row["decision_id"]) for row in cited)
+    if unknown or cited is None:
+        await tx.execute_write(forget_task_read_keys_query(), params)
+        return
+    keys = read_keys | cited
     if keys:
         await tx.execute_write(
             union_task_read_keys_query(), {**params, "keys": sorted(keys)}

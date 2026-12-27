@@ -89,6 +89,7 @@ async def _record_session_reads(state: SessionState, task_name: str) -> None:
             for decision_id in sorted(state.read_decision_ids)
         ],
         read_task_names=sorted(state.read_task_names),
+        read_documents_unknown=state.read_documents_unknown,
     )
 
 
@@ -146,6 +147,7 @@ def register_write_tools(  # noqa: PLR0915
                 read_document_keys=sorted(state.read_document_keys),
                 read_decision_ids=sorted(state.read_decision_ids),
                 read_task_names=sorted(state.read_task_names),
+                read_documents_unknown=state.read_documents_unknown,
             )
 
         return await bounded_result(
