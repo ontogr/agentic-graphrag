@@ -39,7 +39,8 @@ class TestParseCitations:
         assert parsed.malformed_tokens == ()
 
     @pytest.mark.parametrize(
-        "text", ["[S1bcdf P2bcdf]", "[S1bcdf and P2bcdf]", "[source S1bcdf]"]
+        "text",
+        ["[S1bcdf P2bcdf]", "[S1bcdf and P2bcdf]", "[source S1bcdf]", "[S1bcdf.]"],
     )
     def test_unresolved_full_handles_in_brackets_are_reported(self, text: str) -> None:
         """A full handle in brackets is a citation even among other words."""

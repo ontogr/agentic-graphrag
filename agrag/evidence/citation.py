@@ -88,7 +88,7 @@ def parse_citations(text: str) -> ParsedCitations:
             try:
                 decode_evidence_id(token)
             except MalformedEvidenceIdError:
-                if _CITATION_WORD_LIKE.fullmatch(token):
+                if _CITATION_WORD_LIKE.fullmatch(token.strip(".:!?")):
                     invalid = True
             else:
                 ids.append(token)

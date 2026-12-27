@@ -5,6 +5,7 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from contextlib import AsyncExitStack
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -26,6 +27,7 @@ from agrag.common.data_models.agent_answer import AgentAnswer
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.task import EventKind
 from agrag.embedding.base import Embedder
+from agrag.evidence import EvidenceReader
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
 from tests.integration._backend import build_test_store, isolated_test_store
@@ -579,6 +581,47 @@ class TestAgentAnswerIntegration:
             isinstance(message, ToolMessage) and message.name == "agrag_open"
             for message in result["messages"]
         )
+
+    async def test_handle_cut_from_a_reply_is_reported_invalid(
+        self, monkeypatch: MonkeyPatch
+    ) -> None:
+        """A handle that no tool reply showed is not a citation."""
+        monkeypatch.setattr(
+            "agrag.agents.tools.reading.EvidenceReader",
+            partial(EvidenceReader, reply_bytes=1700),
+        )
+        cited: list[str] = []
+
+        def cite_cut_source(reply: str) -> AgentAnswer:
+            """Cite the source handle that follows the last one in the reply."""
+            handles = re.findall(r"\bS(\d+)([a-z]+)\b", reply)
+            number, tag = max(handles, key=lambda handle: int(handle[0]))
+            cited.append(f"S{int(number) + 1}{tag}")
+            return AgentAnswer(
+                answer=f"Claim [{cited[0]}].",
+                support_status="supported",
+                citations=[],
+            )
+
+        model = _FinalModel(
+            search_args=[{"query": "Ada Brook neighbours"}],
+            answer=None,
+            answer_for_reply=cite_cut_source,
+        )
+        async with isolated_test_store() as (store, _environment):
+            await open_mill(store)
+            result = await _build_agent_with_model(
+                monkeypatch,
+                store,
+                f"cut-handle-{uuid4().hex}",
+                model,
+                AgentSettings(max_tool_calls=1),
+                scope=frozenset({NOTES}),
+                embedder=BagOfWordsEmbedder(),
+            ).ainvoke({"question": "Neighbours?"})
+
+        assert result["invalid_citations"] == [f"[{cited[0]}]"]
+        assert result["citations"] == []
 
     async def test_entity_id_citation_gets_one_repair_then_is_reported_invalid(
         self, monkeypatch: MonkeyPatch
