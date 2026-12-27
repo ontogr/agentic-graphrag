@@ -10,7 +10,7 @@ import logging
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, TypeVar
+from typing import Any, TypeVar
 
 from agrag.common.data_models.discovery import DiscoveryRoute
 from agrag.common.data_models.document_run import DocumentRunState
@@ -24,6 +24,13 @@ from agrag.common.data_models.record_view import (
 )
 from agrag.cypher.document_runs import unfinished_run_keys_query
 from agrag.embedding.base import Embedder
+from agrag.evidence.contract import (
+    DEFAULT_REPLY_BYTES,
+    DEFAULT_REQUEST_DEADLINE_SECONDS,
+    ConnectionKind,
+    SearchTarget,
+    SourceWindow,
+)
 from agrag.evidence.cursors import SearchCursorError
 from agrag.evidence.delivery import Block, deliver
 from agrag.evidence.grouped import search_records
@@ -48,10 +55,6 @@ from agrag.vectordb.base import VectorStore
 
 _LOGGER = logging.getLogger(__name__)
 _ReplyT = TypeVar("_ReplyT")
-
-SearchTarget = Literal["graph", "entities", "relationships", "claims", "passages"]
-ConnectionKind = Literal["entities", "relationships", "claims", "passages", "sources"]
-SourceWindow = Literal["exact", "window", "passage", "previous", "next"]
 
 _ROUTES = {
     "graph": (
@@ -80,6 +83,8 @@ _TAG_LETTERS = "bcdfghjkmnpqrstvwxz"
 _TAG_LENGTH = 4
 _ATTEMPTS = 3
 _NAMED_UNFINISHED = 5
+# Room for the status lines around the text of an operation.
+_FRAME_BYTES = 1200
 
 
 @dataclass(frozen=True)
@@ -119,6 +124,10 @@ class ReadError(Exception):
     """A call that the reader cannot answer. The message says what to do."""
 
 
+class GraphReadError(ReadError):
+    """A call that failed because the graph could not be read."""
+
+
 class EvidenceReader:
     """Answer retrieval calls from one view of the graph.
 
@@ -132,11 +141,11 @@ class EvidenceReader:
         embedder: Embedder,
         *,
         document_scope: frozenset[str],
-        timeout_seconds: float,
-        max_bytes: int,
-        vector_store: VectorStore | None,
-        reranker: Reranker | None,
-        retrieval_settings: RetrievalSettings,
+        timeout_seconds: float = DEFAULT_REQUEST_DEADLINE_SECONDS,
+        reply_bytes: int = DEFAULT_REPLY_BYTES,
+        vector_store: VectorStore | None = None,
+        reranker: Reranker | None = None,
+        retrieval_settings: RetrievalSettings | None = None,
     ) -> None:
         """Bind the reader to a store, a scope and the limits of its replies.
 
@@ -145,23 +154,24 @@ class EvidenceReader:
             embedder: Embeds questions and relation texts. It should cache them.
             document_scope: Keys of the documents that the caller may read.
             timeout_seconds: The timeout of each read of the graph.
-            max_bytes: The bytes that the text of one reply may take.
+            reply_bytes: The bytes of one reply, status lines included.
             vector_store: Optional external vector store of the passage search.
             reranker: Optional reranker of the passage search.
-            retrieval_settings: Settings of the passage search.
+            retrieval_settings: Settings of the passage search. Defaults to the
+                default settings.
         """
         self._store = store
         self._embedder = embedder
         self._document_scope = document_scope
         self._timeout_seconds = timeout_seconds
-        self._max_bytes = max_bytes
+        self._max_bytes = reply_bytes - _FRAME_BYTES
         self._vector_store = vector_store
         self._reranker = reranker
-        self._retrieval_settings = retrieval_settings
+        self._retrieval_settings = retrieval_settings or RetrievalSettings()
         self._view: EvidenceView | None = None
         self._lock = asyncio.Lock()
 
-    async def get_started(self, cursor: str | None = None) -> str:
+    async def get_started(self, cursor: str | None = None) -> PageReply:
         """Return the guide and the schema of the active graph, one part at a time.
 
         Args:
@@ -198,7 +208,11 @@ class EvidenceReader:
             )
 
         view, reply, state_line = await self._answer(run)
-        return _guide_page(view, reply, continued=cursor is not None, state=state_line)
+        return PageReply(
+            view,
+            _guide_page(view, reply, continued=cursor is not None, state=state_line),
+            reply,
+        )
 
     async def search(
         self,
@@ -422,11 +436,11 @@ class EvidenceReader:
             raise ReadError(str(error)) from None
         except Exception:
             _LOGGER.exception("A retrieval tool failed")
-            raise ReadError(
+            raise GraphReadError(
                 "The graph could not be read. Nothing is known from this call. Try it "
                 "again."
             ) from None
-        raise ReadError("The documents keep changing. Try the call again.")
+        raise GraphReadError("The documents keep changing. Try the call again.")
 
     async def _current_view(self) -> EvidenceView:
         """Return the view of the reader, which its first call opens."""

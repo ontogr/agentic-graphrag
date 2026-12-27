@@ -14,6 +14,7 @@ from agrag.agents.prompts import AGENT_SYSTEM
 from agrag.agents.result import AgentRunResult
 from agrag.agents.settings import AgentLLMSettings, AgentSettings
 from agrag.agents.tools.core import make_core_tools, note_decision_read
+from agrag.agents.tools.reading import make_reading_tools
 from agrag.agents.tracing import require_tracing, run_callbacks
 from agrag.common.data_models.agent_answer import AgentAnswer
 from agrag.common.data_models.decision import (
@@ -34,6 +35,7 @@ from agrag.embedding.base import Embedder
 from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence import check_citations, render_citations
 from agrag.evidence.citation import parse_citations
+from agrag.evidence.guide import started_text
 from agrag.evidence.rerank import reranker_from_settings
 from agrag.graphdb.base import GraphStore
 from agrag.graphdb.relate import RelateGraphStore
@@ -151,14 +153,14 @@ class _TaskAgent:
     ) -> AgentRunResult:
         """Run or resume the named task and validate the answer citations.
 
-        The stored schema is added to the instructions at run start, so the
-        model sees the entity types, relation types and allowed pairs the graph
-        currently declares.
+        The reading guide and the graph schema are added to the instructions
+        at run start, so the model sees how to read the evidence tools and the
+        entity types, relation types and allowed pairs the graph declares.
         """
         from deepagents import create_deep_agent  # noqa: PLC0415
         from langgraph.errors import GraphRecursionError  # noqa: PLC0415
 
-        schema = await require_stored_schema(self._graph_store)
+        await require_stored_schema(self._graph_store)
         task_name = input_data["task_name"]
         question = input_data["question"]
         lookup = await self._history.get_task(task_name)
@@ -167,22 +169,29 @@ class _TaskAgent:
             if not created.recorded:
                 raise ValueError(f"Could not create task: {created.error}")
             lookup = await self._history.get_task(task_name)
-        fetched_ids: list[str] = []
-        tools, run_state = make_core_tools(
-            graph_store=self._graph_store,
-            embedder=self._embedder,
-            scope=self._scope,
-            task_name=task_name,
+        run_state = RunState(max_tool_calls=self._settings.max_tool_calls)
+        reading_tools, reader = make_reading_tools(
+            self._graph_store,
+            self._embedder,
+            document_scope=self._scope,
+            run_state=run_state,
             history=self._history,
-            decisions=self._decisions,
-            fetched_ids=fetched_ids,
-            fetched_outcomes=[],
-            max_tool_calls=self._settings.max_tool_calls,
+            task_name=task_name,
+            timeout=self._settings.request_deadline_seconds,
             retrieval_settings=self._retrieval_settings,
             reranker=self._reranker,
-            timeout=self._settings.request_deadline_seconds,
             vector_store=self._vector_store,
         )
+        tools = [
+            *reading_tools,
+            *make_core_tools(
+                run_state=run_state,
+                task_name=task_name,
+                history=self._history,
+                decisions=self._decisions,
+            ),
+        ]
+        guide = started_text((await reader.get_started()).view)
         if lookup.view is not None and lookup.view.step_counts[StepState.IN_PROGRESS]:
             await _mark_interrupted_steps(self._history, task_name, run_state)
             lookup = await self._history.get_task(task_name)
@@ -212,7 +221,7 @@ class _TaskAgent:
         agent = create_deep_agent(
             model=self._model,
             tools=tools,
-            system_prompt=f"{AGENT_SYSTEM}\n\n{schema.resolve()}",
+            system_prompt=f"{AGENT_SYSTEM}\n\n{guide}",
             middleware=[
                 *self._middleware,
                 TaskEventMiddleware(self._history, task_name, run_state),
@@ -263,7 +272,7 @@ class _TaskAgent:
         valid_citations = []
         if citations or malformed:
             citation_result = await check_citations(
-                self._graph_store, citations, fetched_ids, scope=self._scope
+                self._graph_store, citations, list(run_state.fetches), scope=self._scope
             )
             invalid = [
                 check.evidence_id
@@ -320,7 +329,7 @@ class _TaskAgent:
                         citation_result = await check_citations(
                             self._graph_store,
                             citations,
-                            fetched_ids,
+                            list(run_state.fetches),
                             scope=self._scope,
                         )
                         invalid = [
@@ -468,7 +477,7 @@ def _support_reference(
 def _repair_request(invalid: list[str]) -> str:
     """Name the citations that failed the check, for the repair turn."""
     return (
-        "Repair once. Remove unsupported citations or fetch them. "
+        "Repair once. Remove unsupported citations or open them with agrag_open. "
         f"Invalid evidence ids: {invalid}"
     )
 

@@ -6,6 +6,7 @@ their queries. Evidence ids name passage text of one version of a document.
 
 from agrag.evidence.citation import check_citations
 from agrag.evidence.cursors import SearchCursorError
+from agrag.evidence.delivered import keep_delivered_text, shown_document_keys
 from agrag.evidence.discovery import discover, find_relations
 from agrag.evidence.entities import entity_search, explore_relationships
 from agrag.evidence.expand import expand, expand_many
@@ -22,6 +23,7 @@ from agrag.evidence.paths import find_paths
 from agrag.evidence.reader import (
     ConnectionKind,
     EvidenceReader,
+    GraphReadError,
     PageReply,
     ReadError,
     SearchReply,
@@ -48,6 +50,7 @@ __all__ = [
     "CrossEncoderReranker",
     "EvidenceReader",
     "EvidenceView",
+    "GraphReadError",
     "PageReply",
     "ReadError",
     "Reranker",
@@ -65,6 +68,7 @@ __all__ = [
     "explore_relationships",
     "fetch_evidence",
     "find_paths",
+    "keep_delivered_text",
     "find_relations",
     "inspect_claim",
     "inspect_entity",
@@ -78,5 +82,6 @@ __all__ = [
     "search_evidence",
     "search_records",
     "search_themes",
+    "shown_document_keys",
     "source_status",
 ]

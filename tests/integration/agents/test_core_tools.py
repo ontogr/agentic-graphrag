@@ -1,19 +1,21 @@
-"""Exercise the task agent's history and evidence tools against Neo4j."""
+"""Exercise the task agent's history, decision and reading tools against Neo4j."""
 
 import json
+import re
 from uuid import uuid4
 
 import pytest
 
+from agrag.agents.middleware import RunState
 from agrag.agents.tools.core import make_core_tools
+from agrag.agents.tools.reading import make_reading_tools
 from agrag.chunking import Chunker
 from agrag.common.data_models.decision import (
     DECISION_LABEL,
     DocumentSupport,
     EventSupportInput,
 )
-from agrag.common.data_models.evidence import EvidenceSearchMode
-from agrag.common.data_models.graph_schema import EntityType, GraphSchema
+from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.task import EventKind
 from agrag.decisions import DecisionTraces
 from agrag.history import ConversationHistory
@@ -27,6 +29,16 @@ from tests.integration.retrieval.evidence._corpus import (
     NoEntityExtractor,
     make_document,
 )
+
+
+def _first_passage_handle(reply: str) -> str:
+    """Return the first passage handle that a search reply names."""
+    return re.findall(r"\bP\d+[a-z]{4}\b", reply)[0]
+
+
+def _first_evidence_id(reply: str) -> str:
+    """Return the first ev1 id that an open reply gives."""
+    return re.findall(r"ev1:[^\s\]]+", reply)[0]
 
 
 async def test_core_history_tools_read_write_and_review_persisted_data() -> None:  # noqa: PLR0915
@@ -50,19 +62,22 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
         store, project_id=project_id, agent_id="core-tools-test"
     )
     decisions = DecisionTraces(store, project_id=project_id, agent_id="core-tools-test")
-    tools, _ = make_core_tools(
-        graph_store=store,
-        embedder=BagOfWordsEmbedder(),
-        scope=frozenset({harbor_key}),
+    run_state = RunState(max_tool_calls=30)
+    reading_tools, _ = make_reading_tools(
+        store,
+        BagOfWordsEmbedder(),
+        document_scope=frozenset({harbor_key}),
+        run_state=run_state,
+        timeout=30.0,
+        retrieval_settings=RetrievalSettings(),
+    )
+    tools = make_core_tools(
+        run_state=run_state,
         task_name=task_name,
         history=history,
         decisions=decisions,
-        fetched_ids=[],
-        fetched_outcomes=[],
-        max_tool_calls=30,
-        retrieval_settings=RetrievalSettings(),
     )
-    tool_by_name = {item.name: item for item in tools}
+    tool_by_name = {item.name: item for item in [*reading_tools, *tools]}
     try:
         assert (
             await history.create_task(task_name, "Review source evidence.")
@@ -124,33 +139,14 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
         )
         assert [step["name"] for step in next_step_page["steps"]] == ["write summary"]
 
-        found = json.loads(
-            await tool_by_name["search_evidence"].ainvoke(
-                {"query": "harbor lighthouse", "mode": EvidenceSearchMode.LEXICAL.value}
-            )
+        found = await tool_by_name["agrag_search"].ainvoke(
+            {"query": "harbor lighthouse", "target": "passages"}
         )
-        evidence_id = found["hits"][0]["evidence_id"]
-        fetched = json.loads(
-            await tool_by_name["fetch_evidence"].ainvoke(
-                {"evidence_ids": [evidence_id]}
-            )
+        opened = await tool_by_name["agrag_open"].ainvoke(
+            {"ids": [_first_passage_handle(found)]}
         )
-        assert fetched["outcomes"][0]["status"] == "ok"
-        neighboring_passages = [
-            json.loads(
-                await tool_by_name["navigate_document_tree"].ainvoke(
-                    {"evidence_id": evidence_id, "relation": relation}
-                )
-            )
-            for relation in ("previous", "next")
-        ]
-        assert sum(len(result["items"]) for result in neighboring_passages) > 0
-        malformed_navigation = json.loads(
-            await tool_by_name["navigate_document_tree"].ainvoke(
-                {"evidence_id": "not-an-evidence-id", "relation": "next"}
-            )
-        )
-        assert malformed_navigation["status"] == "malformed"
+        evidence_id = _first_evidence_id(opened)
+        assert evidence_id in run_state.fetches
 
         recorded = json.loads(
             await tool_by_name["record_decision"].ainvoke(
@@ -202,13 +198,13 @@ async def test_core_history_tools_read_write_and_review_persisted_data() -> None
             await tool_by_name["continue_decision_review"].ainvoke({"limit": 5})
         )
         assert continuation["processed"] == 1
-        refreshed_search = json.loads(
-            await tool_by_name["search_evidence"].ainvoke(
-                {"query": "harbor revised", "mode": EvidenceSearchMode.LEXICAL.value}
-            )
+        refreshed_search = await tool_by_name["agrag_search"].ainvoke(
+            {"query": "harbor revised", "target": "passages"}
         )
-        refreshed_id = refreshed_search["hits"][0]["evidence_id"]
-        await tool_by_name["fetch_evidence"].ainvoke({"evidence_ids": [refreshed_id]})
+        refreshed_opened = await tool_by_name["agrag_open"].ainvoke(
+            {"ids": [_first_passage_handle(refreshed_search)]}
+        )
+        refreshed_id = _first_evidence_id(refreshed_opened)
         reaffirmed = json.loads(
             await tool_by_name["reaffirm_decision"].ainvoke(
                 {
@@ -330,17 +326,12 @@ async def test_records_decisions_the_tools_return() -> None:
             label=DECISION_LABEL, properties=["conclusion", "rationale"]
         )
         await await_indexes(store)
-        tools, run_state = make_core_tools(
-            graph_store=store,
-            embedder=BagOfWordsEmbedder(),
-            scope=frozenset(),
+        run_state = RunState(max_tool_calls=30)
+        tools = make_core_tools(
+            run_state=run_state,
             task_name=task_name,
             history=history,
             decisions=decisions,
-            fetched_ids=[],
-            fetched_outcomes=[],
-            max_tool_calls=30,
-            retrieval_settings=RetrievalSettings(),
         )
         tool_by_name = {item.name: item for item in tools}
 
@@ -351,17 +342,12 @@ async def test_records_decisions_the_tools_return() -> None:
         await tool_by_name["search_decisions"].ainvoke({"query": "no such decision"})
         assert run_state.decisions_read == [decision_id]
 
-        resumed_tools, resumed_state = make_core_tools(
-            graph_store=store,
-            embedder=BagOfWordsEmbedder(),
-            scope=frozenset(),
+        resumed_state = RunState(max_tool_calls=30)
+        resumed_tools = make_core_tools(
+            run_state=resumed_state,
             task_name=task_name,
             history=history,
             decisions=decisions,
-            fetched_ids=[],
-            fetched_outcomes=[],
-            max_tool_calls=30,
-            retrieval_settings=RetrievalSettings(),
         )
         await {item.name: item for item in resumed_tools}["get_task"].ainvoke({})
         assert resumed_state.decisions_read == [decision_id]
@@ -372,17 +358,12 @@ async def test_records_decisions_the_tools_return() -> None:
             "name: $task_name}) REMOVE t.read_decision_ids",
             {"project_id": project_id, "task_name": task_name},
         )
-        legacy_tools, legacy_state = make_core_tools(
-            graph_store=store,
-            embedder=BagOfWordsEmbedder(),
-            scope=frozenset(),
+        legacy_state = RunState(max_tool_calls=30)
+        legacy_tools = make_core_tools(
+            run_state=legacy_state,
             task_name=task_name,
             history=history,
             decisions=decisions,
-            fetched_ids=[],
-            fetched_outcomes=[],
-            max_tool_calls=30,
-            retrieval_settings=RetrievalSettings(),
         )
         await {item.name: item for item in legacy_tools}["get_task"].ainvoke({})
         assert legacy_state.decisions_read == [decision_id]
@@ -403,121 +384,3 @@ async def test_records_decisions_the_tools_return() -> None:
             {"project_id": project_id},
         )
         await store.close()
-
-
-async def test_unknown_entity_label_returns_the_error_text() -> None:
-    """An unknown label reaches the model as text without failing retrieval."""
-    run = uuid4().hex
-    person_label = f"Person_{run}"
-    harbor_key = f"evidence://{run}/harbor"
-    store = build_test_store()
-    schema = GraphSchema(
-        name="core-tools",
-        version="1",
-        entities=[EntityType(label=person_label, description="A person.")],
-        relations=[],
-    )
-    graph = await Graph.open(
-        schema=schema,
-        graph_store=store,
-        embedder=BagOfWordsEmbedder(),
-        extractor=NoEntityExtractor(),
-        extraction_settings=ExtractionSettings(mode="gliner"),
-        chunker=Chunker(size=60),
-    )
-    await await_indexes(store)
-    await graph.add(documents=[make_document(harbor_key, HARBOR_TEXT)])
-    project_id = f"core-tools-{uuid4().hex}"
-    history = ConversationHistory(
-        store, project_id=project_id, agent_id="core-tools-test"
-    )
-    decisions = DecisionTraces(store, project_id=project_id, agent_id="core-tools-test")
-    tools, run_state = make_core_tools(
-        graph_store=store,
-        embedder=BagOfWordsEmbedder(),
-        scope=frozenset({harbor_key}),
-        task_name=f"task-{uuid4().hex}",
-        history=history,
-        decisions=decisions,
-        fetched_ids=[],
-        fetched_outcomes=[],
-        max_tool_calls=30,
-        retrieval_settings=RetrievalSettings(),
-    )
-    try:
-        tool_by_name = {item.name: item for item in tools}
-
-        output = await tool_by_name["entity_search"].ainvoke(
-            {"query": "harbor", "labels": ["Company"]}
-        )
-
-        assert "Company" in output
-        assert person_label in output
-        assert run_state.retrieval_failed is False
-    finally:
-        await store.execute_write(
-            "MATCH (d:Document) WHERE d.document_key STARTS WITH $prefix "
-            "MATCH (d)-[:HAS_PART]->(c:Chunk) DETACH DELETE c, d",
-            {"prefix": f"evidence://{run}/"},
-        )
-        await store.execute_write(
-            "MATCH (n) WHERE any(label IN labels(n) WHERE label ENDS WITH $run) "
-            "DETACH DELETE n",
-            {"run": run},
-        )
-        await store.execute_write("MATCH (s:StoredSchema) DETACH DELETE s")
-        await store.close()
-
-
-async def test_fetch_evidence_notes_only_the_bound_task() -> None:
-    """A model-supplied task name cannot direct the fetch note to another task."""
-    run = uuid4().hex
-    harbor_key = f"evidence://{run}/harbor"
-    store = build_test_store()
-    graph = await Graph.open(
-        schema=GraphSchema(name="core-tools", version="1", entities=[], relations=[]),
-        graph_store=store,
-        embedder=BagOfWordsEmbedder(),
-        extractor=NoEntityExtractor(),
-        extraction_settings=ExtractionSettings(mode="gliner"),
-        chunker=Chunker(size=60),
-    )
-    await await_indexes(store)
-    await graph.add(documents=[make_document(harbor_key, HARBOR_TEXT)])
-    project_id = f"core-tools-{uuid4().hex}"
-    bound_task = f"task-{uuid4().hex}"
-    other_task = f"task-{uuid4().hex}"
-    history = ConversationHistory(
-        store, project_id=project_id, agent_id="core-tools-test"
-    )
-    decisions = DecisionTraces(store, project_id=project_id, agent_id="core-tools-test")
-    tools, _ = make_core_tools(
-        graph_store=store,
-        embedder=BagOfWordsEmbedder(),
-        scope=frozenset({harbor_key}),
-        task_name=bound_task,
-        history=history,
-        decisions=decisions,
-        fetched_ids=[],
-        fetched_outcomes=[],
-        max_tool_calls=30,
-        retrieval_settings=RetrievalSettings(),
-    )
-    tool_by_name = {item.name: item for item in tools}
-    await history.create_task(bound_task, "Review source evidence.")
-    await history.create_task(other_task, "Unrelated work.")
-    found = json.loads(
-        await tool_by_name["search_evidence"].ainvoke(
-            {"query": "harbor lighthouse", "mode": EvidenceSearchMode.LEXICAL.value}
-        )
-    )
-    evidence_id = found["hits"][0]["evidence_id"]
-
-    await tool_by_name["fetch_evidence"].ainvoke(
-        {"evidence_ids": [evidence_id], "attribute_to_task": other_task}
-    )
-
-    other_events = await history.list_events(other_task)
-    bound_events = await history.list_events(bound_task)
-    assert [event.tool_name for event in other_events.events] == []
-    assert [event.tool_name for event in bound_events.events] == ["fetched_evidence"]

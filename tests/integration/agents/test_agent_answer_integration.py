@@ -74,9 +74,9 @@ class _FinalModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         """Return the typed answer as a tool call."""
-        scripted = [("search_evidence", args) for args in self.search_args]
+        scripted = [("agrag_search", args) for args in self.search_args]
         if self.fetch_ids:
-            scripted.append(("fetch_evidence", {"evidence_ids": self.fetch_ids}))
+            scripted.append(("agrag_open", {"ids": self.fetch_ids}))
         if self.calls < len(scripted):
             name, args = scripted[self.calls]
             self.calls += 1
@@ -132,7 +132,7 @@ class _BudgetModel(BaseChatModel):
             tool["function"]["name"] if isinstance(tool, dict) else tool.name
             for tool in tools
         ]
-        self._search_offered = "search_evidence" in names
+        self._search_offered = "agrag_search" in names
         return self
 
     def _generate(
@@ -146,7 +146,7 @@ class _BudgetModel(BaseChatModel):
         self.calls += 1
         if self._search_offered:
             call = {
-                "name": "search_evidence",
+                "name": "agrag_search",
                 "args": {"query": "aspirin"},
                 "id": f"search-{self.calls}",
             }
@@ -437,10 +437,10 @@ class TestAgentAnswerIntegration:
             await _delete_project_history(store, project_id)
             await store.close()
 
-    async def test_refused_cursor_is_a_tool_error_the_agent_can_recover_from(
+    async def test_refused_cursor_comes_back_as_text_and_the_agent_recovers(
         self, monkeypatch: MonkeyPatch
     ) -> None:
-        """The refusal is an error result, and the run stays partial after a retry."""
+        """A refused cursor is the tool text, and a retry without it answers."""
         store = build_test_store()
         await store.connect()
         await publish_fixture_schema(store, _AGENT_SCHEMA)
@@ -468,12 +468,11 @@ class TestAgentAnswerIntegration:
             searches = [
                 message
                 for message in result["messages"]
-                if isinstance(message, ToolMessage)
-                and message.name == "search_evidence"
+                if isinstance(message, ToolMessage) and message.name == "agrag_search"
             ]
-            assert [message.status for message in searches] == ["error", "success"]
-            assert "next_cursor" in searches[0].content
-            assert result["status"] == "partial_retrieval"
+            assert [message.status for message in searches] == ["success", "success"]
+            assert "Give the cursor alone" in searches[0].content
+            assert result["status"] == "insufficient_evidence"
         finally:
             await _delete_project_history(store, project_id)
             await store.close()

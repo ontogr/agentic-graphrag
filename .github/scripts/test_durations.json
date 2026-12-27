@@ -213,10 +213,6 @@
           "seconds": 17.545,
           "tests": 4
         },
-        "tests.integration.agents.test_ledger_integration.TestLedgerCitationLifecycle": {
-          "seconds": 0.17,
-          "tests": 15
-        },
         "tests.integration.agents.test_model_configuration": {
           "seconds": 0.005,
           "tests": 1
@@ -228,10 +224,6 @@
         "tests.integration.agents.test_rerank_state": {
           "seconds": 3.087,
           "tests": 1
-        },
-        "tests.integration.agents.test_tool_parity.TestParity": {
-          "seconds": 28.599,
-          "tests": 6
         }
       }
     },
@@ -957,10 +949,6 @@
           "seconds": 255.611,
           "tests": 4
         },
-        "tests.integration.agents.test_ledger_integration.TestLedgerCitationLifecycle": {
-          "seconds": 0.165,
-          "tests": 15
-        },
         "tests.integration.agents.test_model_configuration": {
           "seconds": 0.018,
           "tests": 1
@@ -972,10 +960,6 @@
         "tests.integration.agents.test_rerank_state": {
           "seconds": 19.447,
           "tests": 1
-        },
-        "tests.integration.agents.test_tool_parity.TestParity": {
-          "seconds": 400.459,
-          "tests": 6
         }
       }
     },

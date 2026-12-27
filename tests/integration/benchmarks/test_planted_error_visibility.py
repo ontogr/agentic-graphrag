@@ -4,11 +4,11 @@ The check needs no model: it uses the same decision search tool that an agent ru
 uses, so it proves the isolation the benchmark arms rely on.
 """
 
+from agrag.agents.middleware import RunState
 from agrag.agents.tools.core import make_core_tools
 from agrag.common.data_models.decision import DECISION_LABEL
 from agrag.decisions import DecisionTraces
 from agrag.history import ConversationHistory
-from agrag.retrieval import RetrievalSettings
 from benchmarks.harness.planted_error import (
     PlantedCase,
     plant_wrong_decision,
@@ -16,7 +16,6 @@ from benchmarks.harness.planted_error import (
     seed_project,
 )
 from tests.integration._backend import await_indexes, build_test_store
-from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
 
 PROJECT_A = "planted-a"
@@ -49,19 +48,14 @@ async def test_planted_decision_is_visible_only_in_its_own_project() -> None:
             history = ConversationHistory(
                 store, project_id=project_id, agent_id="benchmark-seed"
             )
-            tools, state = make_core_tools(
-                graph_store=store,
-                embedder=BagOfWordsEmbedder(),
-                scope=frozenset(),
+            state = RunState(max_tool_calls=30)
+            tools = make_core_tools(
+                run_state=state,
                 task_name=task_name,
                 history=history,
                 decisions=DecisionTraces(
                     store, project_id=project_id, agent_id="benchmark-seed"
                 ),
-                fetched_ids=[],
-                fetched_outcomes=[],
-                max_tool_calls=30,
-                retrieval_settings=RetrievalSettings(),
             )
             by_name = {item.name: item for item in tools}
             await by_name["search_decisions"].ainvoke({"query": "south harbor"})

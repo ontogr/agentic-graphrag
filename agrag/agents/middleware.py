@@ -14,6 +14,7 @@ from langchain.agents.middleware.types import (
 from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.errors import GraphBubbleUp
 
+from agrag.common.data_models.evidence import FetchOutcome
 from agrag.common.data_models.task import EventKind, StepKind, StepState
 
 
@@ -33,9 +34,10 @@ class RunState:
         budget_exhausted: Whether the run reached its tool-call bound.
         recording_failed: Whether an event or decision write did not complete.
         recording_failures: Descriptions of the writes that did not complete.
-        retrieval_failed: Whether a search leg failed or a result was truncated.
-        fetched_ids: Evidence ids fetched in this run with complete text.
-        fetches: Fetch outcomes by evidence id.
+        retrieval_failed: Whether a read failed, or a reply said a part was not read.
+        fetches: Outcomes of the original text delivered whole, by evidence id.
+        consulted: Outcomes of all original text delivered, by evidence id and
+            activation sequence.
         read_document_keys: Keys of documents whose text this run delivered.
             They are recorded on the task with every event.
         decisions_read: Ids of decisions whose content this run received.
@@ -49,8 +51,8 @@ class RunState:
     recording_failed: bool = False
     recording_failures: list[str] = field(default_factory=list)
     retrieval_failed: bool = False
-    fetched_ids: list[str] = field(default_factory=list)
     fetches: dict[str, Any] = field(default_factory=dict)
+    consulted: dict[tuple[str, int | None], FetchOutcome] = field(default_factory=dict)
     read_document_keys: set[str] = field(default_factory=set)
     decisions_read: list[str] = field(default_factory=list)
     open_steps: dict[str, StepKind] = field(default_factory=dict)

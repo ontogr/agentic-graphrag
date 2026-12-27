@@ -1,13 +1,12 @@
 """E2E test of the default agent's tools over a real seeded graph, with no LLM.
 
-Seeds a small connected graph through ``Graph.add`` and a second, disconnected
-graph in another document. It then calls the tools ``make_core_tools`` returns
-the way the agent does (``tool.ainvoke``) and checks what the agent would read:
+Seeds a small graph through ``Graph.add`` in two documents. It then calls the
+tools that the agent gets, the reading tools and the history tools, the way the agent
+does (``tool.ainvoke``), and checks what the agent would read:
 
-- search and entity search name the expected passages and entities;
-- a document scope hides the other document's passages and entities, and a
-  fetch cannot read an id from outside the scope;
-- exploration follows relations within the connected component only.
+- search names the expected passages and entities;
+- a document scope hides the other document's passages and entities, and open
+  cannot read an id from outside the scope.
 """
 
 import hashlib
@@ -20,18 +19,14 @@ from uuid import uuid4
 
 import pytest
 
+from agrag.agents.middleware import RunState
 from agrag.agents.tools.core import make_core_tools
+from agrag.agents.tools.reading import make_reading_tools
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import (
     Document,
     DocumentFamily,
     SourceFormat,
-)
-from agrag.common.data_models.entity_search import EntityResult, ExplorationResult
-from agrag.common.data_models.evidence import (
-    EvidenceSearchResult,
-    FetchResult,
-    FetchStatus,
 )
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
@@ -181,13 +176,14 @@ def _document(uri: str, text: str) -> Document:
     )
 
 
-def _names(found: EntityResult, suffix: str) -> list[str]:
-    """Return the names of this test's entities in a search result, in order.
+def _first_passage_handle(reply: str) -> str:
+    """Return the first passage handle that a search reply names."""
+    return re.findall(r"\bP\d+[a-z]{4}\b", reply)[0]
 
-    Entities that other suites left in the shared indexes can appear in an
-    unscoped search. Only labels ending in this test's suffix are kept.
-    """
-    return [hit.name for hit in found.hits if hit.label.endswith(f"_{suffix}")]
+
+def _first_evidence_id(reply: str) -> str:
+    """Return the first ev1 id that an open reply gives."""
+    return re.findall(r"ev1:[^\s\]]+", reply)[0]
 
 
 async def _core_tools(env: dict, scope_keys: list[str], task: str) -> list[Any]:
@@ -196,19 +192,22 @@ async def _core_tools(env: dict, scope_keys: list[str], task: str) -> list[Any]:
     history = ConversationHistory(store, project_id=env["project_id"], agent_id="e2e")
     await history.create_task(task, "Read the seeded graph.")
     decisions = DecisionTraces(store, project_id=env["project_id"], agent_id="e2e")
-    tools, _ = make_core_tools(
-        graph_store=store,
-        embedder=env["embedder"],
-        scope=frozenset(scope_keys),
+    run_state = RunState(max_tool_calls=50)
+    reading_tools, _ = make_reading_tools(
+        store,
+        env["embedder"],
+        document_scope=frozenset(scope_keys),
+        run_state=run_state,
+        timeout=30.0,
+        retrieval_settings=RetrievalSettings(),
+    )
+    core_tools = make_core_tools(
+        run_state=run_state,
         task_name=task,
         history=history,
         decisions=decisions,
-        fetched_ids=[],
-        fetched_outcomes=[],
-        max_tool_calls=50,
-        retrieval_settings=RetrievalSettings(),
     )
-    return tools
+    return [*reading_tools, *core_tools]
 
 
 async def _cleanup_task_history(store: GraphStore, project_id: str) -> None:
@@ -374,75 +373,43 @@ async def seeded() -> AsyncGenerator[dict, None]:
 
 
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
-async def test_core_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
-    """Search, fetch and explore honour the document scope."""
+async def test_reading_tools_read_and_scope_the_seeded_graph(seeded: dict) -> None:
+    """Search and open honour the document scope of the caller."""
     env = seeded
-    suffix = env["suffix"]
-    labels = env["labels"]
     full_scope_tools = await _core_tools(
         env, [env["main_key"], env["other_key"]], "full-scope"
     )
     main_scope_tools = await _core_tools(env, [env["main_key"]], "main-scope")
 
-    alice = EvidenceSearchResult.model_validate_json(
-        await _tool(main_scope_tools, "search_evidence").ainvoke({"query": "Alice"})
+    alice = await _tool(main_scope_tools, "agrag_search").ainvoke(
+        {"query": "Alice", "target": "passages"}
     )
-    fetched = FetchResult.model_validate_json(
-        await _tool(main_scope_tools, "fetch_evidence").ainvoke(
-            {"evidence_ids": [alice.hits[0].evidence_id]}
-        )
-    ).outcomes[0]
-    assert fetched.status is FetchStatus.OK
-    assert "Alice founded Acme" in (fetched.text or "")
+    opened = await _tool(main_scope_tools, "agrag_open").ainvoke(
+        {"ids": [_first_passage_handle(alice)]}
+    )
+    assert "Alice founded Acme" in opened
 
-    zed_in_full = EvidenceSearchResult.model_validate_json(
-        await _tool(full_scope_tools, "search_evidence").ainvoke({"query": "Zed"})
+    zed_in_full = await _tool(full_scope_tools, "agrag_search").ainvoke(
+        {"query": "Zed", "target": "passages"}
     )
-    zed_hit = next(hit for hit in zed_in_full.hits if "Zed" in hit.text)
-    zed_from_main = FetchResult.model_validate_json(
-        await _tool(main_scope_tools, "fetch_evidence").ainvoke(
-            {"evidence_ids": [zed_hit.evidence_id]}
-        )
-    ).outcomes[0]
-    assert zed_from_main.status is not FetchStatus.OK
-    assert zed_from_main.text is None
+    zed_opened_in_full = await _tool(full_scope_tools, "agrag_open").ainvoke(
+        {"ids": [_first_passage_handle(zed_in_full)]}
+    )
+    assert "Zed founded Zeta" in zed_opened_in_full
+    zed_from_main = await _tool(main_scope_tools, "agrag_open").ainvoke(
+        {"ids": [_first_evidence_id(zed_opened_in_full)]}
+    )
+    assert "Zed founded Zeta" not in zed_from_main
 
-    orgs = EntityResult.model_validate_json(
-        await _tool(full_scope_tools, "entity_search").ainvoke(
-            {"query": "Acme", "labels": [labels["org"]]}
-        )
+    acme_in_full = await _tool(full_scope_tools, "agrag_search").ainvoke(
+        {"query": "Acme", "target": "entities"}
     )
-    assert sorted(_names(orgs, suffix)) == ["Acme", "Globex", "Zeta"]
-    scoped = EntityResult.model_validate_json(
-        await _tool(main_scope_tools, "entity_search").ainvoke(
-            {"query": "Zed", "labels": list(labels.values())}
-        )
+    assert "Acme" in acme_in_full
+    zed_entities_in_main = await _tool(main_scope_tools, "agrag_search").ainvoke(
+        {"query": "Zed", "target": "entities"}
     )
-    assert not {"Zed", "Zeta"} & set(_names(scoped, suffix))
-    scoped_alice = EntityResult.model_validate_json(
-        await _tool(main_scope_tools, "entity_search").ainvoke(
-            {"query": "Alice", "labels": list(labels.values())}
-        )
-    )
-    assert "Alice" in _names(scoped_alice, suffix)
-
-    alice_entity = next(
-        hit
-        for hit in EntityResult.model_validate_json(
-            await _tool(full_scope_tools, "entity_search").ainvoke(
-                {"query": "Alice", "labels": [labels["person"]]}
-            )
-        ).hits
-        if hit.name == "Alice"
-    )
-    explored = ExplorationResult.model_validate_json(
-        await _tool(full_scope_tools, "explore_relationships").ainvoke(
-            {"entity_id": alice_entity.entity_id, "depth": 2}
-        )
-    )
-    reached = {node.name for node in explored.nodes}
-    assert {"Acme", "Bob", "Globex"} <= reached
-    assert not {"Zed", "Zeta"} & reached
+    assert "Zed" not in zed_entities_in_main
+    assert "Zeta" not in zed_entities_in_main
 
 
 @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")

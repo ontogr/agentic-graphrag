@@ -6,29 +6,45 @@ so that its task writes can record them.
 """
 
 import logging
-import re
-from collections.abc import Awaitable, Iterable, Sequence
-from typing import Annotated, Any, TypeVar
+from collections.abc import Awaitable
+from typing import Any, TypeVar
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import Field
 
-from agrag.common.data_models.evidence import FetchStatus
-from agrag.common.data_models.record_view import HandleKind, ReplyItem
 from agrag.embedding.base import Embedder
 from agrag.evidence import (
-    ConnectionKind,
     EvidenceReader,
-    EvidenceView,
+    PageReply,
     ReadError,
-    SearchTarget,
-    SourceWindow,
+    keep_delivered_text,
+    shown_document_keys,
 )
-from agrag.evidence.contract import MAX_QUERY_CHARS
-from agrag.evidence.fetch import fetch_evidence
+from agrag.evidence.contract import (
+    FIND_PATH_DESCRIPTION,
+    FIND_PATH_TOOL,
+    GET_STARTED_DESCRIPTION,
+    GET_STARTED_TOOL,
+    LIST_NEIGHBORS_DESCRIPTION,
+    LIST_NEIGHBORS_TOOL,
+    OPEN_DESCRIPTION,
+    OPEN_TOOL,
+    SEARCH_DESCRIPTION,
+    SEARCH_TOOL,
+    CursorArg,
+    NeighborIdsArg,
+    NeighborKindArg,
+    NeighborRelationArg,
+    OpenIdsArg,
+    OpenScopeArg,
+    PathEndArg,
+    PathStartArg,
+    SearchQueryArg,
+    SearchTargetArg,
+    WithinArg,
+)
 from agrag.evidence.rerank import Reranker
 from agrag.graphdb.base import GraphStore
 from agrag.mcp_server.sessions import SessionRegistry, SessionState
@@ -45,46 +61,14 @@ RETRIEVAL_INSTRUCTIONS = (
     "graph search. Follow useful links or cited sources. Search passages for gaps or "
     "exact wording. You may load the guide and search together."
 )
-_GET_STARTED = (
-    "Get the guide and active schema. You may search alongside it. Finish a partial "
-    "guide with its cursor. Reload if the server says the graph changed."
-)
-_SEARCH = (
-    "Search entities, relationships and claims by default. Choose one target for more "
-    "rows of that kind. Use passages to find original wording or fill a gap without a "
-    "useful citation. Use within for one document."
-)
-_OPEN = (
-    "Read known IDs together. E, R and C give full records. D lists passages. S gives "
-    "cited words and P the passage. Use window for context around S. Check which items "
-    "arrived."
-)
-_LIST_NEIGHBORS = (
-    "Follow one step from known records. Use kind for claims, relationships, entities, "
-    "sources or passages. Use relation for a schema label. Arrows retain their stored "
-    "meaning."
-)
-_FIND_PATH = (
-    "Find the shortest chains of stored relationships between two entities. Read each "
-    "arrow as shown. A missing chain leaves claims and original sources to check."
-)
 _READ_ONLY = ToolAnnotations(
     read_only_hint=True,
     destructive_hint=False,
     idempotent_hint=True,
     open_world_hint=False,
 )
-# Room for the status lines around the text of an operation.
-_FRAME_BYTES = 1200
 # The smallest reply size of the read tools, whatever the response limit.
 _MIN_REPLY_BYTES = 4000
-# A handle of a document, as it appears in the text of a reply.
-_DOCUMENT_HANDLE = re.compile(r"\bD[1-9][0-9]{0,8}[a-z]{0,8}\b")
-
-_Cursor = Annotated[
-    str | None,
-    Field(description="Continues an earlier reply of this tool. Give it alone."),
-]
 
 
 def register_retrieval_tools(
@@ -125,7 +109,7 @@ def register_retrieval_tools(
                 embedder,
                 document_scope=state.settings.scope,
                 timeout_seconds=state.settings.request_deadline_seconds,
-                max_bytes=_room(state.settings),
+                reply_bytes=_reply_bytes(state.settings),
                 vector_store=vector_store,
                 reranker=reranker,
                 retrieval_settings=retrieval_settings,
@@ -133,107 +117,89 @@ def register_retrieval_tools(
         return state.evidence_reader
 
     @server.tool(
-        name="agrag_get_started",
+        name=GET_STARTED_TOOL,
         annotations=_READ_ONLY,
-        description=_GET_STARTED,
+        description=GET_STARTED_DESCRIPTION,
         structured_output=False,
     )
-    async def get_started(ctx: Context[Any, Any], cursor: _Cursor = None) -> str:
+    async def get_started(ctx: Context[Any, Any], cursor: CursorArg = None) -> str:
         """Return the guide and the schema of the active graph."""
-        return await _read(reader_of(ctx).get_started(cursor))
+        reply = await _read(reader_of(ctx).get_started(cursor))
+        return reply.text
 
     @server.tool(
-        name="agrag_search",
+        name=SEARCH_TOOL,
         annotations=_READ_ONLY,
-        description=_SEARCH,
+        description=SEARCH_DESCRIPTION,
         structured_output=False,
     )
     async def search(
         ctx: Context[Any, Any],
-        query: Annotated[
-            str | None,
-            Field(max_length=MAX_QUERY_CHARS, description="Words, a name or an id."),
-        ] = None,
-        target: Annotated[
-            SearchTarget,
-            Field(
-                description=(
-                    "graph gives entities, relationships and claims. Any other value "
-                    "gives that kind only."
-                )
-            ),
-        ] = "graph",
-        within: Annotated[
-            str | None, Field(description="A D id, to search only that document.")
-        ] = None,
-        cursor: _Cursor = None,
+        query: SearchQueryArg = None,
+        target: SearchTargetArg = "graph",
+        within: WithinArg = None,
+        cursor: CursorArg = None,
     ) -> str:
         """Search the chosen kinds of record independently."""
         reply = await _read(
             reader_of(ctx).search(query, target=target, within=within, cursor=cursor)
         )
         if remember_reads:
-            _remember(
-                sessions.state(ctx),
-                reply.view,
-                [group.text for group in reply.groups],
-                [item for group in reply.groups for item in group.items],
+            state = sessions.state(ctx)
+            state.read_document_keys.update(
+                shown_document_keys(
+                    reply.view,
+                    [group.text for group in reply.groups],
+                    [item for group in reply.groups for item in group.items],
+                )
             )
         if reply.nothing_known:
             raise ToolError(reply.text)
         return reply.text
 
     @server.tool(
-        name="agrag_open",
+        name=OPEN_TOOL,
         annotations=_READ_ONLY,
-        description=_OPEN,
+        description=OPEN_DESCRIPTION,
         structured_output=False,
     )
     async def open_ids(
         ctx: Context[Any, Any],
-        ids: Annotated[
-            list[str] | None, Field(description="Ids from any reply, or ev1: ids.")
-        ] = None,
-        scope: Annotated[
-            SourceWindow | None,
-            Field(
-                description=(
-                    "For S and P only. window adds one sentence on each side of an S. "
-                    "passage gives the whole passage, previous and next the one beside "
-                    "it. Without it, S gives the cited words and P the whole passage."
-                )
-            ),
-        ] = None,
-        cursor: _Cursor = None,
+        ids: OpenIdsArg = None,
+        scope: OpenScopeArg = None,
+        cursor: CursorArg = None,
     ) -> str:
         """Open records and original text by id."""
         reply = await _read(reader_of(ctx).open_ids(ids, scope=scope, cursor=cursor))
         if remember_reads:
             state = sessions.state(ctx)
-            _remember(state, reply.view, [reply.records.text], reply.records.items)
-            await _keep_original_text(store, state, reply.records.items)
+            state.read_document_keys.update(
+                shown_document_keys(
+                    reply.view, [reply.records.text], reply.records.items
+                )
+            )
+            await keep_delivered_text(
+                store,
+                reply.records.items,
+                scope=state.settings.scope,
+                timeout=state.settings.request_deadline_seconds,
+                fetches=state.fetched_evidence,
+                consulted=state.consulted_evidence,
+            )
         return reply.text
 
     @server.tool(
-        name="agrag_list_neighbors",
+        name=LIST_NEIGHBORS_TOOL,
         annotations=_READ_ONLY,
-        description=_LIST_NEIGHBORS,
+        description=LIST_NEIGHBORS_DESCRIPTION,
         structured_output=False,
     )
     async def list_neighbors(
         ctx: Context[Any, Any],
-        ids: Annotated[
-            list[str] | None, Field(description="Ids from any reply.")
-        ] = None,
-        kind: Annotated[
-            ConnectionKind | None,
-            Field(description="List only this kind of linked record."),
-        ] = None,
-        relation: Annotated[
-            str | None,
-            Field(description="List only relationships of this type, as TYPE."),
-        ] = None,
-        cursor: _Cursor = None,
+        ids: NeighborIdsArg = None,
+        kind: NeighborKindArg = None,
+        relation: NeighborRelationArg = None,
+        cursor: CursorArg = None,
     ) -> str:
         """List the stored links of known records."""
         reply = await _read(
@@ -242,37 +208,25 @@ def register_retrieval_tools(
             )
         )
         if remember_reads:
-            _remember(
-                sessions.state(ctx),
-                reply.view,
-                [reply.records.text],
-                reply.records.items,
-            )
+            _remember_page(sessions.state(ctx), reply)
         return reply.text
 
     @server.tool(
-        name="agrag_find_path",
+        name=FIND_PATH_TOOL,
         annotations=_READ_ONLY,
-        description=_FIND_PATH,
+        description=FIND_PATH_DESCRIPTION,
         structured_output=False,
     )
     async def find_path(
         ctx: Context[Any, Any],
-        start: Annotated[str | None, Field(description="The E id of one end.")] = None,
-        end: Annotated[
-            str | None, Field(description="The E id of the other end.")
-        ] = None,
-        cursor: _Cursor = None,
+        start: PathStartArg = None,
+        end: PathEndArg = None,
+        cursor: CursorArg = None,
     ) -> str:
         """Find the shortest chains between two entities."""
         reply = await _read(reader_of(ctx).find_path(start, end, cursor=cursor))
         if remember_reads:
-            _remember(
-                sessions.state(ctx),
-                reply.view,
-                [reply.records.text],
-                reply.records.items,
-            )
+            _remember_page(sessions.state(ctx), reply)
         return reply.text
 
 
@@ -284,93 +238,19 @@ async def _read(operation: Awaitable[_ReplyT]) -> _ReplyT:
         raise ToolError(str(error)) from None
 
 
-def _remember(
-    state: SessionState,
-    view: EvidenceView,
-    texts: Iterable[str],
-    items: Iterable[ReplyItem],
-) -> None:
-    """Remember the documents that a delivered reply shows.
-
-    A document shows through its D handle in the text. A row that names no handle
-    for its documents lists them on its item instead.
-
-    Args:
-        state: The session that receives the documents.
-        view: The view that gave the handles of the text.
-        texts: The text of the delivered reply, one entry for each group.
-        items: The delivered items of the reply.
-    """
-    for text in texts:
-        for handle in _DOCUMENT_HANDLE.findall(text):
-            address = view.address(handle)
-            if address is not None and address.kind is HandleKind.DOCUMENT:
-                state.read_document_keys.add(address.id)
-    for item in items:
-        state.read_document_keys.update(item.documents)
-
-
-async def _keep_original_text(
-    store: GraphStore, state: SessionState, items: Sequence[ReplyItem]
-) -> None:
-    """Keep the original text that an open call delivered, as fetch did.
-
-    Every delivered piece counts as consulted, so a decision that read it is
-    reviewed when the text changes. Only text delivered to its end is kept as
-    fetched, which is what lets a decision cite it.
-
-    The text is read again by its evidence id, so the session holds the same record
-    that a fetch of it would give. A failed read is logged and keeps nothing, and the
-    reply that showed the text is still returned.
-
-    Args:
-        store: The graph store to read.
-        state: The session that keeps the outcomes.
-        items: The items of the reply. Each names the text it delivered and, once
-            that text reached its end, the evidence id that can be cited.
-    """
-    read_ids = list(
-        dict.fromkeys(item.read_evidence_id for item in items if item.read_evidence_id)
-    )
-    if not read_ids:
-        return
-    complete = {item.evidence_id for item in items if item.evidence_id}
-    settings = state.settings
-    try:
-        result = await fetch_evidence(
-            store,
-            read_ids,
-            scope=settings.scope,
-            timeout=settings.request_deadline_seconds,
-        )
-    except Exception:
-        _LOGGER.exception("Reading the original text of an open call failed")
-        return
-    if any(outcome.text is None for outcome in result.outcomes):
-        _LOGGER.error("Some original text of an open call could not be read")
-    state.fetched_evidence.update(
-        {
-            outcome.evidence_id: outcome
-            for outcome in result.outcomes
-            if outcome.status is FetchStatus.OK and outcome.evidence_id in complete
-        }
-    )
-    state.consulted_evidence.update(
-        {
-            (outcome.evidence_id, outcome.observed_activation_sequence): outcome
-            for outcome in result.outcomes
-            if outcome.text is not None
-        }
+def _remember_page(state: SessionState, reply: PageReply) -> None:
+    """Remember the documents that a reply of a record list shows."""
+    state.read_document_keys.update(
+        shown_document_keys(reply.view, [reply.records.text], reply.records.items)
     )
 
 
-def _room(settings: McpServerSettings) -> int:
-    """Return the bytes that the text of an operation may take.
+def _reply_bytes(settings: McpServerSettings) -> int:
+    """Return the bytes that the text of a read reply may take, status lines included.
 
     A response limit below ``_MIN_REPLY_BYTES`` does not lower the reply size of the
     read tools under that minimum.
     """
-    reply = max(
+    return max(
         min(settings.max_reply_bytes, settings.max_response_chars), _MIN_REPLY_BYTES
     )
-    return reply - _FRAME_BYTES

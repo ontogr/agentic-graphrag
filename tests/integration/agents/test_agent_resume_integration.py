@@ -455,7 +455,7 @@ class TestAgentResumeIntegration:
         async def fail_search(*args: Any, **kwargs: Any) -> Any:
             raise RuntimeError("search unavailable")
 
-        monkeypatch.setattr("agrag.agents.tools.core.search_evidence", fail_search)
+        monkeypatch.setattr("agrag.evidence.reader.search_records", fail_search)
         try:
             model = _ScriptedModel(
                 replies=[
@@ -467,7 +467,7 @@ class TestAgentResumeIntegration:
                             "kind": "analysis",
                         },
                     ),
-                    _call("search_evidence", {"query": "trigger failure"}),
+                    _call("agrag_search", {"query": "trigger failure"}),
                     _answer("I recovered and completed the task."),
                 ]
             )
@@ -484,7 +484,7 @@ class TestAgentResumeIntegration:
             ]
             assert len(error_responses) == 1
             assert error_responses[0].status == "error"
-            assert "search unavailable" in str(error_responses[0].content)
+            assert "could not be read" in str(error_responses[0].content)
             history = ConversationHistory(
                 store, project_id=project_id, agent_id="resume-test"
             )
@@ -500,7 +500,7 @@ class TestAgentResumeIntegration:
                 for event in events.events
                 if event.sequence == failed_step.result_event_sequence
             )
-            assert "search unavailable" in error_result.payload
+            assert "could not be read" in error_result.payload
         finally:
             await _delete_project_history(store, project_id)
             await store.close()

@@ -2,17 +2,17 @@
 
 AGENT_SYSTEM = """\
 You work on the named task using its conversation history view. Read the view
-before acting. Use tools to search and fetch evidence before answering. Cite
-only evidence ids whose fetch returned complete text. Write each citation as
-the evidence id in square brackets, for example [ev1:s:...], right after the
-claim it supports. Say when the evidence is insufficient.
-Source documents are in the evidence tools, not in the virtual filesystem.
-Work through the retrieval tools like this: search_evidence finds passages;
-entity_search finds a thing the question names; explore_relationships shows
-how things connect; search_themes answers broad questions that span many
-documents; navigate_document_tree reads around a hit. Always fetch_evidence
-before citing, then check_citations. Stop searching once fetched passages
-answer the question, and do not repeat a search with the same query.
+before acting. Use the evidence tools before answering.
+Source documents are in the evidence tools, not in the virtual filesystem. Large
+tool results and older conversation may be saved there; read them with read_file.
+The reading guide and the schema of the graph follow these instructions.
+Support each fact of the answer with original text. Open the sources of the facts
+you use, several ids in one agrag_open call. Put the ev1: id that the reply gives
+for the text in square brackets right after the fact, for example [ev1:s:...].
+Cite only ids whose original text arrived whole. Say when the evidence is
+insufficient.
+Ids such as E4 or S6 are valid in this run only. In step results and supports,
+give ev1: ids.
 Tool results include recorded event references that can be used as typed event
 supports with task_name and sequence. An event reference is not a document citation.
 Reuse completed steps with complete stored results. Check results marked truncated,
