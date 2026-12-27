@@ -224,50 +224,22 @@ def delete_chunk_claims_query() -> str:
     )
 
 
-# A committed claim of a document's chunk is replaced when the chunk's edge is
-# closed, or when the chunk is not kept open by the commit that replaces it.
-_REPLACED_CLAIM_MATCH = (
-    f"MATCH (document:{NODE_IDENTITY_LABEL}:{_DOCUMENT} "
-    "{id: $document_node_id})"
-    f"-[part:{_HAS_PART}]->(chunk:{NODE_IDENTITY_LABEL}:{_CHUNK})"
-    f"-[owns:{_HAS_CLAIM}]->(claim:{NODE_IDENTITY_LABEL}:{_CLAIM}) "
-    "WHERE (part.invalid_at IS NOT NULL OR NOT chunk.id IN $keep_node_ids) "
-    f"AND {pending_filter_clause('document')} "
-    f"AND {pending_filter_clause('part')} "
-    f"AND {pending_filter_clause('chunk')} "
-    f"AND {pending_filter_clause('owns')} "
-    f"AND {pending_filter_clause('claim')} "
-)
+def delete_committed_document_claims_query() -> str:
+    """Build the query that deletes the committed claims of a document.
 
-
-def replaced_claim_ids_query() -> str:
-    """Build the query that returns the committed claims a replacement retires.
-
-    Uses the same condition as ``delete_replaced_claims_query``, so the vectors
-    read before the commit are the ones the commit deletes.
+    Claims tagged by an in-flight job are kept. Detach deletion also removes
+    their edges. Safe to run again.
 
     Returns:
-        Parameterized Cypher expecting $document_node_id and $keep_node_ids (a
-        list of node id strings). Each row has ``id``, the id of a claim.
-    """
-    return _REPLACED_CLAIM_MATCH + "RETURN DISTINCT claim.id AS id"
-
-
-def delete_replaced_claims_query() -> str:
-    """Build the query that deletes the committed claims a replacement retires.
-
-    A replacement closes the chunks of the old version. Claims of those chunks
-    are removed with their edges, so a version that comes back does not bring them
-    with it. Claims of chunks that stay open, and claims tagged by the in-flight
-    job, are kept. Safe to run again.
-
-    Returns:
-        Parameterized Cypher expecting $document_node_id and $keep_node_ids (a
-        list of node id strings). Returns ``removed_ids``, the ids of the claims
-        deleted, or an empty list when none matched.
+        Parameterized Cypher expecting $document_node_id. Returns
+        ``removed_ids``, the ids of the claims deleted, or an empty list when
+        none matched.
     """
     return (
-        _REPLACED_CLAIM_MATCH + "WITH DISTINCT claim, claim.id AS claim_id "
+        f"MATCH (claim:{NODE_IDENTITY_LABEL}:{_CLAIM}) "
+        "WHERE claim.document_node_id = $document_node_id "
+        f"AND {pending_filter_clause('claim')} "
+        "WITH claim, claim.id AS claim_id "
         "DETACH DELETE claim RETURN collect(claim_id) AS removed_ids"
     )
 
