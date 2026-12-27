@@ -198,7 +198,11 @@ async def search_records(
     searched = scope if document is None else frozenset({document})
     jobs: list[Awaitable[dict[DiscoveryRoute, _Found]]] = []
     if graph := [item.route for item in requests if item.route in _GRAPH_ROUTES]:
-        jobs.append(_graph_groups(view, embedder, query, searched, graph))
+        jobs.append(
+            _graph_groups(
+                view, embedder, query, searched, graph, vector_store=vector_store
+            )
+        )
     if paged := [item for item in requests if item.route is DiscoveryRoute.PASSAGES]:
         jobs.append(
             _passages(
@@ -264,6 +268,8 @@ async def _graph_groups(
     query: str,
     scope: frozenset[str],
     routes: Sequence[DiscoveryRoute],
+    *,
+    vector_store: VectorStore | None,
 ) -> dict[DiscoveryRoute, _Found]:
     """Return every record that the graph routes rank, once for each route."""
     result = await discover(
@@ -273,6 +279,7 @@ async def _graph_groups(
         scope=scope,
         routes=routes,
         limit=None,
+        vector_store=vector_store,
         timeout=view.timeout,
     )
     return {route: _joined(getattr(result, route.value)) for route in routes}

@@ -430,6 +430,39 @@ class WeaviateVectorStore(VectorStore):
                 )
             return sorted(hits, key=lambda hit: hit.score, reverse=True)
 
+    async def fetch(
+        self, kind: VectorKind, ids: Sequence[UUID]
+    ) -> dict[UUID, VectorRecord]:
+        """Fetch stored objects in batches of 256 IDs, omitting missing ones."""
+        if not ids:
+            return {}
+        client = await self._connected_client()
+        records: dict[UUID, VectorRecord] = {}
+        async with self._operation("fetch", kind):
+            name = self.collection_name(kind)
+            if not await client.collections.exists(name):
+                return {}
+            collection = client.collections.use(name)
+            for start in range(0, len(ids), 256):
+                batch = ids[start : start + 256]
+                response = await collection.query.fetch_objects_by_ids(
+                    batch,
+                    limit=len(batch),
+                    include_vector=["vector"],
+                    return_properties=["text", "labels"],
+                )
+                for obj in response.objects:
+                    record_id = UUID(str(obj.uuid))
+                    records[record_id] = VectorRecord.model_validate(
+                        {
+                            "id": record_id,
+                            "vector": obj.vector["vector"],
+                            "labels": obj.properties["labels"],
+                            "text": obj.properties["text"],
+                        }
+                    )
+        return records
+
     async def delete(self, kind: VectorKind, ids: Sequence[UUID]) -> None:
         """Delete in batches of at most 500 IDs, ignoring missing records."""
         client = await self._connected_client()

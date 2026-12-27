@@ -156,6 +156,19 @@ class FakeVectorStore(VectorStore):
         matches.sort(key=lambda item: (-item[1], str(item[0].id)))
         return [self._hit(record, score) for record, score in matches[:limit]]
 
+    async def fetch(
+        self, kind: VectorKind, ids: Sequence[UUID]
+    ) -> dict[UUID, VectorRecord]:
+        """Return stored records for the requested ids, omitting missing ones."""
+        collection = self._collections.get(kind)
+        if collection is None:
+            return {}
+        return {
+            record_id: collection.records[record_id]
+            for record_id in ids
+            if record_id in collection.records
+        }
+
     async def delete(self, kind: VectorKind, ids: Sequence[UUID]) -> None:
         """Delete ids while ignoring absent collections and records."""
         if self.fail_next_delete:

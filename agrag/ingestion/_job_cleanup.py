@@ -52,11 +52,12 @@ async def finish_job(
     after the commit this prunes the entities that lost their last evidence,
     then rebuilds the resolved entity of each group the pruned entities left
     behind, together with any seeds an earlier attempt recorded. It removes
-    the vectors of what it deleted and then asks the match questions
-    that the created and affected entities make possible (see
-    ``advance_matching``). Pruned entities are gone before the candidate
-    search, so they cannot take candidate slots from live ones. The live
-    calls and crash recovery both run it, with the lists the job recorded.
+    the vectors of what it deleted, writes the vectors of the committed
+    records, and then asks the match questions that the created and
+    affected entities make possible (see ``advance_matching``). Pruned
+    entities are gone before the candidate search, so they cannot take
+    candidate slots from live ones. The live calls and crash recovery both
+    run it, with the lists the job recorded.
     Running it again changes nothing.
 
     Args:
@@ -108,6 +109,11 @@ async def finish_job(
                         [VectorTarget(kind=kind, id=vector_id) for vector_id in ids],
                     )
                 )
+    if vector_sync is not None:
+        try:
+            failures.extend(await vector_sync.sync_committed(vector_work.targets))
+        except Exception as exc:  # noqa: BLE001
+            failures.append(_vector_failure(exc, vector_work.targets))
     failures.extend(
         await advance_matching(
             [*created_entity_ids, *affected_entity_ids],
@@ -120,11 +126,6 @@ async def finish_job(
             llm_enabled=llm_enabled,
         )
     )
-    if vector_sync is not None:
-        try:
-            failures.extend(await vector_sync.sync_committed(vector_work.targets))
-        except Exception as exc:  # noqa: BLE001
-            failures.append(_vector_failure(exc, vector_work.targets))
     return failures
 
 

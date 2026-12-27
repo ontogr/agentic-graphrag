@@ -315,6 +315,40 @@ class TestVectorStoreContract:
         await vector_store.delete_collection(VectorKind.CHUNK)
         assert await vector_store.collection_info(VectorKind.CHUNK) is None
 
+    async def test_fetch_returns_written_records_and_omits_missing_ids(
+        self, vector_store
+    ) -> None:
+        """Fetched records keep their fields, and absent ids are left out."""
+        await vector_store.ensure_collection(
+            VectorKind.ENTITY, dimensions=2, distance=Distance.COSINE
+        )
+        written = [
+            _record(
+                [1.0, 0.5],
+                text="pear apple",
+                labels=["Person", "Entity"],
+                record_id=UUID(int=1),
+            ),
+            _record(
+                [0.25, 1.0],
+                text="plum",
+                labels=["Company"],
+                record_id=UUID(int=2),
+            ),
+        ]
+        await vector_store.upsert(VectorKind.ENTITY, written)
+
+        fetched = await vector_store.fetch(
+            VectorKind.ENTITY, [UUID(int=1), UUID(int=2), UUID(int=3)]
+        )
+
+        assert set(fetched) == {UUID(int=1), UUID(int=2)}
+        for record in written:
+            assert fetched[record.id].text == record.text
+            assert fetched[record.id].labels == record.labels
+            assert fetched[record.id].vector == record.vector
+        assert await vector_store.fetch(VectorKind.ENTITY, []) == {}
+
     async def test_keyset_pages_list_every_id_once_in_ascending_uuid_order(
         self, vector_store
     ) -> None:
@@ -354,6 +388,7 @@ class TestVectorStoreContract:
             == []
         )
         assert await vector_store.list_ids(VectorKind.CHUNK) == []
+        assert await vector_store.fetch(VectorKind.CHUNK, [uuid4()]) == {}
         await vector_store.delete(VectorKind.CHUNK, [uuid4()])
         with pytest.raises(VectorStoreError):
             await vector_store.upsert(VectorKind.CHUNK, [_record([1.0])])

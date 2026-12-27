@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from agrag.common.data_models.vector_record import Distance
 from agrag.embedding.base import Embedder
@@ -21,8 +21,9 @@ class CachedEmbedder(Embedder):
     """
 
     # The search of the retrieval profile compares four texts of each relation in
-    # scope. The default holds the texts of 5,000 relations. Larger graphs embed
-    # again what fell out, so their relation vectors would belong in the graph.
+    # scope. The default holds the texts of 5,000 relations. Relation texts that
+    # fall out are embedded again. Entity and claim vectors that fall out are read
+    # again from the external store when the search has one.
     def __init__(self, inner: Embedder, *, maxsize: int = 20000) -> None:
         """Build the cached embedder.
 
@@ -57,12 +58,21 @@ class CachedEmbedder(Embedder):
             self._dimensions = await self._inner.dimensions()
         return self._dimensions
 
-    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+    async def embed(
+        self,
+        texts: Sequence[str],
+        load: Callable[[list[str]], Awaitable[dict[str, list[float]]]] | None = None,
+    ) -> list[list[float]]:
         """Embed a batch of texts, using the cache and in-flight sharing.
 
         Args:
             texts: The texts to embed, in order. Duplicates are embedded
                 once.
+            load: Optional source of vectors that the caller already holds. It
+                receives the texts that are neither cached nor in flight and
+                returns a dictionary from text to vector for those it has. Only
+                the other texts go to the wrapped embedder. A failure of
+                ``load`` fails the call like a failure of the embedder.
 
         Returns:
             One vector per input text, in the same order. Vector values are
@@ -87,8 +97,16 @@ class CachedEmbedder(Embedder):
 
         if started:
             try:
-                vectors = await self._inner.embed(started)
-                for text, vector in zip(started, vectors, strict=True):
+                vectors: dict[str, list[float]] = {}
+                if load is not None:
+                    vectors.update(await load(started))
+                missing = [text for text in started if text not in vectors]
+                if missing:
+                    vectors.update(
+                        zip(missing, await self._inner.embed(missing), strict=True)
+                    )
+                for text in started:
+                    vector = vectors[text]
                     self._cache_put(text, list(vector))
                     future = self._in_flight.pop(text, None)
                     if future is not None and not future.done():
