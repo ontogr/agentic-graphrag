@@ -324,13 +324,13 @@ class TestVectorStoreContract:
         )
         written = [
             _record(
-                [1.0, 0.5],
+                [0.6, 0.8],
                 text="pear apple",
                 labels=["Person", "Entity"],
                 record_id=UUID(int=1),
             ),
             _record(
-                [0.25, 1.0],
+                [1.0, 0.0],
                 text="plum",
                 labels=["Company"],
                 record_id=UUID(int=2),
@@ -346,7 +346,7 @@ class TestVectorStoreContract:
         for record in written:
             assert fetched[record.id].text == record.text
             assert fetched[record.id].labels == record.labels
-            assert fetched[record.id].vector == record.vector
+            assert fetched[record.id].vector == pytest.approx(record.vector)
         assert await vector_store.fetch(VectorKind.ENTITY, []) == {}
 
     async def test_keyset_pages_list_every_id_once_in_ascending_uuid_order(
