@@ -208,7 +208,6 @@ async def _question_surface(
         "questions": questions,
         "edges": edges,
         "entity_vectors": await vector_store.list_ids(VectorKind.ENTITY),
-        "resolved_vectors": await vector_store.list_ids(VectorKind.RESOLVED_ENTITY),
     }
 
 

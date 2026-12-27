@@ -956,7 +956,6 @@ class Graph:
                             tracer=graph._tracer,
                             llm_concurrency=graph._llm_concurrency,
                             vector_store=graph._vector_store,
-                            vector_sync=graph._vector_sync,
                             llm_enabled=graph._llm_enabled,
                         )
                     except Exception:
