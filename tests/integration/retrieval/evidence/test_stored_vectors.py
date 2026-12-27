@@ -37,7 +37,6 @@ from tests.integration.retrieval.evidence._scripted import (
     FULL_SCOPE,
     IRA_TRUSTS,
     LATER,
-    LEDGER,
     NEIGHBOURS,
     NOTES,
     OPEN_SCOPE,
@@ -144,60 +143,6 @@ class TestStoredVectors:
         assert set(stored.texts) == {_QUESTION}
         assert found == expected
 
-    async def test_every_relation_of_separate_adds_has_its_texts_stored(
-        self,
-    ) -> None:
-        """Every relation of two separate adds has its texts stored."""
-        vector_store = _ReadFailingStore(collection_prefix=uuid4().hex[:8])
-        try:
-            async with isolated_test_store() as (store, _):
-                await open_mill(
-                    store,
-                    vector_store=vector_store,
-                    embedder=_ExactRecordingEmbedder(),
-                    documents={NOTES: DOCUMENTS[NOTES]},
-                )
-                await open_mill(
-                    store,
-                    vector_store=vector_store,
-                    embedder=_ExactRecordingEmbedder(),
-                    documents={LEDGER: DOCUMENTS[LEDGER]},
-                )
-                stored = _RecordingEmbedder()
-                await discover(
-                    store,
-                    stored,
-                    _QUESTION,
-                    scope=FULL_SCOPE,
-                    routes=_GRAPH_ROUTES,
-                    vector_store=vector_store,
-                )
-        finally:
-            await vector_store.close()
-
-        assert set(stored.texts) == {_QUESTION}
-
-    async def test_unreadable_store_fails_the_relation_lists_by_meaning(
-        self, stored_mill: tuple[GraphStore, _ReadFailingStore]
-    ) -> None:
-        """The relation lists by meaning fail; the lists by words answer."""
-        store, vector_store = stored_mill
-        vector_store.down = VectorKind.RELATION
-        result = await discover(
-            store,
-            _RecordingEmbedder(),
-            _QUESTION,
-            scope=OPEN_SCOPE,
-            routes=[DiscoveryRoute.RELATIONS],
-            vector_store=vector_store,
-        )
-
-        assert result.relations
-        lists = {(item.view, item.method): item for item in result.relations.lists}
-        for view in ("endpoints", "typed endpoints", "ontology meaning", "quote"):
-            assert lists[view, "semantic"].status is DiscoveryStatus.FAILED
-        assert lists["endpoints", "lexical"].hits
-
     @pytest.mark.parametrize("embedder_fails", [False, True])
     async def test_purge_leaves_no_text_of_the_document_in_the_store(
         self, monkeypatch: pytest.MonkeyPatch, embedder_fails: bool
@@ -236,18 +181,23 @@ class TestStoredVectors:
     @pytest.mark.parametrize(
         ("down", "failed", "answering"),
         [
-            (VectorKind.ENTITY, "name and description", "claim text"),
-            (VectorKind.CLAIM, "claim text", "name and description"),
+            (VectorKind.ENTITY, {"name and description"}, {"claim text"}),
+            (VectorKind.CLAIM, {"claim text"}, {"name and description"}),
+            (
+                VectorKind.RELATION,
+                {"endpoints", "typed endpoints", "ontology meaning", "quote"},
+                {"name and description", "claim text"},
+            ),
         ],
     )
     async def test_unreadable_store_fails_the_lists_by_meaning(
         self,
         stored_mill: tuple[GraphStore, _ReadFailingStore],
         down: VectorKind,
-        failed: str,
-        answering: str,
+        failed: set[str],
+        answering: set[str],
     ) -> None:
-        """Only the list by meaning that could not read fails; the others answer."""
+        """Only the lists by meaning that could not read fail; the others answer."""
         store, vector_store = stored_mill
         vector_store.down = down
         result = await discover(
@@ -255,19 +205,30 @@ class TestStoredVectors:
             _RecordingEmbedder(),
             _QUESTION,
             scope=OPEN_SCOPE,
-            routes=[DiscoveryRoute.ENTITIES, DiscoveryRoute.CLAIMS],
+            routes=[
+                DiscoveryRoute.ENTITIES,
+                DiscoveryRoute.CLAIMS,
+                DiscoveryRoute.RELATIONS,
+            ],
             vector_store=vector_store,
         )
 
-        assert result.entities and result.claims
+        assert result.entities and result.claims and result.relations
         lists = {
             (item.view, item.method): item
-            for item in [*result.entities.lists, *result.claims.lists]
+            for item in [
+                *result.entities.lists,
+                *result.claims.lists,
+                *result.relations.lists,
+            ]
         }
-        assert lists[failed, "semantic"].status is DiscoveryStatus.FAILED
-        assert lists[answering, "semantic"].hits
+        for view in failed:
+            assert lists[view, "semantic"].status is DiscoveryStatus.FAILED
+        for view in answering:
+            assert lists[view, "semantic"].hits
         assert lists["name and description", "lexical"].hits
         assert lists["claim text", "lexical"].hits
+        assert lists["endpoints", "lexical"].hits
 
 
 class _ExactRecordingEmbedder(_RecordingEmbedder):

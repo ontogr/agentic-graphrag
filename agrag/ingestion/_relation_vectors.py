@@ -53,6 +53,7 @@ _LOGGER = logging.getLogger(__name__)
 _RELATIONS_PER_BATCH = 64
 # The batch size and page size of the external store.
 _IDS_PER_BATCH = 256
+_MARKED_IDS_PER_BATCH = 1000
 _IDS_PER_PAGE = 1000
 
 
@@ -291,12 +292,12 @@ async def mark_relation_texts_outdated(
         graph_store: The graph that holds the relationships.
         text_ids: Text ids that the relationships list.
     """
-    if not text_ids:
-        return
-    await graph_store.execute_write(
-        mark_relation_texts_outdated_query(),
-        {"text_ids": [str(text_id) for text_id in text_ids]},
-    )
+    ids = [str(text_id) for text_id in text_ids]
+    for start in range(0, len(ids), _MARKED_IDS_PER_BATCH):
+        await graph_store.execute_write(
+            mark_relation_texts_outdated_query(),
+            {"text_ids": ids[start : start + _MARKED_IDS_PER_BATCH]},
+        )
 
 
 async def delete_unlisted_relation_texts(

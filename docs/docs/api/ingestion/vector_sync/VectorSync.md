@@ -58,7 +58,7 @@ graph_store = graph_store
 ## `repair` \{#agrag-ingestion-vector_sync-VectorSync-repair}
 
 ```python
-repair(kinds:Sequence[VectorKind] | None = None, *, prune:bool = False) -> VectorRepairResult
+repair(kinds:Sequence[VectorKind], *, prune:bool = False) -> VectorRepairResult
 ```
 
 Restore missing vectors and optionally delete store-only ids.
