@@ -20,6 +20,7 @@ The hits of one method over one view of the records.
 - [**next_cursor**](#agrag-common-data_models-discovery-RankedList-next_cursor) (<code>str | None</code>) – Continues this list after its last hit, or None when no match
   follows.
 - [**detail**](#agrag-common-data_models-discovery-RankedList-detail) (<code>str | None</code>) – What went wrong, or None.
+- [**unavailable**](#agrag-common-data_models-discovery-RankedList-unavailable) (<code>str | None</code>) – The message of the embedder when it could not answer, or None.
 
 ## `detail` \{#agrag-common-data_models-discovery-RankedList-detail}
 
@@ -61,6 +62,12 @@ searched: int = 0
 
 ```python
 status: DiscoveryStatus
+```
+
+## `unavailable` \{#agrag-common-data_models-discovery-RankedList-unavailable}
+
+```python
+unavailable: str | None = None
 ```
 
 ## `view` \{#agrag-common-data_models-discovery-RankedList-view}

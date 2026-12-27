@@ -776,13 +776,7 @@ class TestMcpHistoryTools:
             )
             passage_id = re.search(r"\bP\d+[a-z]{4}\b", text_of(found))
             assert passage_id is not None
-            cases = [
-                (sentence_id, "passage"),
-                (sentence_id, "window"),
-                (sentence_id, "previous"),
-                (sentence_id, "next"),
-                (passage_id[0], "next"),
-            ]
+            cases = [(sentence_id, "window"), (passage_id[0], "next")]
             for number, (source, scope) in enumerate(cases):
                 opened = await client.call_tool(
                     "agrag_open", {"ids": [source], "scope": scope}

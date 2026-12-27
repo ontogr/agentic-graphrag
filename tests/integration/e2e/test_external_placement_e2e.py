@@ -286,7 +286,7 @@ class TestExternalPlacementE2E:
                         )
                         break
                     if time.monotonic() >= deadline:
-                        raise AssertionError(reply)
+                        raise AssertionError(f"{reply}\n{_owner_logs(runtime)}")
                     await anyio.sleep(_MODEL_PREPARATION_POLL_SECONDS)
                 assert "agrag_search" in [tool.name for tool in listing.tools]
                 assert "Orbit mechanics" in reply

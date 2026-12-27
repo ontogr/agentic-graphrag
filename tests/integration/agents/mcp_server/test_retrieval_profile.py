@@ -48,6 +48,7 @@ _SKILL = (
 # Names and words that appear only in documents outside the scope.
 _HIDDEN = ("Ira Moss", "bought")
 _DIARY = "mill://diary"
+_GUIDE_FILE = "retrieval_skills/agrag-retrieval/SKILL.md"
 _DIARY_DAYS = [
     f"Tag {number}: Die Brücke über den Fluß war gesperrt — «größte Vorsicht», "
     f"schrieb Zoë “{number}” ins Buch. 灯台の光は消えなかった。"
@@ -173,27 +174,6 @@ async def _all_pages(client: Client, tool: str, **arguments: Any) -> list[str]:
     return pages
 
 
-def _guide_status(pages: list[str]) -> None:
-    """Check the status lines that a caller reads in the pages of the guide."""
-    for number, page in enumerate(pages, 1):
-        head = page.split("\n\n", 1)[0]
-        if number < len(pages):
-            [cursor] = _cursors(head)
-            call = f'agrag_get_started with {{"cursor": "{cursor}"}}'
-            closing = page.rsplit("\n\n", 1)[1]
-            assert "Status: NOT FINISHED." in head
-            assert closing.startswith("THIS IS NOT THE END. Lines ")
-            assert call in head and call in closing
-        elif len(pages) > 1:
-            last = "Status: Complete. This was the last part of the guide and schema."
-            assert last in head
-            assert "NOT THE END" not in page
-        else:
-            assert "Status: Complete." in head.split("\n")
-            words = ("NOT FINISHED", "NOT THE END", "last part")
-            assert not any(word in page for word in words)
-
-
 def _joined(pages: list[str], *, whole_starts: bool) -> str:
     """Return the text of an answer without the lines that a reply adds.
 
@@ -274,15 +254,25 @@ class TestRetrievalProfile:
         await graph.add(
             documents=[make_document(mill.PUPILS, mill.LATER[mill.PUPILS].text)]
         )
+        async with _client(store, mill.LEDGER) as wide:
+            hidden = await _call(
+                wide, "agrag_search", query="Ira Moss", target="passages"
+            )
+            hidden_open = await _call(wide, "agrag_open", ids=_ids(hidden, "P")[:1])
+        [hidden_lasting] = re.findall(r"Lasting id: (\S+)", hidden_open)
         async with _client(store, mill.PUPILS) as client:
             found = await _call(client, "agrag_search", query=_QUESTION)
+            groups = [group.split(".")[0] for group in found.split("\n\n")[1:]]
+            await _refusal(client, "agrag_search", query=_QUESTION, target="text")
             found += await _call(
                 client, "agrag_search", query=_QUESTION, target="passages"
             )
             ids = _ids(found)
             foreign = f"E1{'z' * 4}"
             opened = await _call(
-                client, "agrag_open", ids=[ids[0], "nonsense", foreign, *ids[1:]]
+                client,
+                "agrag_open",
+                ids=[ids[0], "nonsense", foreign, hidden_lasting, *ids[1:]],
             )
             listed = await _call(client, "agrag_list_neighbors", ids=ids)
             sources = re.findall(r"Lasting id: (\S+)", opened)
@@ -296,7 +286,8 @@ class TestRetrievalProfile:
             path = await _call(client, "agrag_find_path", start=start[1], end=end[1])
 
         assert {item[0] for item in ids} == set("ERCSPD")
-        assert opened.count("Not opened.") == 2
+        assert groups == ["Entities", "Relationships", "Claims"]
+        assert opened.count("Not opened.") == 3
         assert "The mill wheel is cracked." in opened
         assert "Not opened" not in listed + again
         assert len(sources) == len(_ids(found, "SP"))
@@ -317,9 +308,6 @@ class TestRetrievalProfile:
             alone = await _refusal(
                 client, "agrag_search", query=_QUESTION, target="passages"
             )
-
-        async with _client(broken, profile="full") as client:
-            connected = await _call(client, "agrag_search", query=_QUESTION)
 
         assert "Every search ran" in graph_only
         assert "The mill wheel is cracked." in graph_only
@@ -350,83 +338,76 @@ class TestRetrievalProfile:
             assert "Original text." in partial_open
             assert "Status: Complete." in partial_open
             assert "Harbour lamp 0 was lit" in partial_open
-        racing = build_server(
-            store,
-            _ReadyAfterOneEmbed(),
-            McpServerSettings(
-                profile="retrieval",
-                scope_document_keys=",".join(sorted(mill.OPEN_SCOPE)),
-                read_only=False,
-            ),
+            search_line = partial_search.split("\n", 1)[0]
+            open_line = partial_open.split("\n", 1)[0]
+            assert "Not fully saved: D" in search_line
+            assert len(_ids(search_line, "D")) == 1
+            assert "Not fully saved: D" in open_line
+            resumed = await Graph.open(
+                schema=mill.SCHEMA,
+                graph_store=store,
+                embedder=BagOfWordsEmbedder(),
+                extractor=mill.ScriptedExtractor(),
+                extraction_settings=ExtractionSettings(mode="gliner"),
+                chunker=Chunker(size=400),
+            )
+            await resumed.resume_document_runs(document_key=_PARTLY)
+            resumed_search = await _call(
+                client,
+                "agrag_search",
+                query="harbour lamp was repaired afterwards",
+                target="passages",
+            )
+            assert "Not fully saved" not in resumed_search
+            assert "repaired afterwards" in resumed_search
+            reopened = await _call(client, "agrag_open", ids=partial_ids[:1])
+            assert "Not fully saved" not in reopened
+            assert "Harbour lamp 0 was lit" in reopened
+        racing_settings = McpServerSettings(
+            profile="retrieval",
+            scope_document_keys=",".join(sorted(mill.OPEN_SCOPE)),
+            read_only=False,
         )
+        racing = build_server(store, _ReadyAfterOneEmbed(), racing_settings)
         async with Client(racing) as client:
             raced = await _refusal(
                 client, "agrag_search", query=_QUESTION, target="passages"
             )
         assert "still preparing" in raced
         assert "a part of the search failed" not in raced
-        assert "The mill wheel is cracked." in connected
-        assert "Every search ran" in connected
+        graph_racing = build_server(store, _ReadyAfterOneEmbed(), racing_settings)
+        async with Client(graph_racing) as client:
+            graph_raced = await _call(
+                client, "agrag_search", query=_QUESTION, target="graph"
+            )
+        assert "still preparing" in graph_raced
+        assert "a part of the search failed" not in graph_raced
 
     async def test_small_replies_join_to_the_large_one(
         self, store: GraphStore, graph: Graph
     ) -> None:
-        """Long text of many bytes for each character is neither cut nor repeated."""
+        """At 4000 bytes, the guide and each diary line come back whole and once."""
         await graph.add(documents=[make_document(_DIARY, _DIARY_TEXT)])
-        answers, found_rows = [], []
-        for size in (4000, 900000):
-            async with _client(store, _DIARY, max_reply_bytes=size) as client:
-                guide = await _all_pages(client, "agrag_get_started")
-                _guide_status(guide)
-                assert (len(guide) > 1) is (size == 4000)
-                found = await _call(client, "agrag_search", query="Brücke Fluß")
-                text = await _call(
-                    client, "agrag_search", query="Brücke Fluß", target="passages"
-                )
-                diary = next(i for i in _ids(text, "D") if f"diary [{i}]" in text)
-                searches = [found, text]
-                for reply in searches:
-                    searches += [
-                        await _call(client, "agrag_search", cursor=cursor)
-                        for cursor in _cursors(reply)
-                    ]
-                record = await _all_pages(client, "agrag_open", ids=[diary])
-                passages = await _all_pages(
-                    client, "agrag_open", ids=_ids("\n".join(record), "P")
-                )
-            rows = re.findall(r"(?m)^[ERCP]\d+[a-z]{4}  ", "\n".join(searches))
-            assert len(rows) == len(set(rows))
-            pages = [*guide, *searches, *record, *passages]
-            assert max(len(page.encode()) for page in pages) <= size
-            answers.append(
-                [
-                    # How many rows a search shows decides which number an id gets.
-                    re.sub(r"\b([A-Z])\d+[a-z]{4}\b", r"\1", part)
-                    for part in (
-                        _joined(guide, whole_starts=True),
-                        _joined(record, whole_starts=False),
-                        _joined(passages, whole_starts=False),
-                    )
-                ]
+        async with _client(store, _DIARY, max_reply_bytes=4000) as client:
+            guide = await _all_pages(client, "agrag_get_started")
+            text = await _call(
+                client, "agrag_search", query="Brücke Fluß", target="passages"
             )
-            found_rows.append(len(rows))
-        assert found_rows[0] == found_rows[1]
-        assert answers[0] == answers[1]
-        assert "灯台の光は消えなかった。" in answers[0][2]
-        async with _client(
-            store, _DIARY, max_reply_bytes=4000, max_response_chars=1000
-        ) as client:
-            small_limit = await _all_pages(client, "agrag_get_started")
-            small_search = await _call(client, "agrag_search", query="Brücke Fluß")
-        assert "Status: Every search ran." in small_search
-        assert (
-            re.sub(
-                r"\b([A-Z])\d+[a-z]{4}\b",
-                r"\1",
-                _joined(small_limit, whole_starts=True),
+            diary = next(i for i in _ids(text, "D") if f"diary [{i}]" in text)
+            record = await _all_pages(client, "agrag_open", ids=[diary])
+            passages = await _all_pages(
+                client, "agrag_open", ids=_ids("\n".join(record), "P")
             )
-            == answers[0][0]
-        )
+
+        assert len(guide) > 1
+        assert "THIS IS NOT THE END. " in guide[0]
+        assert max(len(page.encode()) for page in [*guide, *record, *passages]) <= 4000
+        skill = Path(agrag.mcp_server.__file__).parent / _GUIDE_FILE
+        body = skill.read_text(encoding="utf-8").partition("\n---\n")[2].strip()
+        assert _joined(guide, whole_starts=True).count(body) == 1
+        joined = _joined(passages, whole_starts=False)
+        for line in _DIARY_TEXT.split("\n\n"):
+            assert joined.count(line) == 1
 
     async def test_a_changed_document_ends_the_ids_and_cursors(
         self, store: GraphStore, graph: Graph

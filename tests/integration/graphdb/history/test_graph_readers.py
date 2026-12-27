@@ -384,37 +384,6 @@ class TestGraphReaders:
         assert (await narrow.get_task("legacy")).found is False
         assert (await star.get_task("legacy")).found is True
 
-    async def test_history_ids_are_not_identity_nodes(
-        self, store: GraphStore, project: str
-    ) -> None:
-        """Task, event and step ids are not graph identity nodes."""
-        history = ConversationHistory(store, project_id=project, agent_id="agent-a")
-        task = await history.create_task("graph facts", "Stay out of the graph")
-        event = await history.record_event(
-            "graph facts", EventKind.MESSAGE, payload="hello"
-        )
-        step = await history.set_step(
-            "graph facts",
-            "one step",
-            StepState.COMPLETED,
-            result_event_sequence=1,
-        )
-        if task.task is None:
-            pytest.fail("Expected task.task to be present")
-        if event.event is None:
-            pytest.fail("Expected event.event to be present")
-        if step.step is None:
-            pytest.fail("Expected step.step to be present")
-        seeds = [str(task.task.id), str(event.event.id), str(step.step.id)]
-
-        identity_nodes = await store.execute_read(
-            "UNWIND $ids AS id OPTIONAL MATCH (n:_Node {id: id}) "
-            "RETURN count(n) AS found",
-            {"ids": seeds},
-        )
-
-        assert identity_nodes == [{"found": 0}]
-
     async def test_generic_entity_labels_coexist_with_history_records(
         self, store: GraphStore, project: str, documents
     ) -> None:

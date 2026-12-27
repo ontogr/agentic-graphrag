@@ -20,6 +20,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from agrag.common.data_models.discovery import DiscoveryRoute
+from agrag.common.data_models.document_run import DocumentRunState
 from agrag.common.data_models.evidence import EvidenceCoverage, FetchStatus
 from agrag.common.data_models.graph_schema import EntityType, RelationType
 from agrag.common.data_models.record_view import (
@@ -30,7 +31,8 @@ from agrag.common.data_models.record_view import (
     ReplyItem,
     SourceScope,
 )
-from agrag.embedding.base import Embedder, EmbeddingUnavailableError
+from agrag.cypher.document_runs import unfinished_run_keys_query
+from agrag.embedding.base import Embedder
 from agrag.evidence import (
     EvidenceView,
     SearchCursorError,
@@ -120,6 +122,7 @@ _ROWS, _ROWS_OF_ONE_KIND = 10, 40
 _LINKS_TOGETHER = 100
 # Room for the status lines around the text of an operation.
 _FRAME_BYTES = 1200
+_NAMED_UNFINISHED = 5
 # The smallest reply size of the read tools, whatever the response limit.
 _MIN_REPLY_BYTES = 4000
 # Consonants only, so that the end of an id is never a word.
@@ -210,12 +213,12 @@ def register_retrieval_tools(  # noqa: PLR0915
     async def answer(
         ctx: Context[Any, Any],
         run: Callable[[EvidenceView, McpServerSettings], Awaitable[_ReplyT]],
-    ) -> tuple[EvidenceView, _ReplyT, bool]:
+    ) -> tuple[EvidenceView, _ReplyT, str]:
         """Run an operation on the current view of the session.
 
         Returns:
-            The view that the reply belongs to, the reply, and whether the view had to
-            be replaced for it.
+            The view that the reply belongs to, the reply, and the first line of the
+            reply, which says what the reply covers.
 
         Raises:
             ToolError: The call cannot be answered. The message says what to do.
@@ -225,9 +228,21 @@ def register_retrieval_tools(  # noqa: PLR0915
             for attempt in range(_ATTEMPTS):
                 view = await _current_view(store, state)
                 try:
-                    return view, await run(view, state.settings), attempt > 0
+                    reply = await run(view, state.settings)
                 except ViewChangedError:
                     await _replace_view(store, state, view)
+                else:
+                    rows = await store.execute_read(
+                        unfinished_run_keys_query(),
+                        {
+                            "document_keys": sorted(view.documents),
+                            "complete": str(DocumentRunState.COMPLETE),
+                        },
+                        timeout=view.timeout,
+                    )
+                    unfinished = [str(row["document_key"]) for row in rows]
+                    line = _state_line(view, changed=attempt > 0, unfinished=unfinished)
+                    return view, reply, line
         except SearchCursorError as error:
             if error.reason == "different_search":
                 raise ToolError(
@@ -283,8 +298,8 @@ def register_retrieval_tools(  # noqa: PLR0915
                 cursor=cursor,
             )
 
-        view, reply, changed = await answer(ctx, run)
-        return _guide_page(view, reply, continued=cursor is not None, changed=changed)
+        view, reply, state_line = await answer(ctx, run)
+        return _guide_page(view, reply, continued=cursor is not None, state=state_line)
 
     @server.tool(
         name="agrag_search",
@@ -334,7 +349,7 @@ def register_retrieval_tools(  # noqa: PLR0915
                 settings=retrieval_settings,
             )
 
-        view, groups, changed = await answer(ctx, run)
+        view, groups, state_line = await answer(ctx, run)
         if remember_reads:
             _remember(
                 sessions.state(ctx),
@@ -342,7 +357,7 @@ def register_retrieval_tools(  # noqa: PLR0915
                 [group.text for group in groups],
                 [item for group in groups for item in group.items],
             )
-        return await _groups(view, groups, embedder, changed=changed)
+        return _groups(groups, state=state_line)
 
     @server.tool(
         name="agrag_open",
@@ -381,12 +396,12 @@ def register_retrieval_tools(  # noqa: PLR0915
                 cursor=cursor,
             )
 
-        view, reply, changed = await answer(ctx, run)
+        view, reply, state_line = await answer(ctx, run)
         if remember_reads:
             state = sessions.state(ctx)
             _remember(state, view, [reply.text], reply.items)
             await _keep_original_text(store, state, reply.items)
-        return _page(view, "agrag_open", reply, changed=changed)
+        return _page("agrag_open", reply, state=state_line)
 
     @server.tool(
         name="agrag_list_neighbors",
@@ -426,10 +441,10 @@ def register_retrieval_tools(  # noqa: PLR0915
                 cursor=cursor,
             )
 
-        view, reply, changed = await answer(ctx, run)
+        view, reply, state_line = await answer(ctx, run)
         if remember_reads:
             _remember(sessions.state(ctx), view, [reply.text], reply.items)
-        return _page(view, "agrag_list_neighbors", reply, changed=changed)
+        return _page("agrag_list_neighbors", reply, state=state_line)
 
     @server.tool(
         name="agrag_find_path",
@@ -460,10 +475,10 @@ def register_retrieval_tools(  # noqa: PLR0915
                 cursor=cursor,
             )
 
-        view, reply, changed = await answer(ctx, run)
+        view, reply, state_line = await answer(ctx, run)
         if remember_reads:
             _remember(sessions.state(ctx), view, [reply.text], reply.items)
-        return _page(view, "agrag_find_path", reply, changed=changed)
+        return _page("agrag_find_path", reply, state=state_line)
 
 
 def _remember(
@@ -595,12 +610,31 @@ def _room(settings: McpServerSettings) -> int:
     return reply - _FRAME_BYTES
 
 
-def _state_line(view: EvidenceView, *, changed: bool) -> str:
-    """Return the line that says what a reply covers."""
+def _state_line(
+    view: EvidenceView, *, changed: bool, unfinished: Sequence[str] = ()
+) -> str:
+    """Return the line that says what a reply covers.
+
+    Args:
+        view: The view that the reply belongs to.
+        changed: Whether the view was replaced for this call.
+        unfinished: The keys of open documents whose run is not complete.
+    """
     line = (
         f"Revision {view.revision[:8]}. "
         f"{counted(len(view.documents), 'document')} open to you."
     )
+    if unfinished:
+        shown = ", ".join(
+            view.handle(HandleKind.DOCUMENT, key)
+            for key in unfinished[:_NAMED_UNFINISHED]
+        )
+        more = len(unfinished) - _NAMED_UNFINISHED
+        tail = f" and {more} more" if more > 0 else ""
+        line += (
+            f" Not fully saved: {shown}{tail}. "
+            "Passages and records of these can be missing."
+        )
     if view.resolved.unmatched:
         line += (
             f" {counted(len(view.resolved.unmatched), 'configured scope entry')} "
@@ -616,9 +650,7 @@ def _continuation(tool: str, cursor: str) -> str:
     return f'More follows: {tool} with {{"cursor": "{cursor}"}}.'
 
 
-def _page(
-    view: EvidenceView, tool: str, reply: RecordReply, *, changed: bool = False
-) -> str:
+def _page(tool: str, reply: RecordReply, *, state: str) -> str:
     """Return a reply under the line with its status and its continuation."""
     status = (
         "Incomplete, because a part was not read. The text names it."
@@ -629,11 +661,11 @@ def _page(
     )
     more = _continuation(tool, reply.next_cursor) if reply.next_cursor else ""
     line = " ".join(filter(None, ["Status:", status, more]))
-    return f"{_state_line(view, changed=changed)}\n{line}\n\n{reply.text}"
+    return f"{state}\n{line}\n\n{reply.text}"
 
 
 def _guide_page(
-    view: EvidenceView, reply: RecordReply, *, continued: bool, changed: bool
+    view: EvidenceView, reply: RecordReply, *, continued: bool, state: str
 ) -> str:
     """Return a part of the guide, with the status that says whether more follows.
 
@@ -641,9 +673,9 @@ def _guide_page(
         view: The view that the reply belongs to.
         reply: The part of the guide that the reply holds.
         continued: Whether the call gave the cursor of an earlier part.
-        changed: Whether the view was replaced for this call.
+        state: The first line of the reply.
     """
-    head = f"{_state_line(view, changed=changed)}\n"
+    head = f"{state}\n"
     if reply.next_cursor is None:
         last = " This was the last part of the guide and schema." if continued else ""
         return f"{head}Status: Complete.{last}\n\n{reply.text}"
@@ -661,38 +693,20 @@ def _guide_page(
     )
 
 
-async def _why_incomplete(embedder: Embedder, groups: list[RecordGroup]) -> str:
-    """Return why a group of a search is incomplete, when one is."""
-    for group in groups:
-        if group.unavailable is not None:
-            return group.unavailable
-    if any(group.coverage is EvidenceCoverage.INTERRUPTED for group in groups):
-        try:
-            await embedder.dimensions()
-        except EmbeddingUnavailableError as error:
-            return str(error)
-    return "a part of the search failed"
-
-
-async def _groups(
-    view: EvidenceView,
-    groups: list[RecordGroup],
-    embedder: Embedder,
-    *,
-    changed: bool,
-) -> str:
+def _groups(groups: list[RecordGroup], *, state: str) -> str:
     """Return the groups of a search, each with its own continuation.
 
     Args:
-        view: The view that the groups belong to.
         groups: The groups in their order.
-        embedder: The embedder of the search. It tells why it cannot be used.
-        changed: Whether the view was replaced for this call.
+        state: The first line of the reply.
 
     Raises:
         ToolError: No kind of record could be searched.
     """
-    reason = await _why_incomplete(embedder, groups)
+    reason = next(
+        (group.unavailable for group in groups if group.unavailable is not None),
+        "a part of the search failed",
+    )
     texts = []
     for group in groups:
         first, *rows = group.text.split("\n", 1)
@@ -710,4 +724,4 @@ async def _groups(
         if failed
         else "Status: Every search ran. Each group says whether more follows."
     )
-    return f"{_state_line(view, changed=changed)}\n{status}\n\n{body}"
+    return f"{state}\n{status}\n\n{body}"

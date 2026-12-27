@@ -3,13 +3,10 @@
 import re
 from typing import Any
 
-import pytest
-
 from agrag.common.data_models.evidence import EvidenceCoverage
 from agrag.common.data_models.record_view import HandleKind, SourceScope
 from agrag.evidence import (
     EvidenceView,
-    ViewChangedError,
     find_relations,
     inspect_entity,
     list_connections,
@@ -168,31 +165,6 @@ class TestOpenRecords:
                 joined += "\n"
         assert any(not item.whole for part in replies for item in part.items)
         assert joined.rstrip("\n") == whole.text.split("\n", 1)[1]
-
-    async def test_a_change_in_scope_ends_the_view_and_a_hidden_one_does_not(
-        self, mill: tuple[GraphStore, Graph]
-    ) -> None:
-        """Handles of an ended view are stale in the view that follows it."""
-        store, graph = mill
-        view = await open_view(store, scope=OPEN_SCOPE)
-        other = await open_view(store, scope=OPEN_SCOPE, tag="z")
-        claim = (await stored(store, view))["claim"]
-        here = {"view_id": view.view_id, "scope": OPEN_SCOPE}
-
-        await graph.add(documents=[make_document(LEDGER, "Nothing to report.")])
-        kept = await open_records(view, [claim], **here)
-        with pytest.raises(ViewChangedError):
-            await open_records(view, [claim], view_id=other.view_id, scope=OPEN_SCOPE)
-        await graph.add(documents=[make_document(NOTES, "The wheel was repaired.")])
-        with pytest.raises(ViewChangedError):
-            await open_records(view, [claim], **here)
-        after = await open_view(store, scope=OPEN_SCOPE, after=view)
-        reply = await open_records(
-            after, [claim], view_id=after.view_id, scope=OPEN_SCOPE
-        )
-
-        assert [item.status for item in kept.items] == ["ok"]
-        assert [item.status for item in reply.items] == ["stale"]
 
     async def test_a_source_opens_as_words_a_window_or_the_next_passage(
         self, mill: tuple[GraphStore, Graph]

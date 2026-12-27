@@ -277,11 +277,15 @@ async def _graph_groups(
 
 def _joined(route: RouteResult[Any]) -> _Found:
     """Return the hits of all lists of a route, rank by rank, each record once."""
+    unavailable = next(
+        (item.unavailable for item in route.lists if item.unavailable is not None),
+        None,
+    )
     if route.status is DiscoveryStatus.EMPTY_SCOPE:
         note = _STOPPED[EvidenceSearchStatus.EMPTY_SCOPE]
         return _Found([], note, searched=False)
     if route.status in (DiscoveryStatus.FAILED, DiscoveryStatus.UNAVAILABLE):
-        return _Found([], _FAILED, whole=False, searched=False)
+        return _Found([], _FAILED, whole=False, searched=False, unavailable=unavailable)
     records: dict[str, Record] = {}
     for rank in zip_longest(*(item.hits for item in route.lists)):
         for hit in rank:
@@ -295,7 +299,9 @@ def _joined(route: RouteResult[Any]) -> _Found:
             f"A comparison by {' and by '.join(methods)} failed, so good matches "
             "can be missing or low."
         )
-    return _Found(list(records.values()), note, whole=not failed)
+    return _Found(
+        list(records.values()), note, whole=not failed, unavailable=unavailable
+    )
 
 
 def _record_id(record: Record) -> str:
