@@ -10,7 +10,11 @@ from agrag.common.data_models.claim import CLAIM_ABOUT, CLAIM_LABEL, HAS_CLAIM
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
 from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.graph_schema import UNVERIFIED_MATCH
-from agrag.common.data_models.relation import QUOTES_PROPERTY
+from agrag.common.data_models.relation import (
+    OUT_OF_DATE_MARK,
+    QUOTES_PROPERTY,
+    TEXTS_PROPERTY,
+)
 from agrag.common.data_models.structure import (
     HAS_ACTIVATION,
     HAS_CHILD,
@@ -127,8 +131,38 @@ def delete_document_mentions_query() -> str:
     )
 
 
+def _outdated_texts_clause(alias: str, before: str, after: str) -> str:
+    """Build the ``SET`` clause that marks the stored texts of a relationship.
+
+    The texts are kept while the quotes keep the same set of values. Otherwise
+    every entry keeps only its text id, with the out-of-date mark in front, so
+    its vector is no longer read. This clause runs before the quotes change.
+
+    Args:
+        alias: The Cypher variable of the relationship.
+        before: A Cypher list expression of the quotes before the write.
+        after: A Cypher list expression of the quotes after the write.
+
+    Returns:
+        The clause, which sets the ``_texts`` property.
+    """
+    unchanged = (
+        f"size({after}) = size({before}) AND ALL(q IN {after} WHERE q IN {before})"
+    )
+    return (
+        f"SET {alias}.{TEXTS_PROPERTY} = CASE WHEN {unchanged} "
+        f"THEN {alias}.{TEXTS_PROPERTY} "
+        f"ELSE [entry IN coalesce({alias}.{TEXTS_PROPERTY}, []) | "
+        f"CASE WHEN entry STARTS WITH '{OUT_OF_DATE_MARK}' THEN entry "
+        f"ELSE '{OUT_OF_DATE_MARK}' + split(entry, ' ')[0] END] END "
+    )
+
+
 def remove_quotes_clause(alias: str, chunk_ids: str) -> str:
     """Build the ``SET`` clause that drops the quotes of some chunks.
+
+    The stored texts of the relationship are marked out of date in the same
+    clause, when a quote is dropped.
 
     Args:
         alias: The Cypher variable of the relationship.
@@ -137,10 +171,10 @@ def remove_quotes_clause(alias: str, chunk_ids: str) -> str:
     Returns:
         The clause, which keeps only the quotes of other chunks.
     """
-    return (
-        f"SET {alias}.{QUOTES_PROPERTY} = "
-        f"[q IN coalesce({alias}.{QUOTES_PROPERTY}, []) "
-        f"WHERE NOT split(q, ' ')[0] IN {chunk_ids}]"
+    before = f"coalesce({alias}.{QUOTES_PROPERTY}, [])"
+    after = f"[q IN {before} WHERE NOT split(q, ' ')[0] IN {chunk_ids}]"
+    return _outdated_texts_clause(alias, before, after) + (
+        f"SET {alias}.{QUOTES_PROPERTY} = {after}"
     )
 
 
@@ -148,7 +182,9 @@ def merge_quotes_clause(alias: str, old: str, new: str) -> str:
     """Build the ``SET`` clause that merges new quotes into stored ones.
 
     Stored quotes whose chunk also has a new quote are dropped, and the new
-    quotes are appended. A chunk therefore keeps only its newest quote.
+    quotes are appended. A chunk therefore keeps only its newest quote. The
+    stored texts of the relationship are marked out of date in the same clause
+    when the quotes change.
 
     Args:
         alias: The Cypher variable of the relationship.
@@ -160,10 +196,30 @@ def merge_quotes_clause(alias: str, old: str, new: str) -> str:
         The clause, which sets the merged list of quotes.
     """
     new_chunk_ids = f"[n IN {new} | split(n, ' ')[0]]"
+    merged = f"[q IN {old} WHERE NOT split(q, ' ')[0] IN {new_chunk_ids}] + {new}"
+    return _outdated_texts_clause(alias, old, merged) + (
+        f"SET {alias}.{QUOTES_PROPERTY} = {merged}"
+    )
+
+
+def set_relation_texts_query() -> str:
+    """Build Cypher that stores the texts of relationships whose quotes are unchanged.
+
+    A relationship is written only when its quotes still equal the ones that the
+    caller read before it made the texts. A quote that changed in between leaves
+    the stored texts out of date, so a later refresh makes them again.
+
+    Returns:
+        Parameterized Cypher expecting ``$relation_texts``, a list of maps with
+        ``source_id``, ``relation_id``, ``quotes`` and ``texts``. Writes nothing
+        for a row whose relationship no longer has those quotes.
+    """
     return (
-        f"SET {alias}.{QUOTES_PROPERTY} = "
-        f"[q IN {old} WHERE NOT split(q, ' ')[0] IN {new_chunk_ids}] "
-        f"+ {new}"
+        "UNWIND $relation_texts AS row "
+        f"MATCH (:{NODE_IDENTITY_LABEL} {{id: row.source_id}})"
+        "-[relation {id: row.relation_id}]->() "
+        "WHERE coalesce(relation.quotes, []) = row.quotes "
+        f"SET relation.{TEXTS_PROPERTY} = row.texts"
     )
 
 
@@ -339,6 +395,8 @@ def upsert_relation_query(rel_type: str) -> str:
     written quote replaces the stored quote of the same chunk, and the quotes of
     other chunks are kept. Each one starts with its chunk id, so it leaves the
     edge together with that chunk.
+    A write that changes the quotes marks the stored relation texts of the edge
+    out of date in the same statement.
 
     Both endpoints must carry the identity label.
 

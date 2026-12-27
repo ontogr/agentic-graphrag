@@ -4,7 +4,7 @@ from typing import Literal
 
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.document import DOCUMENT_LABEL
-from agrag.common.data_models.relation import QUOTES_PROPERTY
+from agrag.common.data_models.relation import QUOTES_PROPERTY, TEXTS_PROPERTY
 from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
@@ -141,7 +141,8 @@ def asserted_relations_query(
         $all_documents, and $ids with a choice. There is one row for each relation
         and supporting passage, with ``relation_id``, ``relation_type``,
         ``source_id``, ``target_id``, ``quotes``, ``stored`` (every property of the
-        relation), ``chunk``, ``document_key`` and ``version_id``.
+        relation, with ``_texts`` null), ``chunk``, ``document_key`` and
+        ``version_id``.
     """
     quote_start = "" if bodies else f"{_QUOTE_START} AS quote_start, "
     return (
@@ -149,10 +150,52 @@ def asserted_relations_query(
         + "RETURN relation.id AS relation_id, type(relation) AS relation_type, "
         "source.id AS source_id, target.id AS target_id, "
         f"coalesce(relation.{QUOTES_PROPERTY}, []) AS quotes, "
-        "properties(relation) AS stored, "
+        "relation {.*, _texts: null} AS stored, "
         f"{quote_start}{chunk_fields('chunk', bodies=bodies)} AS chunk, "
         "document.document_key AS document_key, chunk.index AS position, "
         # A chunk can have an open edge for more than one version.
         "chunk.id AS chunk_id, min(part.version_id) AS version_id "
         "ORDER BY relation_id, document_key, position, chunk_id"
+    )
+
+
+def relation_texts_query() -> str:
+    """Build the query that returns the stored texts of relations, by id.
+
+    Returns:
+        Parameterized Cypher expecting ``$ids``, a list of relation id strings.
+        Each row holds ``relation_id`` and ``texts``, the entries that the relation
+        stores, or null when it stores none.
+    """
+    return (
+        f"MATCH (source:{NODE_IDENTITY_LABEL})-[relation]->"
+        f"(:{NODE_IDENTITY_LABEL}) "
+        "WHERE relation.id IN $ids "
+        f"AND {pending_filter_clause('relation')} "
+        f"RETURN relation.id AS relation_id, relation.{TEXTS_PROPERTY} AS texts"
+    )
+
+
+def relations_needing_texts_query() -> str:
+    """Build the query that finds the asserted relations whose texts need a write.
+
+    A relation needs a write when it stores no texts, when one of its entries is out
+    of date, or when one of its ends is in ``$group_ids``. ``$all_relations`` selects
+    every asserted relation, which the refresh checks itself.
+
+    Returns:
+        Parameterized Cypher expecting $relation_types, $scope_ids, $all_documents,
+        $all_relations (a boolean) and $group_ids (a list of entity id strings). There
+        is one row for each relation, with ``relation_id``, ``quotes`` (the quotes it
+        stores) and ``texts`` (its stored entries, or null).
+    """
+    return (
+        _asserted_relations_match(None)
+        + f"AND ($all_relations OR size(coalesce(relation.{TEXTS_PROPERTY}, [])) = 0 "
+        f"OR any(entry IN coalesce(relation.{TEXTS_PROPERTY}, []) "
+        "WHERE entry STARTS WITH '-') "
+        "OR source.id IN $group_ids OR target.id IN $group_ids) "
+        "RETURN DISTINCT relation.id AS relation_id, "
+        f"coalesce(relation.{QUOTES_PROPERTY}, []) AS quotes, "
+        f"relation.{TEXTS_PROPERTY} AS texts"
     )

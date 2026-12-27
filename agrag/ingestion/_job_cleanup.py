@@ -18,6 +18,7 @@ from agrag.common.data_models.vector_record import (
 )
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion._relation_vectors import refresh_relation_vectors
 from agrag.ingestion._resolution_maintenance import advance_matching
 from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
 from agrag.ingestion.resolved_entities import (
@@ -56,9 +57,10 @@ async def finish_job(
     records, and then asks the match questions that the created and
     affected entities make possible (see ``advance_matching``). Pruned
     entities are gone before the candidate search, so they cannot take
-    candidate slots from live ones. The live calls and crash recovery both
-    run it, with the lists the job recorded.
-    Running it again changes nothing.
+    candidate slots from live ones. Last, it stores the texts of the
+    relationships that need them (see ``refresh_relation_vectors``). The
+    live calls and crash recovery both run it, with the lists the job
+    recorded. Running it again changes nothing.
 
     Args:
         affected_entity_ids: Entities that may have lost their last
@@ -125,6 +127,18 @@ async def finish_job(
             vector_store=vector_store,
             llm_enabled=llm_enabled,
         )
+    )
+    await refresh_relation_vectors(
+        graph_store,
+        embedder,
+        schema,
+        vector_store=vector_store,
+        entity_ids=[
+            *created_entity_ids,
+            *affected_entity_ids,
+            *component_seed_ids,
+            *pruned.seed_ids,
+        ],
     )
     return failures
 

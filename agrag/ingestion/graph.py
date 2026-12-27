@@ -118,6 +118,7 @@ from agrag.ingestion._ingest import (
 from agrag.ingestion._ingest_pipeline import ingest_chunks
 from agrag.ingestion._job_cleanup import finish_job
 from agrag.ingestion._mentions import source_name as build_source_name
+from agrag.ingestion._relation_vectors import refresh_relation_vectors
 from agrag.ingestion._resolution_maintenance import (
     advance_matching,
     consolidate,
@@ -806,6 +807,10 @@ class Graph:
                         schema = schema.model_copy(
                             update={"retained_ancestry": retained}
                         )
+                schema_changed = (
+                    stored_fingerprint is not None
+                    and stored_fingerprint != stored_schema_fingerprint(schema)
+                )
                 entity_labels = [entity_type.label for entity_type in schema.entities]
                 relation_types = [
                     relation_type.label for relation_type in schema.relations
@@ -954,6 +959,14 @@ class Graph:
                             failure.error_type,
                             failure.error_message,
                         )
+                if schema_changed:
+                    await refresh_relation_vectors(
+                        graph_store,
+                        graph._embedder,
+                        graph._schema,
+                        vector_store=graph._vector_store,
+                        entity_ids=None,
+                    )
             except (asyncio.CancelledError, Exception):
                 if close_stores_on_error and vector_store is not None:
                     with contextlib.suppress(Exception):
@@ -1527,12 +1540,20 @@ class Graph:
                 committed it.
         """
         await self._require_current_schema()
-        return await deactivate_match(
+        removed = await deactivate_match(
             match_id,
             schema=self._schema,
             graph_store=self._graph_store,
             tracer=self._tracer,
         )
+        await refresh_relation_vectors(
+            self._graph_store,
+            self._embedder,
+            self._schema,
+            vector_store=self._vector_store,
+            entity_ids=None,
+        )
+        return removed
 
     async def lift_keep_apart(self, entity_a_id: UUID, entity_b_id: UUID) -> None:
         """Lift the keep apart block on a pair.
@@ -1610,7 +1631,7 @@ class Graph:
                 failure.
         """
         await self._require_current_schema()
-        return await consolidate(
+        report = await consolidate(
             apply=apply,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1620,6 +1641,15 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
+        if apply:
+            await refresh_relation_vectors(
+                self._graph_store,
+                self._embedder,
+                self._schema,
+                vector_store=self._vector_store,
+                entity_ids=None,
+            )
+        return report
 
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
         """Ask again about the given entities and update their matches.
@@ -1650,7 +1680,7 @@ class Graph:
             ValueError: An id has no live persisted entity.
         """
         await self._require_current_schema()
-        return await reevaluate(
+        report = await reevaluate(
             entity_ids,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1659,6 +1689,14 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
+        await refresh_relation_vectors(
+            self._graph_store,
+            self._embedder,
+            self._schema,
+            vector_store=self._vector_store,
+            entity_ids=None,
+        )
+        return report
 
     async def detect_communities(
         self,
@@ -2013,6 +2051,13 @@ class Graph:
                 post_commit_failures.extend(
                     PostCommitFailure(item_id=results[-1].item_id, failure=failure)
                     for failure in failures
+                )
+                await refresh_relation_vectors(
+                    self._graph_store,
+                    self._embedder,
+                    self._schema,
+                    vector_store=self._vector_store,
+                    entity_ids=None,
                 )
         return SubmitOutcome(
             accepted=accepted,

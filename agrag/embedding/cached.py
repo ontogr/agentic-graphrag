@@ -21,9 +21,9 @@ class CachedEmbedder(Embedder):
     """
 
     # The search of the retrieval profile compares four texts of each relation in
-    # scope. The default holds the texts of 5,000 relations. Relation texts that
-    # fall out are embedded again. Entity and claim vectors that fall out are read
-    # again from the external store when the search has one.
+    # scope. With an external store, relation texts that fall out of the cache are
+    # embedded again. Entity and claim vectors that fall out are read again from the
+    # external store when the search has one.
     def __init__(self, inner: Embedder, *, maxsize: int = 20000) -> None:
         """Build the cached embedder.
 

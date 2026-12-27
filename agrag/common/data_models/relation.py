@@ -1,7 +1,10 @@
 """The canonical, deduped graph relationship that merge mechanics produces."""
 
+import base64
+import sys
+from array import array
 from collections.abc import Sequence
-from uuid import UUID
+from uuid import NAMESPACE_OID, UUID, uuid5
 
 from pydantic import Field
 
@@ -10,6 +13,8 @@ from agrag.common.data_models.graph_record import RelationRecord
 
 
 QUOTES_PROPERTY = "quotes"
+TEXTS_PROPERTY = "_texts"
+OUT_OF_DATE_MARK = "-"
 
 
 def stored_quote(chunk_id: UUID, quote: str) -> str:
@@ -42,6 +47,61 @@ def quotes_by_chunk(stored: Sequence[str]) -> dict[str, str]:
         chunk_id, _, quote = entry.partition(" ")
         quotes.setdefault(chunk_id, quote)
     return quotes
+
+
+def relation_text_id(relation_id: str, text: str) -> UUID:
+    """Return the id of one text of a relation.
+
+    The id changes with the text, so a stored vector that is found by it is the
+    vector of that exact text.
+
+    Args:
+        relation_id: The id of the relation that has the text.
+        text: The text, as the search builds it.
+
+    Returns:
+        A UUID that is the same for the same relation and text.
+    """
+    return uuid5(NAMESPACE_OID, f"{relation_id}\n{text}")
+
+
+def stored_text(text_id: UUID, vector: Sequence[float]) -> str:
+    """Return one text of a relation as the relation stores it, with its vector.
+
+    Args:
+        text_id: The id from ``relation_text_id``.
+        vector: The embedding of the text. Values are stored as float32.
+
+    Returns:
+        The id, a space, and the vector as base64 of little-endian float32 values.
+    """
+    values = array("f", vector)
+    if sys.byteorder == "big":
+        values.byteswap()
+    return f"{text_id} {base64.b64encode(values.tobytes()).decode('ascii')}"
+
+
+def vectors_of_stored_texts(stored: Sequence[str]) -> dict[UUID, list[float]]:
+    """Return the vector of each stored text that carries one.
+
+    Args:
+        stored: The entries of the ``_texts`` property of a relation.
+
+    Returns:
+        The vectors by text id. Out-of-date entries, which keep only the id, and
+        entries without a vector are left out.
+    """
+    vectors: dict[UUID, list[float]] = {}
+    for entry in stored:
+        text_id, _, encoded = entry.partition(" ")
+        if not encoded:
+            continue
+        values = array("f")
+        values.frombytes(base64.b64decode(encoded))
+        if sys.byteorder == "big":
+            values.byteswap()
+        vectors[UUID(text_id)] = values.tolist()
+    return vectors
 
 
 class Relation(DataPoint):
