@@ -21,7 +21,6 @@ The ingestion package.
 - [**name_groups**](name_groups/index.md) – Ask which mentions are the same thing, and join those that are.
 - [**reports**](reports/index.md) – Reports returned by Graph pipeline operations.
 - [**resolve**](resolve/index.md) – Entity resolution public API.
-- [**resolved_embeddings**](resolved_embeddings/index.md) – Embedding writes and sync status for resolved entities.
 - [**resolved_entities**](resolved_entities/index.md) – Non-destructive match persistence and resolved-entity computation.
 - [**settings**](settings/index.md) – Configuration for ingestion: the Cutover Job and local extraction.
 - [**stats**](stats/index.md) – Per-stage observability types for the ingestion pipeline.

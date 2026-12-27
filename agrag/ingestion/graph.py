@@ -861,7 +861,6 @@ class Graph:
                         CHUNK_LABEL,
                         CLAIM_LABEL,
                         COMMUNITY_LABEL,
-                        RESOLVED_ENTITY_LABEL,
                     ]:
                         await graph_store.ensure_vector_index(
                             label=label,
@@ -957,7 +956,6 @@ class Graph:
                             tracer=graph._tracer,
                             llm_concurrency=graph._llm_concurrency,
                             vector_store=graph._vector_store,
-                            vector_sync=graph._vector_sync,
                             llm_enabled=graph._llm_enabled,
                         )
                     except Exception:
@@ -1576,8 +1574,6 @@ class Graph:
             match_id,
             schema=self._schema,
             graph_store=self._graph_store,
-            embedder=self._embedder,
-            vector_sync=self._vector_sync,
             tracer=self._tracer,
         )
         await self.recompute_derived_facts()
@@ -1641,8 +1637,6 @@ class Graph:
         answer stay pending for client work. Pairs with a pending question are
         asked again, and answered pairs are not. Pairs blocked by a keep apart
         block are never applied.
-        With apply=True, resolved entities whose embedding failed earlier are
-        embedded again.
 
         Dry-run by default: writes no matches and no questions, and calls no
         model. Pass apply=True
@@ -1669,7 +1663,6 @@ class Graph:
             graph_store=self._graph_store,
             embedder=self._embedder,
             vector_store=self._vector_store,
-            vector_sync=self._vector_sync,
             tracer=self._tracer,
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
@@ -1714,7 +1707,6 @@ class Graph:
             schema=self._schema,
             graph_store=self._graph_store,
             embedder=self._embedder,
-            vector_sync=self._vector_sync,
             tracer=self._tracer,
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
@@ -2073,7 +2065,6 @@ class Graph:
                     tracer=self._tracer,
                     llm_concurrency=self._llm_concurrency,
                     vector_store=self._vector_store,
-                    vector_sync=self._vector_sync,
                     llm_enabled=self._llm_enabled,
                 )
                 post_commit_failures.extend(

@@ -2,7 +2,6 @@
 
 import asyncio
 import importlib.util
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -18,7 +17,6 @@ from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.cypher.entities import validate_identifier
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID
-from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStoreTransaction
 from agrag.ingestion.match_blocks import (
     acquire_match_write_lock,
@@ -33,25 +31,10 @@ from agrag.ingestion.resolved_entities import (
     rebuild_resolved_entities,
     write_matches_and_rebuild,
 )
-from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store, isolated_test_store
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
-
-
-class _FixedEmbedder(Embedder):
-    """Return one stable vector so no resolved-entity embedding is needed."""
-
-    model = "integration-fixed"
-
-    async def dimensions(self) -> int:
-        """Return the shared test vector width."""
-        return FAKE_EMBEDDING_DIMENSIONS
-
-    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """Return one vector per requested text."""
-        return [[1.0] + [0.0] * (FAKE_EMBEDDING_DIMENSIONS - 1) for _ in texts]
 
 
 def _schema(label: str) -> GraphSchema:
@@ -359,9 +342,6 @@ class TestMatchRebuildIntegration:
             results = await rebuild_resolved_entities(
                 pruned.seed_ids, graph_store=store, schema=schema
             )
-            assert [
-                removed for result in results for removed in result.removed_entity_ids
-            ] == [original]
             (replacement,) = [
                 resolved for result in results for resolved in result.resolved_entities
             ]
@@ -372,10 +352,7 @@ class TestMatchRebuildIntegration:
             assert rows == [{"id": str(replacement.id)}]
 
             # A group that loses every member at once leaves no node behind.
-            pruned = await prune_orphaned_entities(
-                [second.id, third.id], graph_store=store
-            )
-            assert pruned.removed_resolved_entity_ids == [replacement.id]
+            await prune_orphaned_entities([second.id, third.id], graph_store=store)
             rows = await store.execute_read("MATCH (r:ResolvedEntity) RETURN r.id")
             assert rows == []
 

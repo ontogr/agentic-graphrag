@@ -10,7 +10,7 @@ Non-destructive match persistence and resolved-entity computation.
 **Classes:**
 
 - [**Component**](Component.md) – One active-match component reached from a set of seeds.
-- [**DeactivationResult**](DeactivationResult.md) – Resolved entities created after a match correction and stale ids removed.
+- [**DeactivationResult**](DeactivationResult.md) – Resolved entities created after a match correction.
 - [**MatchDecision**](MatchDecision.md) – A confirmed non-exact entity match ready to persist.
 - [**PruningResult**](PruningResult.md) – Ids removed by deletion-triggered pruning, and the groups left to rebuild.
 - [**RebuildResult**](RebuildResult.md) – Derived entities created and match decisions that were refused.
