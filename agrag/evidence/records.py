@@ -390,8 +390,10 @@ def _delivered_extras(
     """
     if address is None or status not in (ItemStatus.OK, ItemStatus.PARTIAL):
         return (), None
-    if address.kind is HandleKind.ENTITY:
+    if address.kind in (HandleKind.ENTITY, HandleKind.CLAIM):
         return row_documents(view, loaded[0]), None
+    if address.kind is HandleKind.RELATIONSHIP:
+        return row_documents(view, loaded), None
     if address.kind not in _SOURCES or isinstance(loaded, ItemStatus):
         return (), None
     if isinstance(loaded, NavigationItem):

@@ -220,7 +220,7 @@ def register_evidence_read_tools(
         )
 
 
-def register_history_read_tools(
+def register_history_read_tools(  # noqa: PLR0915
     server: MCPServer, store: GraphStore, sessions: SessionRegistry
 ) -> None:
     """Register task-history and decision reads in each session's project.
@@ -264,12 +264,18 @@ def register_history_read_tools(
         """Return task events in sequence order."""
         state = sessions.state(ctx)
         settings = state.settings
-        return await _bounded(
+        page = await _await_with_deadline(
             settings,
             state.history.list_events(
                 task_name, after_sequence=after_sequence, limit=limit
             ),
         )
+        response = bounded_value(settings.max_response_chars, page)
+        # One event stands for its task, whose document list covers them all.
+        state.read_event_refs.update(
+            (task_name, event.sequence) for event in page.events[:1]
+        )
+        return response
 
     @server.tool(
         name="agrag_fetch_event",
@@ -284,7 +290,13 @@ def register_history_read_tools(
         """Return exactly the requested event, or not-found."""
         state = sessions.state(ctx)
         settings = state.settings
-        return await _bounded(settings, state.history.fetch_event(task_name, sequence))
+        lookup = await _await_with_deadline(
+            settings, state.history.fetch_event(task_name, sequence)
+        )
+        response = bounded_value(settings.max_response_chars, lookup)
+        if lookup.event is not None:
+            state.read_event_refs.add((task_name, sequence))
+        return response
 
     @server.tool(
         name="agrag_list_steps",
@@ -335,6 +347,7 @@ def register_history_read_tools(
             settings,
             search(),
             state=state,
+            sources=True,
         )
 
     @server.tool(
@@ -377,6 +390,7 @@ def register_history_read_tools(
             settings,
             state.decisions.get_decision(decision_id),
             state=state,
+            sources=True,
         )
 
     @server.tool(
@@ -393,12 +407,16 @@ def register_history_read_tools(
         """Return original evidence identities and review transitions."""
         state = sessions.state(ctx)
         settings = state.settings
-        return await _bounded(
+        page = await _await_with_deadline(
             settings,
             state.decisions.list_support_history(
                 decision_id, after_ordinal=after_ordinal, limit=limit
             ),
         )
+        response = bounded_value(settings.max_response_chars, page)
+        if page.supports:
+            state.read_source_decision_ids.add(str(decision_id))
+        return response
 
     @server.tool(
         name="agrag_list_decisions",
@@ -798,10 +816,12 @@ async def _bounded_decision_read(
     *,
     state: SessionState,
     task_name: str | None = None,
+    sources: bool = False,
 ) -> CallToolResult:
     """Bound a decision read, then remember the decisions that it delivered.
 
-    A read that names its task also records the decisions on that task.
+    A read that names its task also records the decisions on that task. A read
+    with ``sources`` also remembers them for the documents they rest on.
     """
     try:
         async with asyncio.timeout(settings.request_deadline_seconds):
@@ -817,6 +837,8 @@ async def _bounded_decision_read(
                 )
             decision_ids = delivered_decision_ids(value)
             state.read_decision_ids.update(decision_ids)
+            if sources:
+                state.read_source_decision_ids.update(decision_ids)
             if not settings.read_only:
                 await attribute_decision_read(state.history, task_name, decision_ids)
     except TimeoutError:

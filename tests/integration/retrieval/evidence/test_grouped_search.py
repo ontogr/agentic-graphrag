@@ -10,7 +10,10 @@ from agrag.common.data_models.record_view import HandleKind, RecordGroup
 from agrag.evidence import EvidenceView, open_view, search_records
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
-from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
+from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
+    named_documents,
+)
 from tests.integration.retrieval.evidence._join import join_equal_names
 from tests.integration.retrieval.evidence._scripted import (
     FULL_SCOPE,
@@ -32,15 +35,6 @@ async def _search(view: EvidenceView, *args: Any, **kwargs: Any) -> list[RecordG
         scope=view.scope,
         **kwargs,
     )
-
-
-_NAMED_DOCUMENT = re.compile(r"\bD[1-9][0-9]{0,8}[a-z]{0,8}\b")
-
-
-def _named_documents(view: EvidenceView, text: str) -> set[str]:
-    """Return the keys of the documents that a text names by handle."""
-    handles = _NAMED_DOCUMENT.findall(text)
-    return {address.id for handle in handles if (address := view.address(handle))}
 
 
 class TestGroupedSearch:
@@ -69,7 +63,7 @@ class TestGroupedSearch:
 
         for group in await _search(view, _QUESTION, rows=100, max_bytes=1200):
             listed = {key for item in group.items for key in item.documents}
-            assert _named_documents(view, group.text) <= listed
+            assert named_documents(view, group.text) <= listed
 
     async def test_one_document_is_searched_alone_under_the_same_ids(
         self, mill: tuple[GraphStore, Graph]

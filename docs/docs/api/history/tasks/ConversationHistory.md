@@ -41,7 +41,7 @@ returns `request_id_reused`.
 ## `create_task` \{#agrag-history-tasks-ConversationHistory-create_task}
 
 ```python
-create_task(task_name:str, goal:str, *, request_id:str | None = None, read_document_keys:Sequence[str] = (), read_decision_ids:Sequence[str] = ()) -> CreateTaskResult
+create_task(task_name:str, goal:str, *, request_id:str | None = None, read_document_keys:Sequence[str] = (), read_decision_ids:Sequence[str] = (), read_supports:Sequence[SupportInput] = ()) -> CreateTaskResult
 ```
 
 Create a task, or return the existing task of that name.
@@ -59,6 +59,8 @@ the reads it has.
   task existed. They are stored with the new task.
 - **read_decision_ids** (<code>Sequence\[str\]</code>) – Ids of the decisions the caller read before the
   task existed. They are stored with the new task.
+- **read_supports** (<code>Sequence\[[SupportInput](../../common/data_models/decision/SupportInput.md)\]</code>) – Events and decisions the caller read before the task
+  existed. The documents behind them are stored with the new task.
 
 **Returns:**
 

@@ -308,6 +308,7 @@ class ConversationHistory:
         request_id: str | None = None,
         read_document_keys: Sequence[str] = (),
         read_decision_ids: Sequence[str] = (),
+        read_supports: Sequence[SupportInput] = (),
     ) -> CreateTaskResult:
         """Create a task, or return the existing task of that name.
 
@@ -323,6 +324,8 @@ class ConversationHistory:
                 task existed. They are stored with the new task.
             read_decision_ids: Ids of the decisions the caller read before the
                 task existed. They are stored with the new task.
+            read_supports: Events and decisions the caller read before the task
+                existed. The documents behind them are stored with the new task.
 
         Returns:
             The task when recorded. Otherwise ``task_exists`` when the name is
@@ -340,6 +343,7 @@ class ConversationHistory:
                 goal,
                 read_document_keys=read_document_keys,
                 read_decision_ids=read_decision_ids,
+                read_supports=read_supports,
             ),
         )
 
@@ -995,6 +999,7 @@ class ConversationHistory:
         *,
         read_document_keys: Sequence[str],
         read_decision_ids: Sequence[str],
+        read_supports: Sequence[SupportInput],
     ) -> CreateTaskResult:
         """Create the task, or return an existing visible one with the same goal."""
         existing = await _find_task_row(
@@ -1019,6 +1024,13 @@ class ConversationHistory:
                 "read_document_keys": sorted(set(read_document_keys)),
                 "read_decision_ids": sorted(set(read_decision_ids)),
             },
+        )
+        await _add_source_provenance(
+            tx,
+            project_id=self._project_id,
+            task_name=task_name,
+            supports=read_supports,
+            read_keys=set(),
         )
         task = Task(
             id=task_id,
