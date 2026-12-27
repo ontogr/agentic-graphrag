@@ -139,8 +139,10 @@ class _ClaimProbeExtractor(_KeywordExtractor):
         result = await super().extract(chunk, schema)
         if not result.entities:
             return result
+        if chunk.id is None:
+            raise ValueError("the probe chunk has no id")
         claim = ExtractedClaim(
-            chunk_id=chunk.id,  # type: ignore[arg-type]
+            chunk_id=chunk.id,
             text=f"{self._name} was probed.",
             about_indexes=[0],
             spans=[(0, len(chunk.text))],

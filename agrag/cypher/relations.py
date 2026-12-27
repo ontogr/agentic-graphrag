@@ -64,10 +64,12 @@ def close_has_part_query() -> str:
     """Build Cypher that closes currently valid document-to-node edges.
 
     Only committed edges are closed. Pending edges belong to an in-flight
-    cutover and remain open until that job commits. An edge to a node in
-    ``$keep_node_ids`` stays open: a job that writes a chunk, section, table or
-    figure with the id of a committed one reuses its edge without tagging it,
-    and the edge must outlive the close.
+    cutover and remain open until that job commits. An edge stays open only
+    when its node is in ``$keep_node_ids`` and it carries ``$version_id``. A
+    job that writes a chunk, section, table or figure with the id of a
+    committed one under the same version reuses that edge without tagging it,
+    so the edge must outlive the close. The same content under a different
+    version gets its own edge, and the old edge closes.
 
     The first run that closes edges also records the count on the job, in the
     same statement. A repeated run closes nothing, so it returns the recorded
@@ -75,9 +77,11 @@ def close_has_part_query() -> str:
 
     Returns:
         Parameterized Cypher expecting $document_node_id, $keep_node_ids
-        (a list of node id strings), $closed_at (an ISO-8601 string that
-        becomes each closed edge's ``invalid_at``) and $job_id. Returns the
-        number of edges closed by the first run, or the recorded count.
+        (a list of node id strings), $version_id (the version the job writes,
+        or None, which matches only edges without a version), $closed_at (an
+        ISO-8601 string that becomes each closed edge's ``invalid_at``) and
+        $job_id. Returns the number of edges closed by the first run, or the
+        recorded count.
     """
     # The caller supplies the close time so the query does not depend on a
     # server-side clock function.
@@ -85,7 +89,8 @@ def close_has_part_query() -> str:
         f"MATCH (d:{NODE_IDENTITY_LABEL}:Document {{id: $document_node_id}})"
         f"-[r:{HAS_PART}]->(c) "
         f"WHERE r.invalid_at IS NULL AND {pending_filter_clause('r')} "
-        "AND NOT c.id IN $keep_node_ids "
+        "AND NOT (c.id IN $keep_node_ids "
+        "AND coalesce(r.version_id, '') = coalesce($version_id, '')) "
         "SET r.invalid_at = $closed_at "
         "WITH count(r) AS closed "
         f"OPTIONAL MATCH (job:{CUTOVER_JOB_LABEL} {{id: $job_id}}) "
