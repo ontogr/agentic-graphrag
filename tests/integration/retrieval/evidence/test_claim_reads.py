@@ -1,10 +1,14 @@
 """Integration tests for claim reads that keep to a document scope."""
 
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
+from uuid import uuid4
 
 import pytest
 
-from agrag.evidence._shared import resolve_document_scope
+from agrag.common.data_models.claim import ClaimRecord
+from agrag.common.data_models.vector_record import VectorKind
+from agrag.evidence._shared import ResolvedScope, resolve_document_scope
 from agrag.evidence.claims import (
     read_claim_sentences,
     read_linked_claims,
@@ -12,8 +16,12 @@ from agrag.evidence.claims import (
 )
 from agrag.graphdb.base import GraphStore
 from tests.integration._backend import isolated_test_store
+from tests.integration._fake_vector_store import FakeVectorStore
 from tests.integration.retrieval.evidence._scripted import (
+    DOCUMENTS,
     FULL_SCOPE,
+    LEDGER,
+    NOTES,
     OPEN_SCOPE,
     open_mill,
 )
@@ -45,3 +53,80 @@ class TestClaimReads:
         assert len(claims) == 2
         assert [claim.text for claim in linked] == ["The mill wheel is cracked."]
         assert await read_claim_sentences(store, hidden.claim_id, scope) is None
+
+
+async def test_replaced_then_restored_text_shows_only_the_current_claims() -> None:
+    """Going A to B and back to A shows the claims of A exactly as before."""
+    vectors = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+    async with isolated_test_store() as (real, _):
+        graph = await open_mill(real, vector_store=vectors)
+        every = await resolve_document_scope(real, FULL_SCOPE)
+        before = await _stored(real, vectors, every)
+
+        await graph.update(NOTES, text="Ren Hale trusts Ada Brook.")
+        during = await _stored(real, vectors, every)
+        await graph.update(NOTES, text=DOCUMENTS[NOTES].text)
+        after = await _stored(real, vectors, every)
+
+        assert [claim.document_key for claim in during.claims] == [LEDGER]
+        assert during.nodes == 1
+        assert during.vector_ids == sorted(claim.claim_id for claim in during.claims)
+        assert _contents(after.claims) == _contents(before.claims)
+        assert after.nodes == len(after.claims) == 2
+        assert after.vector_ids == sorted(claim.claim_id for claim in after.claims)
+        assert after.relations == before.relations
+
+
+@dataclass(frozen=True)
+class _Stored:
+    """The claims, stored claim nodes, vectors and relations after one step."""
+
+    claims: list[ClaimRecord]
+    nodes: int
+    vector_ids: list[str]
+    relations: list[tuple[str, int]]
+
+
+async def _stored(
+    store: GraphStore, vectors: FakeVectorStore, scope: ResolvedScope
+) -> _Stored:
+    """Read the visible claims beside what the store keeps for claims and relations."""
+    claims = [claim for claim, _ in await read_visible_claims(store, scope)]
+    [counted] = await store.execute_read("MATCH (c:Claim) RETURN count(c) AS n", {})
+    relations = await store.execute_read(
+        "MATCH ()-[r]->() WHERE type(r) IN ['TRUSTS', 'NEIGHBOUR_OF'] "
+        "RETURN type(r) AS relation, count(r) AS n ORDER BY relation",
+        {},
+    )
+    vector_ids = sorted(str(i) for i in await vectors.list_ids(VectorKind.CLAIM))
+    return _Stored(
+        claims=claims,
+        nodes=counted["n"],
+        vector_ids=vector_ids,
+        relations=[(row["relation"], row["n"]) for row in relations],
+    )
+
+
+def _contents(claims: list[ClaimRecord]) -> list[dict[str, object]]:
+    """Return the content of each claim in document and text order."""
+    contents = [_content(claim) for claim in claims]
+    return sorted(
+        contents, key=lambda content: (content["document_key"], content["text"])
+    )
+
+
+def _content(claim: ClaimRecord) -> dict[str, object]:
+    """Return a claim without the ids that a re-extraction may regenerate.
+
+    Participants are sorted by name, since their order follows the regenerated ids.
+    The version id is left out too: the add path and the update path stamp
+    different version ids on the same text, and the passage id is compared instead.
+    """
+    dumped = claim.model_dump(
+        exclude={"claim_id", "entity_ids", "holder_id", "version_id"}
+    )
+    dumped["participants"] = sorted(
+        (participant.name, participant.label, participant.roles)
+        for participant in claim.participants
+    )
+    return dumped

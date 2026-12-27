@@ -26,6 +26,7 @@ from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
+from agrag.vectordb.base import VectorStore
 from tests.integration._backend import await_indexes
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
@@ -258,7 +259,9 @@ class ScriptedExtractor(Extractor):
         )
 
 
-async def open_mill(store: GraphStore) -> Graph:
+async def open_mill(
+    store: GraphStore, *, vector_store: VectorStore | None = None
+) -> Graph:
     """Write the documents to an empty store and return the graph that wrote them."""
     graph = await Graph.open(
         schema=SCHEMA,
@@ -267,6 +270,7 @@ async def open_mill(store: GraphStore) -> Graph:
         extractor=ScriptedExtractor(),
         extraction_settings=ExtractionSettings(mode="gliner"),
         chunker=Chunker(size=400),
+        vector_store=vector_store,
     )
     await await_indexes(store)
     await graph.add(

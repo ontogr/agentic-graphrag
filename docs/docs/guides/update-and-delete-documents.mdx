@@ -210,13 +210,14 @@ apollo-notes closed 2
 
 Both chunks are still in the graph, but no link is open, so search does not return them.
 
-What happens to entities:
+What happens to entities and claims:
 
 - An entity that only the old version mentioned is removed after the update or the delete.
 - An entity that the new version also mentions stays.
+- A claim that the old version stated is removed, with its vector. A claim that the new version states is written from the new extraction.
 - The document node stays. Its current content hash is cleared.
 
-A re-extraction that keeps the chunks works the same way for entities and relations. The document keeps its version, entities that only the old run produced are removed, and entities that the new run also finds stay. A relation loses this document's evidence from the old run, and it is removed when no evidence is left.
+A re-extraction that keeps the chunks works the same way for entities, claims and relations. The document keeps its version, entities and claims that only the old run produced are removed, and entities that the new run also finds stay. A relation loses this document's evidence from the old run, and it is removed when no evidence is left.
 
 ## If a call stops halfway
 
