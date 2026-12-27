@@ -17,6 +17,7 @@ from agrag.evidence.claims import (
 from agrag.graphdb.base import GraphStore
 from tests.integration._backend import isolated_test_store
 from tests.integration._fake_vector_store import FakeVectorStore
+from tests.integration.retrieval.evidence._corpus import make_document
 from tests.integration.retrieval.evidence._scripted import (
     DOCUMENTS,
     FULL_SCOPE,
@@ -85,6 +86,23 @@ async def test_replaced_then_restored_text_shows_only_the_current_claims() -> No
         assert after.vector_ids == sorted(claim.claim_id for claim in after.claims)
         assert after.relations == before.relations
         assert after_edges == after_passages
+
+        await graph.delete_document(NOTES)
+        removed = await _stored(real, vectors, every)
+        assert [claim.document_key for claim in removed.claims] == [LEDGER]
+        assert removed.vector_ids == sorted(claim.claim_id for claim in removed.claims)
+
+        await graph.add(documents=[make_document(NOTES, DOCUMENTS[NOTES].text)])
+        readded = await _stored(real, vectors, every)
+        readded_edges, readded_passages = await _open_part_edges(real)
+
+        assert _contents(readded.claims) == _contents(before.claims)
+        assert readded.nodes == len(readded.claims) == 2
+        assert readded.vector_ids == sorted(
+            str(claim.claim_id) for claim in readded.claims
+        )
+        assert readded.relations == before.relations
+        assert readded_edges == readded_passages
 
 
 @dataclass(frozen=True)
