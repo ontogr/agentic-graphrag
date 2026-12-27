@@ -45,8 +45,9 @@ class McpServerSettings(BaseSettings):
             structured content and as text, so it can take about twice this.
             Most tools limit the UTF-8 bytes of one JSON copy. Env:
             ``MCP_MAX_RESPONSE_CHARS``.
-        request_deadline_seconds: The server-side timeout for each tool
-            operation. Env: ``MCP_REQUEST_DEADLINE_SECONDS``.
+        request_deadline_seconds: The server-side timeout. For the five read
+            tools it applies to each store read. For other tools it applies to
+            the whole operation. Env: ``MCP_REQUEST_DEADLINE_SECONDS``.
         project_id: Trusted project scope for task and decision operations. Env:
             ``MCP_PROJECT_ID``.
         agent_id: Trusted author for task and decision writes. Env:

@@ -272,7 +272,8 @@ def create_task_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$id``, ``$name``,
-        ``$goal``, ``$state``, ``$author`` and ``$created_at``. A duplicate
+        ``$goal``, ``$state``, ``$author``, ``$created_at``,
+        ``$read_document_keys`` and ``$read_decision_ids``. A duplicate
         ``(project_id, name)`` fails the uniqueness constraint.
     """
     return (
@@ -283,8 +284,8 @@ def create_task_query() -> str:
         f"{{{HISTORY_RECORD_PROPERTY}: true, id: $id, "
         "project_id: $project_id, name: $name, "
         "goal: $goal, state: $state, event_sequence: 0, author: $author, "
-        "created_at: $created_at, read_document_keys: [], "
-        "read_decision_ids: []}) "
+        "created_at: $created_at, read_document_keys: $read_document_keys, "
+        "read_decision_ids: $read_decision_ids}) "
         "RETURN t.id AS id"
     )
 

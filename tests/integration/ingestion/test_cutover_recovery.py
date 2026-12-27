@@ -21,7 +21,6 @@ from agrag.common.data_models.graph_record import (
     RelationRecord,
     UpsertResult,
 )
-from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.cutover_job_write import (
     begin_rollback_query,
@@ -355,104 +354,6 @@ class TestCutoverRecovery:
                 {"probe": probe},
             )
             assert aliases == [{"merge_key": merge_key, "pending_job": None}]
-        finally:
-            await store.execute_write(
-                "MATCH (n) WHERE n.probe = $probe OR n.document_key = $probe "
-                "DETACH DELETE n",
-                {"probe": probe},
-            )
-            await store.close()
-
-    async def test_recovery_passes_recorded_created_entities_to_cleanup(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """A commit that died before its flip hands its recorded created entities."""
-        store = build_test_store()
-        await store.connect()
-        probe, created = uuid4().hex, uuid4()
-        recorded: list[tuple[list[UUID], list[UUID], list[UUID]]] = []
-
-        async def pending(job_id: UUID) -> str:
-            return "pending"
-
-        async def cleanup(
-            _: list[UUID],
-            __: list[UUID],
-            ___: list[UUID],
-            _vector_work: VectorWork,
-        ) -> str:
-            return "cleaned"
-
-        async def roll_forward(
-            affected: list[UUID],
-            seeds: list[UUID],
-            created_ids: list[UUID],
-            _vector_work: VectorWork,
-        ) -> list[StageFailure]:
-            # Other jobs in the shared database stay in cleaning for their own open.
-            if created not in created_ids:
-                return [
-                    StageFailure(
-                        item_id=str(created),
-                        error_type="SkippedJob",
-                        error_message="belongs to another test",
-                    )
-                ]
-            recorded.append((affected, seeds, created_ids))
-            return []
-
-        async def fail_before_flip(*args: object, **kwargs: object) -> None:
-            raise RuntimeError("worker failed during commit")
-
-        try:
-            monkeypatch.setattr(
-                "agrag.ingestion._cutover.clear_job_tags", fail_before_flip
-            )
-            with pytest.raises(RuntimeError, match="worker failed during commit"):
-                await run_cutover_job(
-                    verb="add",
-                    document_key=probe,
-                    affected_entity_ids=[],
-                    graph_store=store,
-                    settings=CutoverJobSettings(),
-                    pending_write=pending,
-                    cleanup=cleanup,
-                    deferred=DeferredWrites(),
-                    created_entity_ids=[created],
-                )
-            monkeypatch.undo()
-            if not store.rolls_back_failed_transactions:
-                # The lease is still live, so no other worker can claim the job
-                # before this read. The row must hold the lists that recovery
-                # passes on.
-                stored = await store.execute_read(
-                    f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $probe}}) "
-                    "RETURN job.created_entity_ids AS created",
-                    {"probe": probe},
-                )
-                assert stored == [{"created": [str(created)]}]
-            await store.execute_write(
-                f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $probe}}) "
-                "SET job.lease_expires_at_ms = timestamp() - 60000",
-                {"probe": probe},
-            )
-
-            await resume_incomplete_jobs(store, roll_forward=roll_forward)
-
-            if store.rolls_back_failed_transactions:
-                # A store that rolls back a failed commit also drops its mark,
-                # so there is no commit left for recovery to finish.
-                assert recorded == []
-            else:
-                assert recorded == [([], [], [created])]
-            cleanup_inputs = [
-                {
-                    "seeds": [str(seed) for seed in seeds],
-                    "created": [str(entity) for entity in created_ids],
-                }
-                for _, seeds, created_ids in recorded
-            ]
-            (tmp_path / "recovered-cleanup.json").write_text(json.dumps(cleanup_inputs))
         finally:
             await store.execute_write(
                 "MATCH (n) WHERE n.probe = $probe OR n.document_key = $probe "

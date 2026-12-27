@@ -98,6 +98,8 @@ class ReplyItem(BaseModel):
         whole: Whether this reply holds the text of the item from start to end.
         documents: Keys of the documents that the item shows without a document
             handle, such as the support of an entity.
+        read_evidence_id: The evidence id of the original text that this reply
+            delivers, in part or whole. None for an item without original text.
         evidence_id: The evidence id that the item prints for its original text,
             set once the reply holds all of that text. None otherwise.
     """
@@ -106,6 +108,7 @@ class ReplyItem(BaseModel):
     status: ItemStatus
     whole: bool = True
     documents: list[str] = Field(default_factory=list)
+    read_evidence_id: str | None = None
     evidence_id: str | None = None
 
 
@@ -144,7 +147,10 @@ class RecordGroup(RecordReply):
         total: For entities, relationships and claims, all that were ranked. For
             passages, the rows that this page of the passage search returned, because
             the search does not count all matches.
+        unavailable: The message of the embedder when it could not answer this
+            search, or None.
     """
 
     route: DiscoveryRoute
     searched: bool
+    unavailable: str | None = None

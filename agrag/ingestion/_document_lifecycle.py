@@ -290,6 +290,7 @@ async def close_open_has_part_edges(
     document_node_id: UUID,
     job_id: UUID | None = None,
     keep_node_ids: Sequence[UUID] = (),
+    version_id: str | None,
 ) -> int:
     rows = await graph_store.execute_write(
         close_has_part_query(),
@@ -297,6 +298,7 @@ async def close_open_has_part_edges(
             "document_node_id": str(document_node_id),
             "job_id": str(job_id) if job_id is not None else None,
             "keep_node_ids": [str(node_id) for node_id in keep_node_ids],
+            "version_id": version_id,
             "closed_at": datetime.now(UTC).isoformat(),
         },
     )

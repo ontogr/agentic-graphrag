@@ -143,6 +143,8 @@ The read tools apply the document scope from `MCP_SCOPE_DOCUMENT_KEYS`, and a ca
 
 Ids from a reply work in later calls of the same session until the graph changes. An opened source or passage also gives an `ev1:` id that later sessions accept. A reply is kept within `MCP_MAX_REPLY_BYTES`, and a longer result ends with a cursor. The [tools reference](../reference/tools.mdx#mcp-retrieval-tools) lists the parameters, defaults, and statuses of each read tool.
 
+Every reply of these five tools starts with a line that says what it covers. When a document was not fully saved, for example because an add is still running or failed, the line names it: `Not fully saved: D1. Passages and records of these can be missing.` The note goes away when the add finishes.
+
 ## Inspect the graph
 
 `agrag_list_documents` lists the documents in scope, or returns the status of one document when you pass its key. `agrag_list_matches` lists committed matches and keep apart blocks whose endpoints are in scope. `agrag_preview_communities` dry-runs community detection without writing or calling a model. `agrag_get_schema` returns the stored schema as canonical JSON, JSON Schema, JSON-LD, or SHACL text; pass `schema_format` to choose. `agrag_preview_schema_source` checks an inline or built-in schema and never reads a file from the server. Each tool has a read-only annotation, and none lets a call widen the document scope. The [tools reference](../reference/tools.mdx#mcp-server-tools) lists the parameters.
@@ -200,12 +202,12 @@ The server caps what it returns. A result states when it left items out.
 | `MCP_GRAPH_STORE` | `relate` | The graph backend to use. Choose `neo4j`, `falkordb`, or `relate`. |
 | `MCP_MAX_HITS` | `10` | Hits per search. |
 | `MCP_MAX_REPLY_BYTES` | `20000` | Size limit of one reply from the read tools, at least 4000. The status lines of the reply count toward it. |
-| `MCP_MAX_RESPONSE_CHARS` | `1000000` | Size limit of one result. The [Configuration reference](../reference/configuration.mdx#mcp-server) says how each tool counts it. |
-| `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | Seconds one tool operation may run. |
+| `MCP_MAX_RESPONSE_CHARS` | `1000000` | Size limit of one result. The read tools never reply with a size below 4000 bytes, even when this limit is lower. The [Configuration reference](../reference/configuration.mdx#mcp-server) says how each tool counts it. |
+| `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | Seconds one store read may take in each read tool, or one operation may take in another tool. |
 
 Client extraction batches keep their own limits: a list returns 5 items by default and at most 10, and a submission accepts at most 20 results.
 
-A read reply over `MCP_MAX_REPLY_BYTES` ends with a cursor that continues it. Every other tool over `MCP_MAX_RESPONSE_CHARS` returns an error that starts with `Nothing was returned` and sends no partial result. A tool operation that runs past `MCP_REQUEST_DEADLINE_SECONDS` returns `tool operation deadline exceeded`.
+A read reply over `MCP_MAX_REPLY_BYTES` ends with a cursor that continues it. Every other tool over `MCP_MAX_RESPONSE_CHARS` returns an error that starts with `Nothing was returned` and sends no partial result. For the read tools, `MCP_REQUEST_DEADLINE_SECONDS` limits each store read. For the other tools, it limits the whole operation, and an operation that runs past it returns `tool operation deadline exceeded`.
 
 The [Configuration reference](../reference/configuration.mdx#mcp-server) lists every variable.
 

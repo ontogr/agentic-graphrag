@@ -129,11 +129,13 @@ def register_write_tools(  # noqa: PLR0915
         _require_writable(settings)
 
         async def create() -> CreateTaskResult:
-            result = await state.history.create_task(
-                task_name, goal, request_id=request_id
+            return await state.history.create_task(
+                task_name,
+                goal,
+                request_id=request_id,
+                read_document_keys=sorted(state.read_document_keys),
+                read_decision_ids=sorted(state.read_decision_ids),
             )
-            await _record_session_reads(state, task_name)
-            return result
 
         return await bounded_result(
             settings.request_deadline_seconds,

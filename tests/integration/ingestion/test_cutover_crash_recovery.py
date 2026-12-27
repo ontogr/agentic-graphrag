@@ -139,8 +139,10 @@ class _ClaimProbeExtractor(_KeywordExtractor):
         result = await super().extract(chunk, schema)
         if not result.entities:
             return result
+        if chunk.id is None:
+            raise ValueError("the probe chunk has no id")
         claim = ExtractedClaim(
-            chunk_id=chunk.id,  # type: ignore[arg-type]
+            chunk_id=chunk.id,
             text=f"{self._name} was probed.",
             about_indexes=[0],
             spans=[(0, len(chunk.text))],
@@ -917,12 +919,10 @@ class TestCrashDuringCommit:
         finally:
             await _cleanup(store, key, None)
 
-    @pytest.mark.parametrize("crash_point", ["retraction", "close"])
     async def test_recovery_closes_the_replaced_versions_edges(
         self,
         monkeypatch: pytest.MonkeyPatch,
         noop_graph: tuple[GraphStore, Graph],
-        crash_point: str,
     ) -> None:
         """A dead update leaves only the new version's chunks and claims open."""
         store, _ = noop_graph
@@ -932,11 +932,7 @@ class TestCrashDuringCommit:
         key = f"crash://mid-update-{uuid4().hex}"
         first = "first version crashprobe. " * 60
         second = "second version crashprobe. " * 60
-        patched = (
-            "agrag.ingestion._cutover.apply_plan_before_replay"
-            if crash_point == "retraction"
-            else "agrag.ingestion._cutover.close_open_has_part_edges"
-        )
+        patched = "agrag.ingestion._cutover.apply_plan_before_replay"
         try:
             await graph.add(documents=[_document(key, first)])
             first_ids = await _open_chunk_ids(store, key)

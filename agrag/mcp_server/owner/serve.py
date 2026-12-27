@@ -337,10 +337,10 @@ def _profile_app(
             yield
 
     async def route(scope: Scope, receive: Receive, send: Send) -> None:
-        declaration = dict(scope["headers"])[header].decode("ascii")
         try:
+            declaration = dict(scope["headers"])[header].decode("ascii")
             profile = sessions.profile(declaration)
-        except ToolError:
+        except (ToolError, UnicodeDecodeError):
             response = PlainTextResponse(
                 "the session declaration is not valid", status_code=400
             )

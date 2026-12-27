@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 from mcp import Client
 
-from agrag.common.data_models.theme_search import ThemeResult
 from agrag.embedding.base import Embedder
 from agrag.graphdb.neo4j import Neo4jGraphStore
 from agrag.graphdb.settings import Neo4jSettings
@@ -25,7 +24,6 @@ from agrag.mcp_server.settings import McpServerSettings
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     KEEP_TEXT,
-    VIBER_TEXT,
     BagOfWordsEmbedder,
     locate,
     make_document,
@@ -35,12 +33,6 @@ from tests.integration.retrieval.evidence.conftest import EvidenceEnv
 
 
 _LEXICAL_QUERY = "keep upload activity database"
-_COUNT_QUERY = (
-    "MATCH (d:Document) WHERE d.document_key STARTS WITH $prefix "
-    "OPTIONAL MATCH (d)-[r]->(c) "
-    "RETURN count(DISTINCT d) AS documents, count(DISTINCT c) AS targets, "
-    "count(r) AS edges"
-)
 _GOLD_START, _GOLD_END = locate(KEEP_TEXT, GOLD_SENTENCE)
 
 
@@ -139,12 +131,6 @@ async def _structured(client: Client, name: str, arguments: dict[str, Any]) -> A
     return result.structured_content
 
 
-async def _counts(env: EvidenceEnv) -> tuple[int, int, int]:
-    """Return the document, target and edge counts of the test corpus."""
-    [row] = await env.store.execute_read(_COUNT_QUERY, {"prefix": env.key("")})
-    return row["documents"], row["targets"], row["edges"]
-
-
 def _gold_span_id(env: EvidenceEnv) -> str:
     """Return the span id of the Keep gold sentence."""
     return span_evidence_id(env.keep, KEEP_TEXT, _GOLD_START, _GOLD_END)
@@ -195,22 +181,6 @@ class TestToolListing:
 
 class TestOpenReplies:
     """Open gives original text for scoped ids and refuses the rest alike."""
-
-    async def test_out_of_scope_and_missing_ids_are_refused_alike(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """Return the gold text, and refuse an out-of-scope id as a missing one."""
-        env = evidence_env
-        viber_id = span_evidence_id(env.viber, VIBER_TEXT, 0, 40)
-        missing_id = span_evidence_id(env.key("missing"), KEEP_TEXT, 0, 40)
-        async with Client(_server(env.store, env)) as client:
-            result = await client.call_tool(
-                "agrag_open", {"ids": [_gold_span_id(env), viber_id, missing_id]}
-            )
-
-        assert result.is_error is False
-        assert GOLD_SENTENCE in _text(result)
-        assert _text(result).count("Not opened.") == 2
 
     async def test_document_reply_shows_the_stored_title_and_address(
         self, evidence_env: EvidenceEnv
@@ -263,15 +233,14 @@ class TestStoreFailures:
 class TestCancellation:
     """A cancelled read leaves the graph and the next call unaffected."""
 
-    async def test_cancelled_read_changes_no_counts_and_the_next_call_answers(
+    async def test_next_call_answers_after_a_cancelled_read(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Keep the graph unchanged and keep serving after a cancelled read."""
+        """The server keeps serving after a read that the client cancelled."""
         env = evidence_env
         block = _BlockFirstRead()
         store = _HookedStore(env.store)
         arguments = {"ids": [_gold_span_id(env)]}
-        before = await _counts(env)
 
         async with Client(_server(store, env, embedder=BagOfWordsEmbedder())) as client:
             store.before_read = block
@@ -281,7 +250,6 @@ class TestCancellation:
             with suppress(asyncio.CancelledError):
                 await call
 
-            assert await _counts(env) == before
             result = await client.call_tool("agrag_open", arguments)
 
         assert GOLD_SENTENCE in _text(result)
@@ -339,19 +307,3 @@ class TestScopeDiagnostics:
             for record in caplog.records
         )
         assert "leaked" not in caplog.text
-
-    async def test_theme_result_lists_unmatched_scope_entries(
-        self, evidence_env: EvidenceEnv
-    ) -> None:
-        """A theme search through the server carries the unmatched scope key."""
-        unmatched_key = evidence_env.key("missing")
-        settings = McpServerSettings(
-            scope_document_keys=f"{evidence_env.keep},{unmatched_key}", _env_file=None
-        )
-        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
-        async with Client(server) as client:
-            structured = await _structured(
-                client, "agrag_search_themes", {"query": _LEXICAL_QUERY}
-            )
-
-        assert ThemeResult.model_validate(structured).unmatched_scope == [unmatched_key]

@@ -76,6 +76,8 @@ _READ_ONLY = ToolAnnotations(
 )
 # Room for the status lines around the text of an operation.
 _FRAME_BYTES = 1200
+# The smallest reply size of the read tools, whatever the response limit.
+_MIN_REPLY_BYTES = 4000
 # A handle of a document, as it appears in the text of a reply.
 _DOCUMENT_HANDLE = re.compile(r"\bD[1-9][0-9]{0,8}[a-z]{0,8}\b")
 
@@ -108,7 +110,7 @@ def register_retrieval_tools(
         retrieval_settings: Settings of the passage search.
         remember_reads: Whether a session keeps what its replies show. Task writes
             then record the documents, and an open call keeps the original text
-            that it delivers whole as fetched.
+            that it delivers as read. Only text delivered to its end can be cited.
     """
 
     def reader_of(ctx: Context[Any, Any]) -> EvidenceReader:
@@ -209,11 +211,7 @@ def register_retrieval_tools(
         if remember_reads:
             state = sessions.state(ctx)
             _remember(state, reply.view, [reply.records.text], reply.records.items)
-            await _keep_original_text(
-                store,
-                state,
-                [item.evidence_id for item in reply.records.items if item.evidence_id],
-            )
+            await _keep_original_text(store, state, reply.records.items)
         return reply.text
 
     @server.tool(
@@ -313,9 +311,13 @@ def _remember(
 
 
 async def _keep_original_text(
-    store: GraphStore, state: SessionState, evidence_ids: Sequence[str]
+    store: GraphStore, state: SessionState, items: Sequence[ReplyItem]
 ) -> None:
     """Keep the original text that an open call delivered, as fetch did.
+
+    Every delivered piece counts as consulted, so a decision that read it is
+    reviewed when the text changes. Only text delivered to its end is kept as
+    fetched, which is what lets a decision cite it.
 
     The text is read again by its evidence id, so the session holds the same record
     that a fetch of it would give. A failed read is logged and keeps nothing, and the
@@ -324,15 +326,20 @@ async def _keep_original_text(
     Args:
         store: The graph store to read.
         state: The session that keeps the outcomes.
-        evidence_ids: The evidence ids that the reply printed for whole text.
+        items: The items of the reply. Each names the text it delivered and, once
+            that text reached its end, the evidence id that can be cited.
     """
-    if not evidence_ids:
+    read_ids = list(
+        dict.fromkeys(item.read_evidence_id for item in items if item.read_evidence_id)
+    )
+    if not read_ids:
         return
+    complete = {item.evidence_id for item in items if item.evidence_id}
     settings = state.settings
     try:
         result = await fetch_evidence(
             store,
-            evidence_ids,
+            read_ids,
             scope=settings.scope,
             timeout=settings.request_deadline_seconds,
         )
@@ -345,7 +352,7 @@ async def _keep_original_text(
         {
             outcome.evidence_id: outcome
             for outcome in result.outcomes
-            if outcome.status is FetchStatus.OK
+            if outcome.status is FetchStatus.OK and outcome.evidence_id in complete
         }
     )
     state.consulted_evidence.update(
@@ -358,5 +365,12 @@ async def _keep_original_text(
 
 
 def _room(settings: McpServerSettings) -> int:
-    """Return the bytes that the text of an operation may take."""
-    return min(settings.max_reply_bytes, settings.max_response_chars) - _FRAME_BYTES
+    """Return the bytes that the text of an operation may take.
+
+    A response limit below ``_MIN_REPLY_BYTES`` does not lower the reply size of the
+    read tools under that minimum.
+    """
+    reply = max(
+        min(settings.max_reply_bytes, settings.max_response_chars), _MIN_REPLY_BYTES
+    )
+    return reply - _FRAME_BYTES
