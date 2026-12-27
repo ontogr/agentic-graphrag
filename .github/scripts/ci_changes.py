@@ -148,11 +148,11 @@ def _select_workflow_checks(path: str, selected: dict[str, bool]) -> None:
 def _select_code_checks(path: str, selected: dict[str, bool]) -> None:
     if path.endswith((".py", ".ipynb")):
         selected["python_lint"] = True
-    if path.startswith(("agrag/", "benchmarks/")) or (
+    if path.startswith("agrag/") or (
         path.startswith("tests/") and not path.startswith("tests/unit/")
     ):
         selected["typing"] = True
-    if path.startswith(("agrag/", "benchmarks/", "tests/")):
+    if path.startswith(("agrag/", "tests/")):
         selected["unit"] = True
     if path.startswith("agrag/"):
         _select_package(selected)
@@ -212,7 +212,6 @@ def _is_known_path(path: str) -> bool:
         return _is_skill_path(path) or path.startswith("thoughts/")
     known_prefixes = (
         "agrag/",
-        "benchmarks/",
         "tests/",
         "docs/",
         "thoughts/",

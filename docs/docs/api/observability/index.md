@@ -1,6 +1,6 @@
 ---
 title: agrag.observability
-sidebar_position: 10
+sidebar_position: 9
 ---
 
 

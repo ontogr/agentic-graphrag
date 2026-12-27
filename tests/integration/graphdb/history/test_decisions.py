@@ -136,7 +136,9 @@ async def test_decisions_require_fetched_documents_and_support_events(
     assert recorded.decision.review_state is ReviewState.CLEAR
 
 
-async def test_supersede_reject_search_conflicts_and_task_view(store, project):
+async def test_supersede_reject_search_conflicts_and_task_view(
+    store, project, other_project
+):
     """Supersession keeps history; searches expose precedents, not applicability."""
     task = ConversationHistory(store, project_id=project, agent_id="agent")
     await task.create_task("first", "choose a route")
@@ -196,6 +198,22 @@ async def test_supersede_reject_search_conflicts_and_task_view(store, project):
         "reason",
         supports=supports(second_event.sequence, "second"),
     )
+    foreign_tasks = ConversationHistory(
+        store, project_id=other_project, agent_id="agent"
+    )
+    await foreign_tasks.create_task("foreign", "choose a route")
+    foreign_note = await foreign_tasks.record_event(
+        "foreign", EventKind.NOTE, payload="checked"
+    )
+    foreign_event = foreign_note.event or pytest.fail("The foreign note is missing")
+    foreign_history = DecisionTraces(store, project_id=other_project, agent_id="agent")
+    await foreign_history.record_decision(
+        "foreign",
+        "route",
+        "north",
+        "reason",
+        supports=supports(foreign_event.sequence, "foreign"),
+    )
     search = await history.search_decisions('"north"')
     if not store.fulltext_uses_plain_terms:
         assert await history.search_decisions('"north" AND "missing"') == []
@@ -215,6 +233,7 @@ async def test_supersede_reject_search_conflicts_and_task_view(store, project):
     ).decision or pytest.fail("The original decision disappeared after supersession")
     assert superseded.state is DecisionState.SUPERSEDED
     assert {hit.decision.task_name for hit in search} == {"second"}
+    assert "foreign" not in {hit.decision.task_name for hit in search}
     assert search[0].task_goal == "choose a route"
     assert conflicts.groups[0].choice_key == "route"
     task_view = view.view or pytest.fail("The original task is missing")

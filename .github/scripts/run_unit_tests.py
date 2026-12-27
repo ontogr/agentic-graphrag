@@ -12,7 +12,6 @@ prefixes = (
     "LLM_",
     "AGENT_LLM_",
     "EXTRACTION_LLM_",
-    "EVAL_JUDGE_",
 )
 env = {
     key: value

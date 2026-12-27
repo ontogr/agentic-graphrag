@@ -7,7 +7,7 @@ Published to PyPI as `agentic-graphrag`; imported as `agrag`.
 The repo is hosted at `ontogr/agentic-graphrag`.
 
 **Layout**: flat. The package is `agrag/` at the repo root and everything outside `agrag/`
-(tests, examples, benchmarks, docker, docs) is not part of the distribution.
+(tests, examples, docker, docs) is not part of the distribution.
 
 - Python package: `agrag`.
 - Public repo: `https://github.com/ontogr/agentic-graphrag`.

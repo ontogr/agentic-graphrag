@@ -6,21 +6,32 @@ sidebar_label: Score on your own questions
 
 # Score Agentic GraphRAG on your own question set
 
-Measure the quality of Agentic GraphRAG answers on your own documents and questions with `agrag.eval`. The script `examples/eval/score_agrag.py` runs the scoring. The [example README](https://github.com/ontogr/agentic-graphrag/blob/main/examples/eval/README.md) covers the full setup.
+Score the answers of Agentic GraphRAG on your own documents and questions with [DeepEval](https://github.com/confident-ai/deepeval). The script `examples/eval/score_agrag.py` ingests your documents into an embedded Relate graph, answers each question with the agent, and scores each answer. The [example README](https://github.com/ontogr/agentic-graphrag/blob/main/examples/eval/README.md) lists the same setup.
+
+The script uses the same setup as the [quickstart](../get-started/quickstart.mdx). The graph runs on your machine, so no database server is needed. Only the agent and the judge call a model.
 
 ## Prerequisites
 
-Install the extras, and start Neo4j:
+Install the extras and the `examples` group:
 
 ```bash
-uv sync --extra docling --extra agents --extra eval --extra neo4j --extra embed-local
-docker compose -f docker/docker-compose.ci.yml up -d neo4j
+uv sync --extra extract --extra agents --group examples
 ```
 
-The compose file sets the Neo4j password to `ci-test-password`, but Agentic GraphRAG defaults to the password `neo4j`. Add this line to your `.env` file. Without it, the script fails to sign in:
+Set the agent model in `.env`:
 
 ```text
-NEO4J_PASSWORD=ci-test-password
+AGENT_LLM_BASE_URL=https://your-endpoint.example.com/v1
+AGENT_LLM_API_KEY=your-api-key
+AGENT_LLM_MODEL_NAME=your-model-name
+```
+
+Set the judge model in `.env`. DeepEval reads these values:
+
+```text
+LOCAL_MODEL_BASE_URL=https://your-judge-endpoint.example.com/v1
+LOCAL_MODEL_API_KEY=your-judge-api-key
+LOCAL_MODEL_NAME=your-judge-model-name
 ```
 
 ## Prepare the dataset
@@ -45,7 +56,9 @@ NEO4J_PASSWORD=ci-test-password
 
 ## Choose the judge
 
-The judge is the model that scores the answers. Set `EVAL_JUDGE_*` in `.env` to a model other than the one that answers. If you leave `EVAL_JUDGE_*` unset, the judge falls back to the `LLM_*` model. The model then grades its own answers, and the scores are too high.
+The judge is the model that scores the answers. Use a model other than the one that answers. A model that grades its own answers gives scores that are too high.
+
+`LocalModel` always sends a temperature, with 0 as the default. If your judge endpoint refuses the parameter, replace `LocalModel()` in the script with another DeepEval model class that your endpoint accepts.
 
 ## Run the script
 
@@ -53,24 +66,27 @@ The judge is the model that scores the answers. Set `EVAL_JUDGE_*` in `.env` to 
 uv run python examples/eval/score_agrag.py --dataset your-folder
 ```
 
-Without `--dataset`, the script uses a five-question subset of FinanceBench. Its license is CC-BY-NC-4.0. It does not fall under the Apache-2.0 license of Agentic GraphRAG.
+`--dataset` is required. The script saves the graph in the `.agrag` folder. Set `RELATE_GRAPH_DIR` to keep the graph somewhere else.
 
-## Read the table
+DeepEval sends anonymous usage events unless you set `DEEPEVAL_TELEMETRY_OPT_OUT=1`. The judge endpoint receives the questions, the answers, and the text that the agent read.
 
-The table has one row for each question, and a last row with the means. Each score is from 0 to 1.
+## Read the scores
 
-| Column | What a low score means |
+The script prints the DeepEval results of two evaluations. Each score is from 0 to 1, and a higher score is better.
+
+| Metric | What a low score means |
 | --- | --- |
-| `correctness` | The answer disagrees with the reference answer. |
-| `faithfulness` | The answer contradicts the evidence the agent read. |
-| `context_precision` | Useful evidence ranks below evidence that does not help. |
-| `context_recall` | The evidence does not cover the reference answer. |
-| `citation_accuracy` | A cited item does not support the sentence that cites it. |
+| `Correctness` | The answer disagrees with the reference answer. |
+| `Faithfulness` | The answer contradicts the evidence that the agent read. |
+| `Contextual Recall` | The evidence that the agent read does not cover the reference answer. |
+| `Citation Faithfulness` | A `[N]` marker points to a document that does not support its claim. This metric gives 1 or 0 for the whole answer. |
 
-Each score is one judge run. The agent reads each chunk in full.
+The script runs the first three metrics on every answer. It runs the citation metric only on answers that cite sources and have no invalid citations.
+
+The script does not report context precision. The agent's tool replies come in the order of the calls, so they carry no ranking.
 
 ## Control the cost
 
-Every question costs about 8 to 21 LLM calls for the agent, and about 1 call for each metric plus 1 for each cited sentence for the judge. Start with five questions. Do not run the script on each commit.
+The agent makes several LLM calls for each question, and each metric makes judge calls. Start with a few questions, and do not run the script on each commit.
 
-The metric functions are in `agrag.eval`. The [API Reference](../api/index.md) lists their signatures.
+The metric functions come from DeepEval. See the [DeepEval documentation](https://deepeval.com/docs/getting-started) for their parameters.

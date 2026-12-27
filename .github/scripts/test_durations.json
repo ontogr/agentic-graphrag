@@ -24,7 +24,6 @@
     "neo4j-vector-weaviate": 124,
     "falkordb-evidence-graph": 161,
     "neo4j-vector-qdrant": 111,
-    "neo4j-benchmark-fixtures": 77,
     "neo4j-cypher-retrieval": 709,
     "falkordb-ingestion": 453
   },
@@ -976,24 +975,6 @@
         "tests.integration.agents.test_tool_parity.TestParity": {
           "seconds": 400.459,
           "tests": 6
-        }
-      }
-    },
-    "neo4j-benchmark-fixtures": {
-      "total_seconds": 15.932,
-      "tests": 12,
-      "classes": {
-        "tests.integration.benchmarks.test_connected_context_corpus.TestCorpusText": {
-          "seconds": 2.147,
-          "tests": 8
-        },
-        "tests.integration.benchmarks.test_extraction_benchmark.TestExtractionBenchmark": {
-          "seconds": 0.109,
-          "tests": 3
-        },
-        "tests.integration.benchmarks.test_planted_error_visibility": {
-          "seconds": 13.676,
-          "tests": 1
         }
       }
     },

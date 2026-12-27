@@ -32,7 +32,7 @@ Agentic GraphRAG is an open source framework that builds one graph connecting yo
 - **Hybrid retrieval:** Passage search fuses keyword and vector results with reciprocal rank fusion, with optional cross-encoder reranking. Entity search follows relations up to two hops, and GraphRAG-style global search matches broad questions against Leiden community reports.
 - **Entity resolution and deduplication:** Each name in each passage is stored on its own, and an LLM or a client answers which mentions are the same thing. Matches are stored as links, so you can preview, undo, or re-check them.
 - **Local-first, pluggable LLMs and databases:** Through the MCP server, Claude Code, Codex, or another MCP client does the model work. You can also use Anthropic, OpenAI, Google, or any OpenAI-compatible LLM, or extract on your machine with GLiNER and local embeddings. The graph lives in [Relate](https://github.com/relatedb/relate), an embedded database in your project folder with no server to run, or in [Neo4j](https://neo4j.com/) or [FalkorDB](https://www.falkordb.com/), and vectors can go to [Qdrant](https://qdrant.tech/), [Milvus](https://milvus.io/), or [Weaviate](https://weaviate.io/).
-- **Observability and evaluation:** OpenTelemetry traces cover ingestion, retrieval, and agent runs, and the evaluation tools score answers, citations, and runs on your own questions.
+- **Observability and evaluation:** OpenTelemetry traces cover ingestion, retrieval, and agent runs, and an example scores answers and citations on your own questions with DeepEval.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ontogr/agentic-graphrag/main/docs/static/img/readme/context-graph.png" alt="Three connected graph layers. Enterprise knowledge contains documents, sections, chunks, entities, and relations. Conversation history contains tasks, events, and steps. Decision traces link conclusions to document passages, task events, and other decisions." width="860">
@@ -311,7 +311,7 @@ The same records are available from Python without the built-in agent. The [deci
 - **Connect your own agent:** One command registers the MCP server with Claude Code or Codex, and a plugin is available for both. The server gives the agent the evidence tools, conversation history, and decisions. Set a document scope or enable read-only mode when a client needs narrower access.
 - **One graph per project:** Every agent session in a project shares one graph. The first session starts a background owner process, and later sessions attach to it, so two agent windows can search and write at the same time.
 - **Your agent does the LLM work:** The connected agent reads the work that the graph left pending, such as extraction, match questions, merged descriptions, and community reports, and returns its own results. The server checks the results before it saves them, and an extraction result must use declared types and text copied from its chunk.
-- **Evaluate your runs:** The evaluation tools score answers, citations, and agent runs on your own questions.
+- **Evaluate your runs:** An example scores answers and citations on your own questions with DeepEval.
 
 ### Tracing
 
