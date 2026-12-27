@@ -20,7 +20,6 @@ from agrag.common.data_models.resolved_entity import (
     MatchRecord,
     ResolvedEntity,
 )
-from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.cutover_job_write import add_component_seeds_query
 from agrag.cypher.match_blocks import list_keep_apart_query
 from agrag.cypher.resolution_read import (
@@ -51,7 +50,6 @@ from agrag.ingestion.match_blocks import (
 )
 from agrag.ingestion.merge import compute_merge
 from agrag.ingestion.resolve.zone_classifier import DIGIT_TOKEN_PATTERN
-from agrag.ingestion.vector_sync import VectorSync
 
 
 class Component(BaseModel):
@@ -757,7 +755,6 @@ async def prune_orphaned_entities(
     candidate_entity_ids: list[UUID],
     *,
     graph_store: GraphStore,
-    vector_sync: VectorSync | None = None,
 ) -> PruningResult:
     """Delete candidates with no open-chunk evidence and report their groups.
 
@@ -815,8 +812,6 @@ async def prune_orphaned_entities(
         delete_merge_aliases_for_entities_query(),
         {"ids": [str(entity_id) for entity_id in removed]},
     )
-    if vector_sync is not None:
-        await vector_sync.delete_absent(VectorKind.ENTITY, unique_ids)
     # The delete checks the evidence again, so an entity can survive it.
     survivors = sorted(orphans - {str(entity_id) for entity_id in removed})
     return PruningResult(

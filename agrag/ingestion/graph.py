@@ -1637,6 +1637,7 @@ class Graph:
         answer stay pending for client work. Pairs with a pending question are
         asked again, and answered pairs are not. Pairs blocked by a keep apart
         block are never applied.
+
         Dry-run by default: writes no matches and no questions, and calls no
         model. Pass apply=True
         to write MATCHES edges, derived ResolvedEntity nodes, and the answers.

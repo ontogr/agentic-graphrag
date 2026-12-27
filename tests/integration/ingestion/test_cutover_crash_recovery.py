@@ -32,7 +32,11 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
 from agrag.common.data_models.document_run import DocumentRunState
-from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
+from agrag.common.data_models.extraction import (
+    ExtractedClaim,
+    ExtractedEntity,
+    ExtractionResult,
+)
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
@@ -125,6 +129,28 @@ class _NoopExtractor(Extractor):
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
         """Return no entities or relations for any chunk."""
         return ExtractionResult(entities=[], relations=[], extractor_name="noop")
+
+
+class _ClaimProbeExtractor(_KeywordExtractor):
+    """Keyword extractor that also states one claim about each probe mention."""
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Mention the probe person and state one claim about it."""
+        result = await super().extract(chunk, schema)
+        if not result.entities:
+            return result
+        claim = ExtractedClaim(
+            chunk_id=chunk.id,  # type: ignore[arg-type]
+            text=f"{self._name} was probed.",
+            about_indexes=[0],
+            spans=[(0, len(chunk.text))],
+        )
+        return ExtractionResult(
+            entities=result.entities,
+            relations=[],
+            claims=[claim],
+            extractor_name="keyword",
+        )
 
 
 def _content_hash(text: str) -> str:
@@ -324,6 +350,15 @@ async def _age_lease(store: GraphStore, key: str) -> None:
         "SET job.lease_expires_at_ms = timestamp() - 3600000",
         {"key": key},
     )
+
+
+async def _claim_count(store: GraphStore, chunk_ids: set[str]) -> int:
+    """Return how many stored claim nodes name one of the chunks."""
+    rows = await store.execute_read(
+        "MATCH (c:Claim) WHERE c.chunk_id IN $ids RETURN count(c) AS n",
+        {"ids": sorted(chunk_ids)},
+    )
+    return int(rows[0]["n"])
 
 
 async def _open_chunk_ids(store: GraphStore, key: str) -> set[str]:
@@ -882,39 +917,53 @@ class TestCrashDuringCommit:
         finally:
             await _cleanup(store, key, None)
 
+    @pytest.mark.parametrize("crash_point", ["retraction", "close"])
     async def test_recovery_closes_the_replaced_versions_edges(
-        self, monkeypatch: pytest.MonkeyPatch, noop_graph: tuple[GraphStore, Graph]
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        noop_graph: tuple[GraphStore, Graph],
+        crash_point: str,
     ) -> None:
-        """A dead update still leaves only the new version's chunks open."""
-        store, graph = noop_graph
+        """A dead update leaves only the new version's chunks and claims open."""
+        store, _ = noop_graph
+        probe = f"Probe{uuid4().hex[:8]} Person"
+        extractor = _ClaimProbeExtractor(probe)
+        graph = await _open_graph(store, extractor, lease_ttl_seconds=3600)
         key = f"crash://mid-update-{uuid4().hex}"
+        first = "first version crashprobe. " * 60
+        second = "second version crashprobe. " * 60
+        patched = (
+            "agrag.ingestion._cutover.apply_plan_before_replay"
+            if crash_point == "retraction"
+            else "agrag.ingestion._cutover.close_open_has_part_edges"
+        )
         try:
-            await graph.add(documents=[_document(key, "first version text. " * 60)])
+            await graph.add(documents=[_document(key, first)])
             first_ids = await _open_chunk_ids(store, key)
+            assert await _claim_count(store, first_ids) > 0
             _kill_recovery(monkeypatch)
 
-            async def fail_before_edges_close(*args: object, **kwargs: object) -> None:
+            async def fail_mid_commit(*args: object, **kwargs: object) -> None:
                 raise RuntimeError("worker failed during commit")
 
-            monkeypatch.setattr(
-                "agrag.ingestion._cutover.close_open_has_part_edges",
-                fail_before_edges_close,
-            )
+            monkeypatch.setattr(patched, fail_mid_commit)
             with pytest.raises(RuntimeError, match="worker failed during commit"):
-                await graph.update(key, text="second version text. " * 60)
+                await graph.update(key, text=second)
             monkeypatch.undo()
             _kill_recovery(monkeypatch)
 
-            await _reopen_until_settled(store, key, _NoopExtractor())
+            await _reopen_until_settled(store, key, extractor)
 
             hashes = await store.execute_read(
                 "MATCH (d:Document {document_key: $key}) "
                 "RETURN collect(d.current_content_hash) AS hashes",
                 {"key": key},
             )
-            assert hashes[0]["hashes"] == [_content_hash("second version text. " * 60)]
+            assert hashes[0]["hashes"] == [_content_hash(second)]
             open_ids = await _open_chunk_ids(store, key)
             assert open_ids
             assert open_ids.isdisjoint(first_ids)
+            assert await _claim_count(store, first_ids) == 0
+            assert await _claim_count(store, open_ids) > 0
         finally:
-            await _cleanup(store, key, None)
+            await _cleanup(store, key, probe)

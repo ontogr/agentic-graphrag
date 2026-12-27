@@ -32,7 +32,9 @@ from agrag.common.data_models.vector_record import (
 from agrag.cypher.claims import (
     committed_chunk_claim_ids_query,
     delete_chunk_claims_query,
+    delete_replaced_claims_query,
     purge_document_claims_query,
+    replaced_claim_ids_query,
 )
 from agrag.cypher.client_work import set_chunk_llm_work_query
 from agrag.cypher.cutover_job_write import (
@@ -579,11 +581,22 @@ def parse_commit_plan(raw: str) -> CommitPlan:
 async def apply_plan_before_replay(
     txn: GraphStoreTransaction, plan: CommitPlan
 ) -> None:
-    """Retract the committed evidence and claims an in-place refresh replaces.
+    """Retract the claims a commit replaces, and an in-place refresh's evidence.
 
-    The committed claims of the refreshed chunks are deleted with their edges.
-    Claims tagged by this job are kept. Every statement is safe to repeat.
+    A commit that closes a document's chunks deletes the committed claims of the
+    chunks it does not keep open, including chunks closed by an earlier commit.
+    Claims tagged by this job are kept. An in-place refresh also deletes the
+    committed claims of its chunks, and the committed evidence they cite. Every
+    statement is safe to repeat.
     """
+    if plan.close_document_node_id is not None:
+        await txn.execute_write(
+            delete_replaced_claims_query(),
+            {
+                "document_node_id": str(plan.close_document_node_id),
+                "keep_node_ids": [str(node_id) for node_id in plan.keep_node_ids],
+            },
+        )
     if plan.in_place is None:
         return
     refresh_params = {
@@ -887,14 +900,22 @@ async def _build_vector_work(
     change: DocumentChange | None,
     *,
     in_place: InPlaceRefresh | None = None,
+    close_document_node_id: UUID | None = None,
+    keep_node_ids: Sequence[UUID] = (),
 ) -> VectorWork:
     """Capture vector writes before the commit starts.
 
-    A purge deletes the vectors of every chunk and claim of the document. An
-    in-place refresh deletes the vectors of the committed claims of its chunks,
-    except the claims that the job writes again and re-embeds.
+    A purge deletes the vectors of every chunk and claim of the document. A
+    commit that replaces a version deletes the vectors of the claims it retires.
+    An in-place refresh deletes the vectors of the committed claims of its chunks.
+    Both leave out the claims that the job writes again and re-embeds.
     """
     deletes: list[VectorTarget] = []
+    rewritten = {
+        target.id
+        for target in deferred.vector_targets
+        if target.kind is VectorKind.CLAIM
+    }
     if change is not None and change.verb == "purge":
         rows = await graph_store.execute_read(
             document_chunk_ids_query(),
@@ -906,6 +927,19 @@ async def _build_vector_work(
             {"document_node_id": str(change.document_node_id)},
         )
         deletes.extend(_uuid_targets(rows, VectorKind.CLAIM))
+    elif close_document_node_id is not None:
+        rows = await graph_store.execute_read(
+            replaced_claim_ids_query(),
+            {
+                "document_node_id": str(close_document_node_id),
+                "keep_node_ids": [str(node_id) for node_id in keep_node_ids],
+            },
+        )
+        deletes.extend(
+            target
+            for target in _uuid_targets(rows, VectorKind.CLAIM)
+            if target.id not in rewritten
+        )
     if in_place is not None:
         rows = await graph_store.execute_read(
             committed_chunk_claim_ids_query(),
@@ -914,11 +948,6 @@ async def _build_vector_work(
                 "chunk_ids": [str(chunk_id) for chunk_id in in_place.chunk_ids],
             },
         )
-        rewritten = {
-            target.id
-            for target in deferred.vector_targets
-            if target.kind is VectorKind.CLAIM
-        }
         deletes.extend(
             target
             for target in _uuid_targets(rows, VectorKind.CLAIM)
@@ -1109,7 +1138,12 @@ async def _run_leased(  # noqa: PLR0915
     created = list(created_entity_ids)
     try:
         vector_work = await _build_vector_work(
-            graph_store, deferred, change, in_place=in_place
+            graph_store,
+            deferred,
+            change,
+            in_place=in_place,
+            close_document_node_id=close_document_node_id,
+            keep_node_ids=keep_node_ids,
         )
     except (asyncio.CancelledError, Exception):
         await _rollback(

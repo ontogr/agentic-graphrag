@@ -783,10 +783,8 @@ class TestDocumentPurge:
                 assert {edge.relation_type for edge in explored.edges} == {"WORKS_FOR"}
 
             await graph.add(documents=[_prose_document(key, f"{probe} second record.")])
-            # The closed version keeps its claim with its chunk, without the links
-            # to the entities that the update pruned.
+            # The replaced version's claim is deleted with its links.
             assert await _claims(store, key) == [
-                (f"{probe} first record.", 1, 0),
                 (f"{probe} second record.", 1, 2),
             ]
 
