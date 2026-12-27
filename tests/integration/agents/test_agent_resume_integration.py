@@ -475,7 +475,7 @@ class TestAgentResumeIntegration:
                 monkeypatch, store, project_id, model
             ).ainvoke({"task_name": task_name, "question": "Complete this task."})
 
-            assert result["status"] == "answered"
+            assert result["status"] == "partial_retrieval"
             assert model.calls == 3
             error_responses = [
                 message

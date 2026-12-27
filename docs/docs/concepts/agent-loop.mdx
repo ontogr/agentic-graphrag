@@ -8,7 +8,7 @@ import Diagram from '@site/src/components/Diagram';
 
 # Agent loop
 
-The agent loop turns one question into a cited answer. A single agent answers a question, and it records the run on a named task when the caller gives one. It discovers evidence in the graph, reads the exact text it needs, and writes an answer whose citations the run checks against the sources it read. A citation check runs after the answer, and one repair pass asks the agent to remove or fetch citations that do not check out. The run also records messages, tool calls, and tool results as conversation history.
+The agent loop turns one question into a cited answer. A single agent answers a question, and it records the run on a named task when the caller gives one. It discovers evidence in the graph, reads the exact text it needs, and writes an answer whose citations the run checks against the sources it read. A citation check runs after the answer, and one repair pass asks the agent to replace or remove citations that do not check out. With a task name, the run also records messages, tool calls, and tool results as conversation history.
 
 ## Why it exists
 
@@ -18,13 +18,13 @@ The agent can also resume a task. Each task has a name. A run with the same task
 
 ## How it works
 
-<Diagram folder="docs" name="context-agent-loop" alt="A run creates or resumes a task and builds its task view. The agent calls evidence tools to find ids and fetch exact text, then writes an answer. The run records messages, tool calls, and tool results as task events. A citation check compares the cited ids with the fetched ids. The run returns the result when all ids are valid, or gives the agent one repair pass when the budget allows." />
+<Diagram folder="docs" name="context-agent-loop" alt="A run creates or resumes a task and builds its task view. The agent calls evidence tools to find ids and open exact text, then writes an answer. The run records messages, tool calls, and tool results as task events. A citation check compares the cited ids with the ids of the text that the run read. The run returns the result when all ids are valid, or gives the agent one repair pass when the budget allows." />
 
 1. With a task name, the run creates or resumes the task and builds its task view. The view is data, and the agent reads it before it acts.
 2. The agent calls evidence tools. `agrag_search` finds records of the graph and passages in scope. `agrag_open` reads the text of an id, and it moves to the previous or next passage. `agrag_list_neighbors` and `agrag_find_path` follow links. See [The agent's tools](#the-agents-tools).
-3. The agent cites the source ids that the replies show, such as `S6` or `P3`, or an `ev1:` id that a reply shows. The run reads the text of these ids itself. An `ev1:` id that no reply showed is citable only when an earlier call in the run opened its complete text.
+3. The agent cites the source ids that the replies show, such as `S6brsk` or `P3dtvn`, or an `ev1:` id that a reply shows. The run reads the text of these ids itself. An `ev1:` id that no reply showed is citable only when an earlier call in the run opened its complete text.
 4. The agent writes the answer and cites ids in square brackets.
-5. The run checks every cited id against the ids that were fetched in scope. If some are invalid and the tool budget has room, one repair pass asks the agent to remove or fetch them.
+5. The run checks every cited id against the ids that were fetched in scope. If some are invalid and the tool budget has room, one repair pass asks the agent to remove them or to cite a source that a reply shows.
 6. The run returns the answer, a status, the valid citations, and any invalid ids.
 
 ## The agent's tools
@@ -38,13 +38,13 @@ The agent has two groups of tools. The evidence tools read your documents and gr
 | Tool | What the agent uses it for |
 |---|---|
 | `agrag_get_started` | Reads the retrieval guide and the schema of the graph. |
-| `agrag_search` | Finds the [graph records](../tools/passage-search.mdx) of the question, grouped as entities, relationships, and claims, and passages. Each group has its own status. |
-| `agrag_open` | Reads the exact text of an id, and returns the previous or next passage of a passage. Only a complete read makes a source [citable](../tools/fetch-evidence.mdx). |
+| `agrag_search` | Finds the [graph records](../concepts/retrieval.mdx#how-graph-search-runs) of the question, grouped as entities, relationships, and claims, and passages. Each group has its own status. |
+| `agrag_open` | Reads the exact text of an id, and returns the previous or next passage of a passage. The passages it returns can be cited. |
 | `agrag_list_neighbors` | Lists the stored links of a record, one step away, such as the claims and sources of an entity. |
 | `agrag_find_path` | Finds the shortest chains of stored relationships between two entities. |
-| `search_themes` | Finds [themes](../tools/search-themes.mdx), groups of related entities from the last community detection run, with the passages that mention them. Use it for broad questions that span many documents. |
+| `agrag_search_themes` | Finds [themes](../tools/search-themes.mdx), groups of related entities from the last community detection run, with the passages that mention them. Use it for broad questions that span many documents. |
 
-The system prompt tells the agent to read the task view first, to find and fetch evidence before it answers, to fetch relevant hits before it refines a search, and to stop searching once the fetched passages answer the question. It tells the agent to cite the source ids that the replies show, to open a source when it needs the exact words or more context, and to say when the evidence is insufficient.
+The system prompt tells the agent to use the evidence tools before it answers. It tells the agent to put the id of each source in square brackets after the fact that it supports, and to copy each id exactly as a reply shows it. Only S, P, and `ev1:` ids are citations. E, R, C, and D ids are not. It tells the agent to open a source with `agrag_open` when it needs the exact words or more context, and to say when the evidence is insufficient. A run with a task name adds a second part to the prompt. It tells the agent to read the task view before it acts, to reuse completed steps that have complete stored results, and to record a decision only for a consequential conclusion.
 
 For a question that names an entity, the agent usually calls the tools in this order.
 
@@ -80,7 +80,7 @@ When more than one condition applies, the run returns the first status that appl
 
 ## Citation ids
 
-Evidence ids start with `ev1:`. A span id names a range of a chunk, and a chunk id names a whole chunk. The agent copies source ids such as `S6` and `P3` from search results, and it does not make them up. The run turns them into `ev1:` ids before it checks and renders them, so a user of the library sees numbered references and `ev1:` ids, never `S` or `P` ids.
+Evidence ids start with `ev1:`. A span id names a range of a chunk, and a chunk id names a whole chunk. The agent copies source ids such as `S6brsk` and `P3dtvn` from search results, and it does not make them up. The run turns them into `ev1:` ids before it checks and renders them, so a user of the library sees numbered references and `ev1:` ids, never `S` or `P` ids.
 
 ## Limits
 

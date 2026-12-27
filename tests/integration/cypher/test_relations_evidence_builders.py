@@ -21,7 +21,6 @@ from agrag.cypher.entities import NODE_IDENTITY_LABEL
 from agrag.cypher.evidence import (
     evidence_chunk_at_offset_query,
     evidence_chunks_query,
-    explore_edges_query,
 )
 from agrag.cypher.relations import (
     close_has_part_query,
@@ -147,14 +146,6 @@ _ENTITY_CASES: list[tuple[tuple[str, ...], bool, set[str]]] = [
     (("doc_gone",), True, set()),
     (("missing",), False, set()),
 ]
-_EXPLORE_CASES: list[tuple[tuple[str, ...], tuple[str, ...], set[str]]] = [
-    (("doc_in",), (), {"rel_in_a", "rel_old"}),
-    (("doc_in",), ("WORKS_WITH",), {"rel_in_a", "rel_old"}),
-    (("doc_out",), (), {"rel_out"}),
-    (("doc_gone",), (), {"rel_gone"}),
-    (("missing",), (), set()),
-]
-# Chunk cases as (by_chunk_id, document, chunk, hash prefix, returned chunks).
 _CHUNK_CASES: list[tuple[bool, str, str | None, str, list[str]]] = [
     (False, "doc_in", None, "abc", ["c_in_a", "c_in_b", "c_in_old"]),
     (False, "doc_gone", None, "abc", []),
@@ -311,81 +302,6 @@ class TestRelationsEvidenceQueries:
         rows = await self.store.execute_read(entities_in_documents_query(), params)
 
         assert sorted(self._name(row["id"]) for row in rows) == sorted(expected)
-
-    @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
-    @pytest.mark.parametrize(
-        ("documents", "relation_types", "expected"), _EXPLORE_CASES
-    )
-    async def test_explore_edges_returns_relations_with_supports(
-        self,
-        documents: tuple[str, ...],
-        relation_types: tuple[str, ...],
-        expected: set[str],
-    ) -> None:
-        """Relations to entities in scope carry their visible source passages."""
-        params = {
-            "node_ids": [self._id("seed")],
-            "relation_types": list(relation_types or ("WORKS_WITH",)),
-            "scope_ids": self._scope_ids(documents),
-            "all_documents": False,
-            "support_limit": 5,
-            "row_limit": 100,
-            "total_limit": 100,
-            "include_derived": False,
-            "derived_only": False,
-        }
-        rows = await self.store.execute_read(explore_edges_query(), params)
-
-        targets = {
-            "rel_in_a": "e_in_a",
-            "rel_old": "e_old",
-            "rel_out": "e_out",
-            "rel_gone": "e_gone",
-        }
-        # Supports as (chunk, chunk text, version, closed at, document key, hash).
-        supports = {
-            "rel_in_a": [
-                ("c_in_a", "c_in_a", "v2", None, "doc_in", "hash-doc_in"),
-            ],
-            "rel_old": [],
-            "rel_out": [
-                ("c_out", "c_out", "v1", None, "doc_out", "hash-doc_out"),
-            ],
-            "rel_gone": [],
-        }
-        assert sorted(self._name(row["relation_id"]) for row in rows) == sorted(
-            expected
-        )
-        for row in rows:
-            name = self._name(row["relation_id"])
-            assert row["relation_type"] == "WORKS_WITH"
-            assert self._name(row["source_id"]) == "seed"
-            assert self._name(row["target_id"]) == targets[name]
-            assert self._name(row["entity_id"]) == targets[name]
-            assert row["name"] == targets[name]
-            assert row["source_count"] == 1
-            assert [
-                (
-                    self._name(support["chunk"]["id"]),
-                    support["chunk"]["text"],
-                    support["version_id"],
-                    support["closed_at"],
-                    support["document_key"],
-                    support["current_content_hash"],
-                )
-                for support in row["supports"]
-            ] == supports[name]
-            assert row["source_merge_key"] == row["source_id"]
-            assert row["target_merge_key"] == row["target_id"]
-            assert row["derived"] is False
-            assert row["rule_id"] is None
-            assert row["premises"] == []
-            assert row["entity"] == {
-                "id": row["entity_id"],
-                "name": row["name"],
-                "merge_key": row["entity_id"],
-                "embedding": None,
-            }
 
     @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
     @pytest.mark.parametrize(

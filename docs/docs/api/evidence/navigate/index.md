@@ -14,5 +14,5 @@ names, so a superseded id keeps its own neighbors.
 
 **Functions:**
 
-- [**navigate_document_tree**](navigate_document_tree.md) – Return the passages before or after one evidence id in reading order.
+- [**read_neighbor_passage**](read_neighbor_passage.md) – Return the passage before or after one evidence id in reading order.
 - [**version_status_of**](version_status_of.md) – Return whether the version of the starting chunk is the current one.

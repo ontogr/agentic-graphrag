@@ -24,6 +24,7 @@ from agrag.common.data_models.record_view import (
 )
 from agrag.cypher.document_runs import unfinished_run_keys_query
 from agrag.embedding.base import Embedder
+from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence.contract import (
     DEFAULT_REPLY_BYTES,
     DEFAULT_REQUEST_DEADLINE_SECONDS,
@@ -152,7 +153,8 @@ class EvidenceReader:
 
         Args:
             store: The graph store to read.
-            embedder: Embeds questions and relation texts. It should cache them.
+            embedder: Embeds questions and relation texts. A plain embedder is
+                wrapped in a ``CachedEmbedder``.
             document_scope: Keys of the documents that the caller may read.
             timeout_seconds: The timeout of each read of the graph.
             reply_bytes: The bytes of one reply, status lines included.
@@ -162,7 +164,11 @@ class EvidenceReader:
                 default settings.
         """
         self._store = store
-        self._embedder = embedder
+        self._embedder = (
+            embedder
+            if isinstance(embedder, CachedEmbedder)
+            else CachedEmbedder(embedder)
+        )
         self._document_scope = document_scope
         self._timeout_seconds = timeout_seconds
         self._max_bytes = reply_bytes - _FRAME_BYTES

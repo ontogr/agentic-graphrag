@@ -19,8 +19,6 @@ names, argument bounds and descriptions from here, so the surfaces stay identica
 
 - [**ConnectionKind**](ConnectionKind.md) –
 - [**CursorArg**](CursorArg.md) –
-- [**DEFAULT_NAV_LIMIT**](DEFAULT_NAV_LIMIT.md) –
-- [**DEFAULT_NAV_MAX_CHARS**](DEFAULT_NAV_MAX_CHARS.md) –
 - [**DEFAULT_REPLY_BYTES**](DEFAULT_REPLY_BYTES.md) –
 - [**DEFAULT_REQUEST_DEADLINE_SECONDS**](DEFAULT_REQUEST_DEADLINE_SECONDS.md) –
 - [**DEFAULT_SEARCH_LIMIT**](DEFAULT_SEARCH_LIMIT.md) –
@@ -32,7 +30,6 @@ names, argument bounds and descriptions from here, so the surfaces stay identica
 - [**GET_STARTED_TOOL**](GET_STARTED_TOOL.md) –
 - [**LIST_NEIGHBORS_DESCRIPTION**](LIST_NEIGHBORS_DESCRIPTION.md) –
 - [**LIST_NEIGHBORS_TOOL**](LIST_NEIGHBORS_TOOL.md) –
-- [**MAX_NAV_MAX_CHARS**](MAX_NAV_MAX_CHARS.md) –
 - [**MAX_OTHER_NAMES**](MAX_OTHER_NAMES.md) –
 - [**MAX_QUERY_CHARS**](MAX_QUERY_CHARS.md) –
 - [**MAX_SUPPORT_LIMIT**](MAX_SUPPORT_LIMIT.md) –
@@ -49,6 +46,7 @@ names, argument bounds and descriptions from here, so the surfaces stay identica
 - [**Query**](Query.md) –
 - [**SEARCH_DESCRIPTION**](SEARCH_DESCRIPTION.md) –
 - [**SEARCH_THEMES**](SEARCH_THEMES.md) –
+- [**SEARCH_THEMES_TOOL**](SEARCH_THEMES_TOOL.md) –
 - [**SEARCH_TOOL**](SEARCH_TOOL.md) –
 - [**SearchQueryArg**](SearchQueryArg.md) –
 - [**SearchTarget**](SearchTarget.md) –

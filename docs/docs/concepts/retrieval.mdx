@@ -109,7 +109,7 @@ When a reranker is configured, hybrid search also reorders its top hits with a c
 
 ### Graph search
 
-Graph search finds the records of your graph, such as entities, relationships, and claims, by name or by words. The [`agrag_search`](../reference/tools.mdx#agrag_search) tool returns each kind in its own group with its own status and cursor. The reader then lists the stored links of a record with [`agrag_list_neighbors`](../reference/tools.mdx#agrag_list_neighbors), and it finds the chains between two entities with [`agrag_find_path`](../reference/tools.mdx#agrag_find_path).
+Graph search finds the records of your graph, such as entities, relationships, and claims, by name or by meaning. The [`agrag_search`](../reference/tools.mdx#agrag_search) tool returns each kind in its own group with its own status and cursor. The reader then lists the stored links of a record with [`agrag_list_neighbors`](../reference/tools.mdx#agrag_list_neighbors), and it finds the chains between two entities with [`agrag_find_path`](../reference/tools.mdx#agrag_find_path).
 
 Main features:
 
@@ -141,7 +141,7 @@ Graph search reads the entity, relationship, and claim records of the graph, and
 
 ### How links and paths are read
 
-Links start from one record, and the reader lists the records one step away. `kind` limits the list to one kind of linked record, and `relation` limits it to one relationship type. A relationship keeps its stored direction. A link from an entity to a passage that states it shows the passage, so you can fetch it before you cite it.
+Links start from one record, and the reader lists the records one step away. `kind` limits the list to one kind of linked record, and `relation` limits it to one relationship type. A relationship keeps its stored direction. A link from an entity to a passage that states it shows the passage, so you can open it and cite it.
 
 ### How theme search runs
 
@@ -153,7 +153,7 @@ Fetch evidence reads the stored text for each id, either the text of a chunk or 
 
 ### How previous and next passages are read
 
-`agrag_open` with `scope` set to `previous` or `next` reads the passage that comes before or after a passage you already have, in reading order within the same document version. It returns text, so a fetch is still needed before a neighbor is cited.
+`agrag_open` with `scope` set to `previous` or `next` reads the passage that comes before or after a passage you already have, in reading order within the same document version. It returns the passage text, and a neighbor that it returns can be cited.
 
 ### How the citation check decides
 
@@ -176,9 +176,9 @@ The query builders in `agrag/cypher/` pass every value as a query parameter, suc
 | Fits neither case, or you are unsure | `search_evidence` in `hybrid` mode, the default | Read the hits you will quote with `fetch_evidence`. |
 | Names a thing and asks about its records or links ("who worked with Babbage") | `agrag_search` with `target` set to `graph` | `agrag_list_neighbors` from the best record, then read the passages that state its links with `agrag_open`. |
 | Needs the text around a passage you already have | `agrag_open` with `scope` set to `previous` or `next` | Read the neighbors you cite with `agrag_open` or `fetch_evidence`. |
-| Asks for the main themes of a corpus | `search_themes` | Read and cite the supporting passages with `fetch_evidence`. |
+| Asks for the main themes of a corpus | `agrag_search_themes` | Read and cite the supporting passages with `fetch_evidence`. |
 
-The table uses the tool names of the built-in agent. The Python functions in `agrag.evidence` have the same names, except that graph search and links are methods of `EvidenceReader`. The MCP server offers its own read tools, listed in the [tools reference](../reference/tools.mdx#mcp-retrieval-tools).
+The table uses the tool names of the built-in agent. The Python functions in `agrag.evidence` have the same names, except that graph search and links are methods of `EvidenceReader`. The MCP server offers the same read tools under the same names, listed in the [tools reference](../reference/tools.mdx#mcp-retrieval-tools).
 
 Passage search belongs in every sequence that ends in a citation. Graph search depends on extraction, so a fact that extraction missed has no entity, and passage search still finds it because it reads the stored text.
 

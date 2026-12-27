@@ -17,9 +17,6 @@ MAX_SUPPORT_LIMIT = 10
 DEFAULT_THEME_LIMIT = 5
 MAX_THEME_LIMIT = 10
 MAX_QUERY_CHARS = 1000
-DEFAULT_NAV_LIMIT = 10
-DEFAULT_NAV_MAX_CHARS = 12000
-MAX_NAV_MAX_CHARS = 20000
 MAX_OTHER_NAMES = 10
 # The shared reply size of the reader, in bytes of its text.
 DEFAULT_REPLY_BYTES = 20000
@@ -34,6 +31,7 @@ SEARCH_TOOL = "agrag_search"
 OPEN_TOOL = "agrag_open"
 LIST_NEIGHBORS_TOOL = "agrag_list_neighbors"
 FIND_PATH_TOOL = "agrag_find_path"
+SEARCH_THEMES_TOOL = "agrag_search_themes"
 
 GET_STARTED_DESCRIPTION = (
     "Get the guide and active schema. You may search alongside it. Finish a partial "

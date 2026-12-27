@@ -6,7 +6,7 @@ sidebar_label: visible_groups
 # `agrag.evidence.entities.visible_groups` \{#agrag-evidence-entities-visible_groups}
 
 ```python
-visible_groups(store:GraphStore, entity_ids:Sequence[str], resolved:ResolvedScope, support_limit:int, *, schema:GraphSchema, allowed:frozenset[str] | None = None, bodies:bool = True, current_only:bool = False, timeout:float | None = None) -> dict[str, VisibleGroup]
+visible_groups(store:GraphStore, entity_ids:Sequence[str], resolved:ResolvedScope, support_limit:int, *, schema:GraphSchema, bodies:bool = True, current_only:bool = False, timeout:float | None = None) -> dict[str, VisibleGroup]
 ```
 
 Return the matched group of each id, with the members that are in scope.
@@ -24,7 +24,6 @@ shown, because its group would reveal what it was joined with.
 - **resolved** (<code>ResolvedScope</code>) – The document scope the passages must belong to.
 - **support_limit** (<code>int</code>) – The most passages listed for the group.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md)</code>) – The schema the entities belong to.
-- **allowed** (<code>frozenset\[str\] | None</code>) – The labels that may show, or None for every declared type.
 - **bodies** (<code>bool</code>) – Whether to load the text of the passages. No result holds it.
 - **current_only** (<code>bool</code>) – Whether a passage counts only when it has the current
   content of its document. See `entity_mentions_query`.

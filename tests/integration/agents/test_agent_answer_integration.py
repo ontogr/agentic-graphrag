@@ -310,6 +310,12 @@ class TestAgentAnswerIntegration:
             assert result["invalid_citations"] == [unfetched]
             assert [source.evidence_id for source in result["citations"]] == [parent]
             assert result["citations"][0].text == text[:30]
+            opened = [
+                message
+                for message in result["messages"]
+                if isinstance(message, ToolMessage) and message.name == "agrag_open"
+            ]
+            assert len(opened) == 1
             spans = exporter.get_finished_spans()
             tool_span_ids = {
                 context.span_id

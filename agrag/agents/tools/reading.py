@@ -38,6 +38,7 @@ from agrag.evidence.contract import (
     OPEN_TOOL,
     SEARCH_DESCRIPTION,
     SEARCH_THEMES,
+    SEARCH_THEMES_TOOL,
     SEARCH_TOOL,
     CursorArg,
     NeighborIdsArg,
@@ -115,7 +116,7 @@ def make_reading_tools(  # noqa: PLR0915
     async def agrag_get_started(cursor: CursorArg = None, callbacks: Any = None) -> str:
         """Return the guide and the schema of the active graph."""
         with tool_span_context(callbacks):
-            reply = await _refusal_or(reader.get_started(cursor))
+            reply = await _refusal_or(reader.get_started(cursor), run_state)
             if isinstance(reply, str):
                 return reply
             return reply.text
@@ -133,7 +134,8 @@ def make_reading_tools(  # noqa: PLR0915
         """Search the chosen kinds of record independently."""
         with tool_span_context(callbacks):
             reply = await _refusal_or(
-                reader.search(query, target=target, within=within, cursor=cursor)
+                reader.search(query, target=target, within=within, cursor=cursor),
+                run_state,
             )
             if isinstance(reply, str):
                 return reply
@@ -166,7 +168,9 @@ def make_reading_tools(  # noqa: PLR0915
     ) -> str:
         """Open records and original text by id."""
         with tool_span_context(callbacks):
-            reply = await _refusal_or(reader.open_ids(ids, scope=scope, cursor=cursor))
+            reply = await _refusal_or(
+                reader.open_ids(ids, scope=scope, cursor=cursor), run_state
+            )
             if isinstance(reply, str):
                 return reply
             _record_page(run_state, reply)
@@ -204,7 +208,8 @@ def make_reading_tools(  # noqa: PLR0915
         """List the stored links of known records."""
         with tool_span_context(callbacks):
             reply = await _refusal_or(
-                reader.list_neighbors(ids, kind=kind, relation=relation, cursor=cursor)
+                reader.list_neighbors(ids, kind=kind, relation=relation, cursor=cursor),
+                run_state,
             )
             if isinstance(reply, str):
                 return reply
@@ -222,7 +227,9 @@ def make_reading_tools(  # noqa: PLR0915
     ) -> str:
         """Find the shortest chains between two entities."""
         with tool_span_context(callbacks):
-            reply = await _refusal_or(reader.find_path(start, end, cursor=cursor))
+            reply = await _refusal_or(
+                reader.find_path(start, end, cursor=cursor), run_state
+            )
             if isinstance(reply, str):
                 return reply
             _record_page(run_state, reply)
@@ -230,7 +237,7 @@ def make_reading_tools(  # noqa: PLR0915
 
     agrag_find_path.handle_validation_error = validation_message
 
-    @tool("search_themes", description=SEARCH_THEMES)
+    @tool(SEARCH_THEMES_TOOL, description=SEARCH_THEMES)
     async def search_themes_tool(
         query: Query,
         limit: ThemeLimit = DEFAULT_THEME_LIMIT,
@@ -278,15 +285,18 @@ def make_reading_tools(  # noqa: PLR0915
     return tools, reader
 
 
-async def _refusal_or(operation: Awaitable[_ReplyT]) -> _ReplyT | str:
+async def _refusal_or(
+    operation: Awaitable[_ReplyT], run_state: RunState
+) -> _ReplyT | str:
     """Await a call of the reader, and return its refusal as the tool text.
 
-    A failed read of the graph is not a refusal. It raises, so the run fails the
-    steps that it had open.
+    A failed read of the graph is not a refusal. The run records it as a failed
+    retrieval, and the error raises, so the run fails the steps that it had open.
     """
     try:
         return await operation
     except GraphReadError:
+        run_state.retrieval_failed = True
         raise
     except ReadError as error:
         return str(error)

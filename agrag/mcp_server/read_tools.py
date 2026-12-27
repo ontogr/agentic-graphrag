@@ -44,6 +44,7 @@ from agrag.evidence.contract import (
     DEFAULT_SUPPORT_LIMIT,
     DEFAULT_THEME_LIMIT,
     SEARCH_THEMES,
+    SEARCH_THEMES_TOOL,
     Query,
     SupportLimit,
     ThemeLimit,
@@ -160,7 +161,7 @@ def register_evidence_read_tools(
     """
 
     @server.tool(
-        name="agrag_search_themes",
+        name=SEARCH_THEMES_TOOL,
         annotations=_READ_ONLY,
         description=SEARCH_THEMES,
     )

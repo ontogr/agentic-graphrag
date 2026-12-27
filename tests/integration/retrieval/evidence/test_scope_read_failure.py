@@ -24,7 +24,7 @@ from agrag.evidence import (
     search_evidence,
     search_themes,
 )
-from agrag.evidence.navigate import navigate_document_tree
+from agrag.evidence.navigate import read_neighbor_passage
 from agrag.graphdb.base import GraphStore
 from tests.integration.retrieval.evidence._corpus import (
     KEEP_TEXT,
@@ -127,7 +127,7 @@ async def _expand(store: GraphStore, key: str) -> Any:
 def _navigate(store: GraphStore, key: str) -> Awaitable[Any]:
     # A well-formed id, so only the scope read can fail the call.
     evidence_id = span_evidence_id(key, KEEP_TEXT, 0, 10)
-    return navigate_document_tree(
+    return read_neighbor_passage(
         store, evidence_id, NavigationRelation.NEXT, scope=frozenset({key})
     )
 

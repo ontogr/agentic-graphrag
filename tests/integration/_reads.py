@@ -15,7 +15,9 @@ from agrag.common.data_models.expansion import (
     Connection,
     ConnectionKind,
     Direction,
+    EntityRef,
     RecordKey,
+    RecordKind,
 )
 from agrag.embedding.base import Embedder
 from agrag.evidence import discover, expand_many
@@ -123,6 +125,22 @@ async def linked(
     if inventory.next_cursor is not None:
         raise AssertionError(f"{kind} has more pages than one read returns")
     return inventory.records
+
+
+async def linked_entities(
+    store: GraphStore,
+    entity_id: str,
+    *,
+    scope: Collection[str],
+) -> list[tuple[EntityRef, Connection]]:
+    """Return each entity that an asserted relation leads to, with its connection."""
+    links = await linked(
+        store,
+        RecordKey(kind=RecordKind.ENTITY, id=entity_id),
+        scope=scope,
+        kind=ConnectionKind.ASSERTION,
+    )
+    return [(link.target, link) for link in links if isinstance(link.target, EntityRef)]
 
 
 def names(entities: Sequence[DiscoveredEntity]) -> list[str]:

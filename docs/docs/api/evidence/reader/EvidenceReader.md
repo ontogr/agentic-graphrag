@@ -26,7 +26,8 @@ creates one reader for each session or run.
 **Parameters:**
 
 - **store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – The graph store to read.
-- **embedder** (<code>[Embedder](../../embedding/base/Embedder.md)</code>) – Embeds questions and relation texts. It should cache them.
+- **embedder** (<code>[Embedder](../../embedding/base/Embedder.md)</code>) – Embeds questions and relation texts. A plain embedder is
+  wrapped in a `CachedEmbedder`.
 - **document_scope** (<code>frozenset\[str\]</code>) – Keys of the documents that the caller may read.
 - **timeout_seconds** (<code>float</code>) – The timeout of each read of the graph.
 - **reply_bytes** (<code>int</code>) – The bytes of one reply, status lines included.

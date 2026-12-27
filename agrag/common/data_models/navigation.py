@@ -44,18 +44,6 @@ class NavigationStatus(StrEnum):
     FAILED = "failed"
 
 
-class TruncationReason(StrEnum):
-    """The bound that cut a navigation result.
-
-    Attributes:
-        LIMIT: More items existed than the item limit allowed.
-        CHARS: The text budget ran out, so later items were dropped.
-    """
-
-    LIMIT = "limit"
-    CHARS = "chars"
-
-
 class NavigationItem(BaseModel):
     """One passage returned by a navigation call.
 
@@ -82,17 +70,13 @@ class NavigationResult(BaseModel):
 
     Attributes:
         status: The overall outcome.
-        items: The passages, in the order of the relation.
-        truncated: True when a bound cut the items or the text.
-        truncated_by: The bounds that cut the result, when ``truncated``.
+        item: The neighboring passage, or None when there is none.
         version_status: Whether the starting passage comes from the latest ingest.
             None when no passage was resolved.
         detail: A short message for a malformed or failed id. None otherwise.
     """
 
     status: NavigationStatus
-    items: list[NavigationItem] = Field(default_factory=list)
-    truncated: bool = False
-    truncated_by: list[TruncationReason] = Field(default_factory=list)
+    item: NavigationItem | None = None
     version_status: VersionStatus | None = None
     detail: str | None = None

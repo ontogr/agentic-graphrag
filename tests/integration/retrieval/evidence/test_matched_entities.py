@@ -48,7 +48,7 @@ from agrag.ingestion.settings import ExtractionSettings
 from agrag.loaders.common import text_sections
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
-from tests.integration._reads import linked, matched_entities
+from tests.integration._reads import linked, linked_entities, matched_entities
 from tests.integration.retrieval.evidence._corpus import sha256_of
 from tests.integration.retrieval.evidence._join import join_equal_names
 
@@ -556,28 +556,24 @@ class TestMatchedLinks:
             {"id": matched_env.aspirin_id},
         )
 
-        links = await linked(
+        links = await linked_entities(
             matched_env.store,
-            RecordKey(kind=RecordKind.ENTITY, id=matched_env.aspirin_id),
+            matched_env.aspirin_id,
             scope=frozenset({matched_env.aspirin_note}),
-            kind=ConnectionKind.ASSERTION,
         )
 
-        assert {link.target.name for link in links} == {"Headache"}
+        assert {target.name for target, _ in links} == {"Headache"}
 
     async def test_relations_of_every_member_are_shown_from_one_member(
         self, matched_env: MatchedEnv
     ) -> None:
         """Fever, a relation of ASA alone, is reached from Aspirin."""
-        links = await linked(
-            matched_env.store,
-            RecordKey(kind=RecordKind.ENTITY, id=matched_env.aspirin_id),
-            scope=matched_env.scope,
-            kind=ConnectionKind.ASSERTION,
+        links = await linked_entities(
+            matched_env.store, matched_env.aspirin_id, scope=matched_env.scope
         )
 
-        assert {link.target.name for link in links} == {"Headache", "Fever"}
-        assert matched_env.fever_id in {link.target.id for link in links}
+        assert {target.name for target, _ in links} == {"Headache", "Fever"}
+        assert matched_env.fever_id in {target.id for target, _ in links}
 
     async def test_relation_held_by_both_members_is_one_link_with_both_passages(
         self, matched_env: MatchedEnv
@@ -600,16 +596,13 @@ class TestMatchedLinks:
         self, matched_env: MatchedEnv
     ) -> None:
         """Headache reaches the drug group as one node, not as two members."""
-        links = await linked(
-            matched_env.store,
-            RecordKey(kind=RecordKind.ENTITY, id=matched_env.headache_id),
-            scope=matched_env.scope,
-            kind=ConnectionKind.ASSERTION,
+        links = await linked_entities(
+            matched_env.store, matched_env.headache_id, scope=matched_env.scope
         )
 
-        assert {link.target.id for link in links} == {matched_env.asa_id}
-        assert {link.target.name for link in links} == {"ASA"}
-        assert {tuple(link.target.other_names) for link in links} == {("Aspirin",)}
+        assert {target.id for target, _ in links} == {matched_env.asa_id}
+        assert {target.name for target, _ in links} == {"ASA"}
+        assert {tuple(target.other_names) for target, _ in links} == {("Aspirin",)}
 
     async def test_relation_between_members_is_left_out(
         self, matched_env: MatchedEnv
@@ -627,28 +620,24 @@ class TestMatchedLinks:
             ]
         )
 
-        links = await linked(
-            matched_env.store,
-            RecordKey(kind=RecordKind.ENTITY, id=matched_env.aspirin_id),
-            scope=matched_env.scope,
-            kind=ConnectionKind.ASSERTION,
+        links = await linked_entities(
+            matched_env.store, matched_env.aspirin_id, scope=matched_env.scope
         )
 
-        assert {link.target.name for link in links} == {"Headache", "Fever"}
+        assert {target.name for target, _ in links} == {"Headache", "Fever"}
 
     async def test_out_of_scope_member_adds_no_name_and_no_link(
         self, matched_env: MatchedEnv
     ) -> None:
         """With only Aspirin's note in scope, ASA and its relations are absent."""
-        [link] = await linked(
+        [(target, link)] = await linked_entities(
             matched_env.store,
-            RecordKey(kind=RecordKind.ENTITY, id=matched_env.aspirin_id),
+            matched_env.aspirin_id,
             scope=frozenset({matched_env.aspirin_note}),
-            kind=ConnectionKind.ASSERTION,
         )
 
-        assert link.target.name == "Headache"
-        assert link.target.other_names == []
+        assert target.name == "Headache"
+        assert target.other_names == []
         assert {source.document_key for source in link.sources} == {
             matched_env.aspirin_note
         }
@@ -676,13 +665,10 @@ class TestMatchedLinks:
         )
 
         async def targets(entity_id: str) -> list[str]:
-            links = await linked(
-                matched_env.store,
-                RecordKey(kind=RecordKind.ENTITY, id=entity_id),
-                scope=matched_env.scope,
-                kind=ConnectionKind.ASSERTION,
+            links = await linked_entities(
+                matched_env.store, entity_id, scope=matched_env.scope
             )
-            return [link.target.name for link in links]
+            return [target.name for target, _ in links]
 
         assert await targets(matched_env.aspirin_id) == ["Headache"]
         assert sorted(await targets(matched_env.asa_id)) == ["Fever", "Headache"]

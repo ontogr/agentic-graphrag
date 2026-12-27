@@ -1,6 +1,8 @@
 """Tests for extracting evidence citations from answer text."""
 
-from agrag.evidence.citation import parse_citations
+import pytest
+
+from agrag.evidence.citation import parse_citations, resolve_citation_handles
 
 
 class TestParseCitations:
@@ -34,4 +36,31 @@ class TestParseCitations:
         parsed = parse_citations("[1](https://example.test) and [guide](./guide.md)")
 
         assert parsed.ids == ()
+        assert parsed.malformed_tokens == ()
+
+    @pytest.mark.parametrize(
+        "text", ["[S1bcdf P2bcdf]", "[S1bcdf and P2bcdf]", "[source S1bcdf]"]
+    )
+    def test_unresolved_full_handles_in_brackets_are_reported(self, text: str) -> None:
+        """A full handle in brackets is a citation even among other words."""
+        parsed = parse_citations(text)
+
+        assert parsed.ids == ()
+        assert parsed.malformed_tokens == (text,)
+
+    def test_resolved_handles_in_brackets_parse_as_evidence_ids(self) -> None:
+        """Resolved handles in brackets parse, and a short id in prose does not."""
+        source = "ev1:s:12345678-1234-1234-1234-123456789abc:0123456789abcdef:1-2"
+        passage = (
+            "ev1:c:12345678-1234-1234-1234-123456789abc:0123456789abcdef:"
+            "abcdefab-cdef-abcd-efab-cdefabcdefab"
+        )
+        handles = {"S1bcdf": source, "P2bcdf": passage}
+        answer = resolve_citation_handles(
+            "[S1bcdf and P2bcdf] [source S1bcdf] [see C4 of it]", handles.get
+        )
+
+        parsed = parse_citations(answer)
+
+        assert parsed.ids == (source, passage)
         assert parsed.malformed_tokens == ()

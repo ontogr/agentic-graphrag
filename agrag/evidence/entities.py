@@ -118,7 +118,6 @@ async def _load_visible(
     support_limit: int,
     *,
     schema: GraphSchema,
-    allowed: frozenset[str] | None = None,
     bodies: bool = True,
     current_only: bool = False,
     timeout: float | None = None,
@@ -127,8 +126,7 @@ async def _load_visible(
 
     An entity with no passage in scope is left out. An entity whose leaf label
     has no declared type or retained ancestor is hidden entirely, so none of
-    its rows contribute support. With ``allowed``, an entity that shows as any
-    other type is hidden too.
+    its rows contribute support.
     """
     ids = sorted(set(entity_ids))
     if not ids:
@@ -153,7 +151,7 @@ async def _load_visible(
             if not merge_key:
                 continue
             label = schema.visible_type(leaf_label_of_merge_key(str(merge_key)))
-            if label is None or (allowed is not None and label not in allowed):
+            if label is None:
                 continue
             entry = _VisibleEntity(
                 name=str(entity.get("name", "")),
@@ -211,7 +209,6 @@ async def visible_groups(
     support_limit: int,
     *,
     schema: GraphSchema,
-    allowed: frozenset[str] | None = None,
     bodies: bool = True,
     current_only: bool = False,
     timeout: float | None = None,
@@ -230,7 +227,6 @@ async def visible_groups(
         resolved: The document scope the passages must belong to.
         support_limit: The most passages listed for the group.
         schema: The schema the entities belong to.
-        allowed: The labels that may show, or None for every declared type.
         bodies: Whether to load the text of the passages. No result holds it.
         current_only: Whether a passage counts only when it has the current
             content of its document. See ``entity_mentions_query``.
@@ -254,7 +250,6 @@ async def visible_groups(
         resolved,
         support_limit,
         schema=schema,
-        allowed=allowed,
         bodies=bodies,
         current_only=current_only,
         timeout=timeout,

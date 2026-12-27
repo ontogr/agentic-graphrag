@@ -26,8 +26,13 @@ from agrag.graphdb.base import GraphStore
 _LOGGER = logging.getLogger(__name__)
 _BRACKET = re.compile(r"\[([^\[\]\n]*)(\]|(?=\[|\n|$))")
 _CITATION_LIKE = re.compile(
-    r"ev\w*:|(?:^|[,;])\s*(?-i:[ERCSPD]\d+[a-z]*)\s*(?=[,;]|$)|^\d+$", re.I
+    r"ev\w*:"
+    r"|(?-i:\b[ERCSPD]\d+[a-z]{4}\b)"
+    r"|(?:^|[,;])\s*(?-i:[ERCSPD]\d+[a-z]*)\s*(?=[,;]|$)"
+    r"|^\d+$",
+    re.I,
 )
+_CITATION_WORD_LIKE = re.compile(r"ev\w*:\S*|[ERCSPD]\d+[a-z]*|\d+", re.I)
 _CITATION_TOKEN = re.compile(r"[^,;\s]+")
 
 
@@ -79,12 +84,12 @@ def parse_citations(text: str) -> ParsedCitations:
         if text.startswith("(", match.end()):
             continue
         invalid = close != "]"
-        for raw_token in re.split(r"[,;]", body):
-            token = raw_token.strip()
+        for token in re.split(r"[,;\s]+", body):
             try:
                 decode_evidence_id(token)
             except MalformedEvidenceIdError:
-                invalid = True
+                if _CITATION_WORD_LIKE.fullmatch(token):
+                    invalid = True
             else:
                 ids.append(token)
         if invalid:

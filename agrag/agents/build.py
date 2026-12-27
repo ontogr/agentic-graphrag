@@ -301,14 +301,13 @@ class _TaskAgent:
                     payload=_repair_request(invalid),
                 )
             try:
+                repair_input = [
+                    *messages,
+                    {"role": "assistant", "content": answer},
+                    {"role": "user", "content": _repair_request(invalid)},
+                ]
                 repair = await agent.ainvoke(
-                    {
-                        "messages": [
-                            *messages,
-                            {"role": "assistant", "content": answer},
-                            {"role": "user", "content": _repair_request(invalid)},
-                        ]
-                    },
+                    {"messages": repair_input},
                     config={
                         "recursion_limit": self._settings.recursion_limit,
                         "callbacks": run_callbacks(self._tracer),
@@ -317,7 +316,10 @@ class _TaskAgent:
             except GraphRecursionError:
                 run_state.budget_exhausted = True
             else:
-                messages_out = repair.get("messages", messages_out)
+                messages_out = [
+                    *messages_out,
+                    *repair.get("messages", [])[len(repair_input) :],
+                ]
                 repaired = repair.get("structured_response")
                 if repaired is None:
                     structured = None

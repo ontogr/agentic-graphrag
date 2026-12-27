@@ -56,10 +56,6 @@ from agrag.vectordb.base import VectorStore
 
 _LOGGER = logging.getLogger(__name__)
 _SERVER_NAME = "agrag-evidence"
-# The search of the retrieval profile compares four texts of each relation in scope.
-# The cache holds the texts of 5,000 relations. Larger graphs embed again what fell
-# out, so their relation vectors would belong in the graph.
-_CACHED_RELATION_TEXTS = 20000
 
 
 @dataclass
@@ -226,7 +222,7 @@ def build_server(  # noqa: PLR0915
     else:
         retrieval = retrieval_settings or RetrievalSettings()
     sessions = sessions or SessionRegistry(store, settings)
-    retrieval_embedder = CachedEmbedder(embedder, maxsize=_CACHED_RELATION_TEXTS)
+    cached_embedder = CachedEmbedder(embedder)
     if settings.profile == "retrieval":
         retrieval_server = MCPServer(
             name=_SERVER_NAME,
@@ -237,14 +233,13 @@ def build_server(  # noqa: PLR0915
         register_retrieval_tools(
             retrieval_server,
             store,
-            retrieval_embedder,
+            cached_embedder,
             sessions,
             vector_store=vector_store,
             reranker=reranker,
             retrieval_settings=retrieval,
         )
         return retrieval_server
-    cached_embedder = CachedEmbedder(embedder)
     jobs = jobs or JobManager(store)
     graph_slot = graph_slot or GraphSlot(
         store, cached_embedder, vector_store, extractor
@@ -301,7 +296,7 @@ def build_server(  # noqa: PLR0915
     register_retrieval_tools(
         server,
         store,
-        retrieval_embedder,
+        cached_embedder,
         sessions,
         vector_store=vector_store,
         reranker=reranker,

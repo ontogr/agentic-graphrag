@@ -20,7 +20,6 @@ from agrag.common.data_models.navigation import (
     NavigationRelation,
     NavigationResult,
     NavigationStatus,
-    TruncationReason,
 )
 from agrag.cypher.evidence import (
     evidence_chunk_at_offset_query,
@@ -36,11 +35,6 @@ from agrag.evidence._shared import (
     source_range,
     stored_chunk,
 )
-from agrag.evidence.contract import (
-    DEFAULT_NAV_LIMIT,
-    DEFAULT_NAV_MAX_CHARS,
-    MAX_NAV_MAX_CHARS,
-)
 from agrag.evidence.ids import (
     MalformedEvidenceIdError,
     decode_evidence_id,
@@ -51,20 +45,17 @@ from agrag.graphdb.base import GraphStore
 
 _LOGGER = logging.getLogger(__name__)
 _STORE_ERROR_MESSAGE = "navigation store error"
-_MAX_NAV_LIMIT = 50
 
 
-async def navigate_document_tree(  # noqa: PLR0911
+async def read_neighbor_passage(  # noqa: PLR0911
     store: GraphStore,
     evidence_id: str,
     relation: NavigationRelation,
     *,
     scope: frozenset[str],
-    limit: int = DEFAULT_NAV_LIMIT,
-    max_chars: int | None = DEFAULT_NAV_MAX_CHARS,
     timeout: float | None = None,
 ) -> NavigationResult:
-    """Return the passages before or after one evidence id in reading order.
+    """Return the passage before or after one evidence id in reading order.
 
     A span id starts from the chunk of its version that covers the first
     character of the span. A chunk id starts from that chunk. Neighbors are read
@@ -72,9 +63,7 @@ async def navigate_document_tree(  # noqa: PLR0911
     An id that names no evidence in scope, and a missing id, both give
     ``unavailable``.
 
-    Every item holds its whole passage. Items that do not fit in ``max_chars`` in
-    total, and items beyond ``limit``, are dropped. Either bound sets
-    ``truncated`` and the reason. The first item is always returned.
+    The item holds the whole passage.
 
     Args:
         store: The graph store to read.
@@ -82,24 +71,12 @@ async def navigate_document_tree(  # noqa: PLR0911
         relation: ``previous`` or ``next``.
         scope: Keys of the documents the caller may read. An empty scope makes
             every id unavailable.
-        limit: The most items to return. Must be between 1 and 50.
-        max_chars: The most characters of item text to return, between 1 and 20000.
-            None returns every item whole.
         timeout: Server-side transaction timeout in seconds for each store read.
             None uses the server's default.
 
     Returns:
-        The items, the status and the truncation information.
-
-    Raises:
-        ValueError: ``limit`` or ``max_chars`` is outside its range.
+        The neighbor, the status and the version of the starting passage.
     """
-    if not 1 <= limit <= _MAX_NAV_LIMIT:
-        raise ValueError(f"limit must be between 1 and {_MAX_NAV_LIMIT}, got {limit}")
-    if max_chars is not None and not 1 <= max_chars <= MAX_NAV_MAX_CHARS:
-        raise ValueError(
-            f"max_chars must be between 1 and {MAX_NAV_MAX_CHARS}, got {max_chars}"
-        )
     try:
         reference = decode_evidence_id(evidence_id)
     except MalformedEvidenceIdError as exc:
@@ -140,26 +117,15 @@ async def navigate_document_tree(  # noqa: PLR0911
     if anchor is None:
         return _unavailable()
 
-    neighbors = await _neighbors(store, relation, anchor, limit, timeout=timeout)
+    neighbors = await _neighbors(store, relation, anchor, timeout=timeout)
     if neighbors is None:
         return NavigationResult(
             status=NavigationStatus.FAILED, detail=_STORE_ERROR_MESSAGE
         )
-    overflow = len(neighbors) > limit
-    items = [_navigation_item(stored) for stored in neighbors[:limit]]
-    selected, dropped = (
-        (items, False) if max_chars is None else _within_budget(items, max_chars)
-    )
-    truncated_by: list[TruncationReason] = []
-    if overflow:
-        truncated_by.append(TruncationReason.LIMIT)
-    if dropped:
-        truncated_by.append(TruncationReason.CHARS)
+    item = _navigation_item(neighbors[0]) if neighbors else None
     return NavigationResult(
-        status=NavigationStatus.OK if selected else NavigationStatus.NO_MATCH,
-        items=selected,
-        truncated=bool(truncated_by),
-        truncated_by=truncated_by,
+        status=NavigationStatus.OK if item else NavigationStatus.NO_MATCH,
+        item=item,
         version_status=version_status_of(anchor),
     )
 
@@ -241,18 +207,17 @@ async def _neighbors(
     store: GraphStore,
     relation: NavigationRelation,
     anchor: StoredChunk,
-    limit: int,
     *,
     timeout: float | None = None,
 ) -> list[StoredChunk] | None:
-    """Return the passage before or after the anchor, one more than limit at most.
+    """Return the passage before or after the anchor, at most one.
 
     A query that fails gives None.
     """
     rows = await _read_rows(
         store,
         navigation_chunks_query(relation),
-        _neighbor_parameters(anchor, limit),
+        _neighbor_parameters(anchor),
         anchor.chunk.document_node_id,
         timeout=timeout,
     )
@@ -261,13 +226,13 @@ async def _neighbors(
     return [stored_chunk(row) for row in rows]
 
 
-def _neighbor_parameters(anchor: StoredChunk, limit: int) -> dict[str, Any]:
+def _neighbor_parameters(anchor: StoredChunk) -> dict[str, Any]:
     """Return the parameters of the chunk neighbor query."""
     return {
         "chunk_id": str(anchor.chunk.id),
         "document_node_id": str(anchor.chunk.document_node_id),
         "version_id": anchor.version_id,
-        "fetch": limit + 1,
+        "fetch": 1,
     }
 
 
@@ -282,21 +247,3 @@ def _navigation_item(stored: StoredChunk) -> NavigationItem:
         text=chunk.text,
         location=chunk_location(chunk),
     )
-
-
-def _within_budget(
-    items: list[NavigationItem], max_chars: int
-) -> tuple[list[NavigationItem], bool]:
-    """Return the whole items that fit in the budget, and whether any was dropped.
-
-    The first item is always kept. An item is never cut: the first later item that
-    does not fit is dropped with the items after it.
-    """
-    selected: list[NavigationItem] = []
-    remaining = max_chars
-    for item in items:
-        if selected and len(item.text) > remaining:
-            return selected, True
-        selected.append(item)
-        remaining -= len(item.text)
-    return selected, False

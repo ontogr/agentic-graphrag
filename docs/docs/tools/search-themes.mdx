@@ -10,7 +10,7 @@ Search themes finds the themes that match a query. A theme is a community of rel
 | | |
 |---|---|
 | Python function | `search_themes` |
-| Built-in agent tool | `search_themes` |
+| Built-in agent tool | `agrag_search_themes` |
 | MCP tool | `agrag_search_themes` |
 | Required inputs | `query`. Python also needs `store`, `embedder`, and `scope`. |
 | Optional inputs | `limit` (default 5) and `support_limit` (default 3). Python also takes `vector_store`, `settings`, and `timeout`. |
@@ -63,7 +63,7 @@ Import `search_themes` from `agrag.evidence`, and call it as in the example abov
 
 ### In the built-in agent
 
-The agent calls `search_themes` on its own for a broad question. You do not call it. You set the documents the agent can read with the `scope` argument of `build_agent`. A theme search that does not end in `ok`, `no_match`, or `empty_scope`, or that is truncated, marks the run as `partial_retrieval`.
+The agent calls `agrag_search_themes` on its own for a broad question. You do not call it. You set the documents the agent can read with the `scope` argument of `build_agent`. A theme search that does not end in `ok`, `no_match`, or `empty_scope`, or that is truncated, marks the run as `partial_retrieval`.
 
 ### On the MCP server
 
