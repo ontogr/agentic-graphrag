@@ -170,12 +170,14 @@ async def search_records(
         raise ValueError("give either a query or a cursor")
     if rows <= 0:
         raise ValueError(f"rows must be positive, got {rows}")
+    chosen = set(routes)
+    if not chosen:
+        raise ValueError("routes must name at least one kind of record")
     if cursor is not None:
         starts = [view.resume("search", cursor)]
     else:
         query = cast(str, query)
         document = _document(view, within) if within else None
-        chosen = set(routes)
         starts = [
             Continuation("search", (_Request(route, query, document),), 0, 0, "")
             for route in DiscoveryRoute

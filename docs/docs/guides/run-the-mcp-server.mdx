@@ -151,7 +151,7 @@ Ids from a reply work in later calls of the same session until the graph changes
 
 The project and agent IDs both default to `default`. Set `MCP_PROJECT_ID` to select a different project and `MCP_AGENT_ID` to choose the author recorded on writes. Set `MCP_READ_ONLY=true` to refuse writes. The server continues to list the tools in read-only mode.
 
-The built-in agent uses unprefixed names for its task and decision tools. The [tools reference](../reference/tools.mdx#tool-names) lists the names for each client. The MCP read tools are `agrag_get_task`, `agrag_list_events`, `agrag_fetch_event`, `agrag_list_steps`, `agrag_search_decisions`, `agrag_list_conflicts`, `agrag_get_decision`, `agrag_list_support_history`, `agrag_list_decisions`, and `agrag_list_decisions_for_review`.
+The built-in agent uses unprefixed names for its task and decision tools. The [tools reference](../reference/tools.mdx#tool-names) lists the names for each client. The MCP task and decision read tools are `agrag_get_task`, `agrag_list_events`, `agrag_fetch_event`, `agrag_list_steps`, `agrag_search_decisions`, `agrag_list_conflicts`, `agrag_get_decision`, `agrag_list_support_history`, `agrag_list_decisions`, and `agrag_list_decisions_for_review`.
 
 Write tools are enabled by default. They include `agrag_create_task`, `agrag_record_event`, `agrag_set_step`, `agrag_record_decision`, `agrag_supersede_decision`, `agrag_reaffirm_decision`, and `agrag_continue_decision_review`. The request-based writes take a `request_id` of 1 to 64 characters. Retrying a completed write with the same request id returns its saved result. A `agrag_record_event` payload takes up to 1,000,000 characters.
 
@@ -187,7 +187,7 @@ Clients that support the MCP Skills extension (`io.modelcontextprotocol/skills`)
 agrag-mcp install-skills --project-dir /path/to/your/project
 ```
 
-The command writes each guide to `.claude/skills/` and `.agents/skills/`. It keeps a file you have edited and reports it in the output. Add `--force` to replace edited files.
+The command writes each guide to `.claude/skills/` and `.agents/skills/`. It keeps a file you have edited and reports it in the output. Add `--force` to replace edited files. It also removes unedited files of guides from an earlier release that no longer ship, and keeps the edited ones.
 
 `MCP_MAX_RESPONSE_CHARS` also caps a guide. When a guide is too large, the tool returns an error that names smaller reference files. When the guide has no smaller reference, the error points to its resource if the server serves that resource.
 
@@ -199,7 +199,6 @@ The server caps what it returns. A result states when it left items out.
 | --- | --- | --- |
 | `MCP_GRAPH_STORE` | `relate` | The graph backend to use. Choose `neo4j`, `falkordb`, or `relate`. |
 | `MCP_MAX_HITS` | `10` | Hits per search. |
-| `MCP_MAX_FETCH_IDS` | `20` | Ids in one fetch or citation check, from 1 to 20. |
 | `MCP_MAX_REPLY_BYTES` | `20000` | Size limit of one reply from the read tools, at least 4000. The status lines of the reply count toward it. |
 | `MCP_MAX_RESPONSE_CHARS` | `1000000` | Size limit of one result. The [Configuration reference](../reference/configuration.mdx#mcp-server) says how each tool counts it. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | Seconds one tool operation may run. |
@@ -262,5 +261,5 @@ A result for content that changed since you listed it is stale. The same result 
 
 - How-to: [Find and cite evidence](./find-and-cite-evidence.mdx) calls the same operations from Python.
 - Use [Decision traces](./decision-traces.mdx) to record supported decisions and review them when source documents change.
-- [Retrieval](../concepts/retrieval.mdx) compares the search strategies, and [Evidence ids and citations](../concepts/evidence-and-citations.mdx) describes the fetch and citation check that a client runs.
+- [Retrieval](../concepts/retrieval.mdx) compares the search strategies, and [Evidence ids and citations](../concepts/evidence-and-citations.mdx) describes the ids that the read tools return.
 - Reference: [Tools](../reference/tools.mdx) for tool parameters, [Configuration](../reference/configuration.mdx#mcp-server) for server settings.

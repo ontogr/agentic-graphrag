@@ -21,9 +21,6 @@ class TestWeaviateSettings:
             settings=WeaviateSettings(collection_prefix="graph_A", _env_file=None)
         )
         assert store.collection_name(VectorKind.CHUNK) == "Graph_A_chunks"
-        assert store.collection_name(VectorKind.RESOLVED_ENTITY) == (
-            "Graph_A_resolved_entities"
-        )
 
     @pytest.mark.parametrize("require_tls", [False, True])
     def test_rejects_remote_plaintext_credentials(self, require_tls: bool) -> None:

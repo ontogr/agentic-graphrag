@@ -8,6 +8,7 @@ functions and from the authored text, never from the server code.
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from typing import Any
@@ -24,8 +25,10 @@ from agrag.mcp_server.settings import McpServerSettings
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     KEEP_TEXT,
+    VIBER_TEXT,
     BagOfWordsEmbedder,
     locate,
+    make_document,
     span_evidence_id,
 )
 from tests.integration.retrieval.evidence.conftest import EvidenceEnv
@@ -188,6 +191,49 @@ class TestToolListing:
         assert evidence_env.harbor in keys
         assert evidence_env.viber not in keys
         assert status["document_key"] == evidence_env.keep
+
+
+class TestOpenReplies:
+    """Open gives original text for scoped ids and refuses the rest alike."""
+
+    async def test_out_of_scope_and_missing_ids_are_refused_alike(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """Return the gold text, and refuse an out-of-scope id as a missing one."""
+        env = evidence_env
+        viber_id = span_evidence_id(env.viber, VIBER_TEXT, 0, 40)
+        missing_id = span_evidence_id(env.key("missing"), KEEP_TEXT, 0, 40)
+        async with Client(_server(env.store, env)) as client:
+            result = await client.call_tool(
+                "agrag_open", {"ids": [_gold_span_id(env), viber_id, missing_id]}
+            )
+
+        assert result.is_error is False
+        assert GOLD_SENTENCE in _text(result)
+        assert _text(result).count("Not opened.") == 2
+
+    async def test_document_reply_shows_the_stored_title_and_address(
+        self, evidence_env: EvidenceEnv
+    ) -> None:
+        """A document opened by its D id shows the title and address stored for it."""
+        env = evidence_env
+        document = make_document(env.keep, f"{KEEP_TEXT}\nSource edition.").model_copy(
+            update={"uri": "https://example.org/privacy", "title": "Privacy notice"}
+        )
+        await env.graph.add(documents=[document])
+        async with Client(_server(env.store, env)) as client:
+            found = await client.call_tool(
+                "agrag_search", {"query": "Source edition", "target": "passages"}
+            )
+            handle = re.search(
+                r'\[(D\w+)\], characters \d+ to \d+\. Original text: "Source edition',
+                _text(found),
+            )
+            assert handle is not None
+            opened = await client.call_tool("agrag_open", {"ids": [handle[1]]})
+
+        assert "Privacy notice" in _text(opened)
+        assert "Address: https://example.org/privacy" in _text(opened)
 
 
 class TestStoreFailures:

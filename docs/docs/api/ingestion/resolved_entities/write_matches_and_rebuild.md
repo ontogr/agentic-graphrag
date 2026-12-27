@@ -6,7 +6,7 @@ sidebar_label: write_matches_and_rebuild
 # `agrag.ingestion.resolved_entities.write_matches_and_rebuild` \{#agrag-ingestion-resolved_entities-write_matches_and_rebuild}
 
 ```python
-write_matches_and_rebuild(decisions:list[MatchDecision], *, graph_store:GraphStore, schema:GraphSchema, members:list[Entity], vector_sync:VectorSync | None = None, model_blocks:Sequence[tuple[UUID, UUID]] = (), pending_check:Callable[[GraphStoreTransaction], Awaitable[None]] | None = None, all_or_nothing:bool = False, on_written:Callable[[GraphStoreTransaction], Awaitable[None]] | None = None) -> RebuildResult
+write_matches_and_rebuild(decisions:list[MatchDecision], *, graph_store:GraphStore, schema:GraphSchema, members:list[Entity], model_blocks:Sequence[tuple[UUID, UUID]] = (), pending_check:Callable[[GraphStoreTransaction], Awaitable[None]] | None = None, all_or_nothing:bool = False, on_written:Callable[[GraphStoreTransaction], Awaitable[None]] | None = None) -> RebuildResult
 ```
 
 Persist admitted matches and rebuild each component they change.
@@ -27,7 +27,6 @@ a refused decision leaves the store unchanged.
 - **graph_store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – Where matches and resolved entities are written.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md)</code>) – The schema the members belong to.
 - **members** (<code>list\[[Entity](../../common/data_models/entity/Entity-ref.md)\]</code>) – The component members the resolved node is computed from.
-- **vector_sync** (<code>[VectorSync](../vector_sync/VectorSync.md) | None</code>) – Removes stale resolved-entity vectors when set.
 - **model_blocks** (<code>Sequence\[tuple\[UUID, UUID\]\]</code>) – Fresh no-match pairs to record as model blocks before
   the admission check runs.
 - **pending_check** (<code>Callable\[\[[GraphStoreTransaction](../../graphdb/base/GraphStoreTransaction.md)\], Awaitable[None]\] | None</code>) – Runs in that transaction under the match write lock,
@@ -39,8 +38,8 @@ a refused decision leaves the store unchanged.
 
 **Returns:**
 
-- <code>[RebuildResult](RebuildResult.md)</code> – The rebuilt resolved entities, the derived ids replaced, and the
-- <code>[RebuildResult](RebuildResult.md)</code> – decisions the admission check refused.
+- <code>[RebuildResult](RebuildResult.md)</code> – The rebuilt resolved entities and the decisions the admission check
+- <code>[RebuildResult](RebuildResult.md)</code> – refused.
 
 **Raises:**
 

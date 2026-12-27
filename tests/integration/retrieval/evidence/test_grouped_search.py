@@ -80,3 +80,5 @@ class TestGroupedSearch:
         assert "Ira Moss" in whole[1].text
         with pytest.raises(ValueError, match="not a document"):
             await _search(view, "Ren Hale", within=ren)
+        with pytest.raises(ValueError, match="at least one kind"):
+            await _search(view, "Ren Hale", routes=[])

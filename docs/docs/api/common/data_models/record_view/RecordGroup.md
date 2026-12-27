@@ -12,8 +12,11 @@ The rows of one kind of record that a search found.
 **Attributes:**
 
 - [**route**](#agrag-common-data_models-record_view-RecordGroup-route) (<code>[DiscoveryRoute](../discovery/DiscoveryRoute.md)</code>) – The kind of record.
-- [**searched**](#agrag-common-data_models-record_view-RecordGroup-searched) (<code>bool</code>) – Whether the search for this kind ran. When it is False, no rows say
-  nothing about the graph, and the text gives the reason.
+- [**searched**](#agrag-common-data_models-record_view-RecordGroup-searched) (<code>bool</code>) – Whether the search for this kind ran. When it is False, an empty
+  group says nothing about the graph, and the text gives the reason.
+- [**total**](#agrag-common-data_models-record_view-RecordGroup-total) (<code>int</code>) – For entities, relationships and claims, all that were ranked. For
+  passages, the rows that this page of the passage search returned, because
+  the search does not count all matches.
 
 ## `coverage` \{#agrag-common-data_models-record_view-RecordGroup-coverage}
 

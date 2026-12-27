@@ -9,14 +9,12 @@ tests prove that:
 
 - raw entities survive resolution, each linked by ``RESOLVED_AS`` to one
   resolved entity that carries the merged properties;
-- the resolved embedding is refreshed when a cluster grows, and the node of
-  the replaced cluster is removed;
+- the node of the replaced cluster is removed when a cluster grows;
 - a search by any alias returns the resolved entity, never its raw members,
   and a similar but different organization stays separate;
 - ``consolidate()`` dry-run writes nothing, and ``consolidate(apply=True)``
   lets the server model answer the questions that are still open;
 - user-chosen ``PropertyRules`` give the documented merge results;
-- a failed embedding write leaves the cluster hidden from search until a retry.
 
 Every label and document key carries a per-run suffix, and the
 fixture removes only what this run created. Each test also writes a JSON
@@ -116,27 +114,13 @@ class _ConceptEmbedder(Embedder):
     """
 
     model = "concept"
-    fail_containing: str | None = None
-
-    def __init__(self) -> None:
-        self.embedded_texts: list[str] = []
 
     async def dimensions(self) -> int:
         """Return 4, the size of the shared instance's vector indexes."""
         return FAKE_EMBEDDING_DIMENSIONS
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """Return the vector for each text's leading name.
-
-        Raises:
-            RuntimeError: A text contains ``fail_containing``, which a test sets
-                to make one resolved entity's embedding write fail.
-        """
-        if self.fail_containing is not None and any(
-            self.fail_containing in text for text in texts
-        ):
-            raise RuntimeError("embedding service unavailable")
-        self.embedded_texts.extend(texts)
+        """Return the vector for each text's leading name."""
         return [
             list(_VECTOR_BY_NAME.get(text.split(":", 1)[0].strip(), _UNKNOWN_VECTOR))
             for text in texts
@@ -244,7 +228,6 @@ async def _clusters(w: _World, label: str) -> dict[frozenset[str], dict[str, Any
         "MATCH (r:ResolvedEntity) WHERE r.label = $label "
         "OPTIONAL MATCH (e)-[:RESOLVED_AS]->(r) "
         "RETURN r.id AS id, r.name AS name, r.member_ids AS member_ids, "
-        "r.vector_sync_status AS status, r.embedding IS NOT NULL AS has_embedding, "
         "collect(e.name) AS members, properties(r) AS props",
         label=label,
     )
@@ -267,38 +250,15 @@ async def _active_matches(w: _World, label: str) -> dict[frozenset[str], str | N
     return {frozenset((row["a"], row["b"])): row["comparator"] for row in rows}
 
 
-async def _resolved_vectors(w: _World) -> dict[str, dict[str, Any]]:
-    """Return this run's resolved-entity nodes that hold an embedding, by id.
-
-    The database is shared with other runs, so only this run's labels count.
-    """
-    rows = await _rows(
-        w.store,
-        "MATCH (r:ResolvedEntity) WHERE r.embedding IS NOT NULL "
-        "AND r.label IN $labels "
-        "RETURN r.id AS id, r.name AS name, r.member_ids AS member_ids, "
-        "properties(r) AS props",
-        labels=[w.org_label, w.person_label],
-    )
-    return {
-        str(row["id"]): {
-            "name": row["name"],
-            "description": row["props"].get("description"),
-            "member_ids": row["member_ids"],
-        }
-        for row in rows
-    }
-
-
 async def _snapshot(w: _World) -> dict[str, Any]:
     """Capture everything a resolution pass could change, for comparison."""
-    state: dict[str, Any] = {"vectors": sorted(await _resolved_vectors(w))}
+    state: dict[str, Any] = {}
     for label in (w.org_label, w.person_label):
         state[label] = {
             "raw": await _raw_ids(w, label),
             "matches": sorted(sorted(pair) for pair in await _active_matches(w, label)),
             "clusters": {
-                tuple(sorted(members)): (row["id"], row["status"])
+                tuple(sorted(members)): row["id"]
                 for members, row in (await _clusters(w, label)).items()
             },
         }
@@ -531,9 +491,8 @@ class TestResolutionMerge:
         Failure modes covered: raw members deleted or left unlinked; a
         similar-named organization pulled into the cluster; merged properties
         that drop a non-conflicting value or keep a value no member has; a
-        stale resolved node left in the graph after the cluster grew; a
-        refreshed embedding built from the old cluster text; search returning a
-        raw member of an active cluster, or the cluster under an alias it
+        stale resolved node left in the graph after the cluster grew; search
+        returning a raw member of an active cluster, or the cluster under an alias it
         should not answer; unstable citation keys; a dry run that writes; an
         apply that writes matches the dry run did not report.
         """
@@ -583,18 +542,8 @@ class TestResolutionMerge:
         )
         assert person_cluster["props"]["title"] in {"Professor", "Chair"}
 
-        # Embeddings: synced, refreshed with all three descriptions, and the
-        # cluster replaced by the third document has no vector left behind.
-        assert org_cluster["status"] == "synced"
-        assert org_cluster["has_embedding"] is True
+        # The cluster replaced by the second document is removed from the graph.
         assert w.org_cluster_after_second_document != org_cluster["id"]
-        vectors = await _resolved_vectors(w)
-        assert set(vectors) == {org_cluster["id"], person_cluster["id"]}
-        assert w.org_cluster_after_second_document not in vectors
-        org_payload = vectors[org_cluster["id"]]
-        assert org_payload["description"] == props["description"]
-        assert any(props["description"] in text for text in w.embedder.embedded_texts)
-        assert set(org_payload["member_ids"]) == {org_ids[n] for n in ORG_SURFACES}
         stale_rows = await _rows(
             w.store,
             "MATCH (r:ResolvedEntity {id: $id}) RETURN count(r) AS n",
@@ -603,8 +552,8 @@ class TestResolutionMerge:
         assert stale_rows == [{"n": 0}]
 
         # Search by a surface name returns a member of the cluster. Full-text
-        # terms match by any word, so an alias like "Trading Company Northwind" can also
-        # surface the unmerged Northwind names of this run.
+        # terms match by any word, so an alias like "Trading Company Northwind"
+        # can also surface the unmerged Northwind names of this run.
         member_ids = {org_ids[name] for name in ORG_SURFACES}
         for alias in (ORG_SURFACES[1], ORG_SURFACES[2]):
             hits = await _search_names(w, alias)
@@ -647,18 +596,12 @@ class TestResolutionMerge:
         assert set(final_clusters) == {full_set}
         grown = final_clusters[full_set]
         assert grown["id"] != org_cluster["id"]
-        assert grown["status"] == "synced"
-        assert grown["has_embedding"] is True
         assert set(await _raw_ids(w, w.org_label)) == {
             *ORG_SURFACES,
             ORG_SEEDED_SURFACE,
             ORG_OTHER,
         }
-        final_vectors = await _resolved_vectors(w)
-        assert set(final_vectors) == {grown["id"], person_cluster["id"]}
         assert seeded.properties["description"] in grown["props"]["description"]
-        grown_description = final_vectors[grown["id"]]["description"]
-        assert seeded.properties["description"] in grown_description
 
         artifact = write_artifact(
             "resolution_merge",
@@ -671,8 +614,7 @@ class TestResolutionMerge:
                 "merged_headcount": props["headcount"],
                 "description_parts": sorted(props["description"].split(" | ")),
                 "conflict_winners_are_member_values": True,
-                "stale_cluster_vector_removed": True,
-                "vector_ids_after_add": 2,
+                "stale_cluster_node_removed": True,
                 "alias_search_returns_raw_surfaces": True,
                 "noop_apply_changes": False,
                 "dry_run_changes": False,
@@ -680,7 +622,6 @@ class TestResolutionMerge:
                     sorted(p) for p in set(final_matches) - set(matches)
                 ),
                 "final_cluster_members": sorted(full_set),
-                "final_vector_count": len(final_vectors),
             },
         )
         assert artifact["final_cluster_members"] == sorted(full_set)
@@ -773,62 +714,3 @@ class TestResolutionMerge:
         )
         assert artifact["keep_first"] == ["Northwind Trading Company", "Oslo"]
         assert artifact["merge_all_revenue"] == [5, 7]
-
-    async def test_failed_embedding_hides_cluster_until_retry(
-        self, resolved_world: _World
-    ) -> None:
-        """A failed resolved-entity embedding is reported, hidden, and retried.
-
-        Failure modes covered: an embedding failure that is not reported
-        under the skip policy; a cluster whose failed status or embedding is
-        not recorded, so it looks searchable; raw members that disappear from
-        search while the cluster has no embedding; a retry that does not
-        restore the embedding, status, and search result.
-        """
-        w = resolved_world
-        seeded = await _seed_unresolved_surface(w)
-        old_cluster = (await _clusters(w, w.org_label))[frozenset(ORG_SURFACES)]
-        w.embedder.fail_containing = SEEDED_DESCRIPTION
-
-        failed = await w.graph.consolidate(apply=True)
-
-        assert [f.item_id for f in failed.failures] == ["resolved_entity_embeddings"]
-        full_set = frozenset([*ORG_SURFACES, ORG_SEEDED_SURFACE])
-        cluster = (await _clusters(w, w.org_label))[full_set]
-        assert cluster["status"] == "failed"
-        assert cluster["has_embedding"] is False
-        assert cluster["id"] != old_cluster["id"]
-        vectors = await _resolved_vectors(w)
-        assert cluster["id"] not in vectors
-        assert old_cluster["id"] not in vectors
-        hidden = await _search_names(w, ORG_SURFACES[1])
-        hidden_names = {
-            name for hit in hidden for name in (hit["name"], *hit["other_names"])
-        }
-        assert ORG_SURFACES[1] in hidden_names
-
-        w.embedder.fail_containing = None
-        retried = await w.graph.consolidate(apply=True)
-
-        assert retried.failures == []
-        recovered = (await _clusters(w, w.org_label))[full_set]
-        assert recovered["status"] == "synced"
-        assert recovered["has_embedding"] is True
-        assert cluster["id"] in await _resolved_vectors(w)
-        assert seeded.name in recovered["members"]
-
-        artifact = write_artifact(
-            "resolution_merge_embedding_failure",
-            {
-                "failed_pass_failures": [f.item_id for f in failed.failures],
-                "status_after_failure": cluster["status"],
-                "embedding_kept_after_failure": cluster["has_embedding"],
-                "search_after_failure": sorted({hit["name"] for hit in hidden}),
-                "retry_failures": len(retried.failures),
-                "status_after_retry": recovered["status"],
-                "retry_restores_cluster": recovered["has_embedding"],
-                "cluster_members": sorted(full_set),
-            },
-        )
-        assert artifact["status_after_failure"] == "failed"
-        assert artifact["status_after_retry"] == "synced"

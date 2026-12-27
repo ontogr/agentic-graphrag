@@ -6,7 +6,7 @@ sidebar_label: apply_group_answer
 # `agrag.ingestion.name_groups.apply_group_answer` \{#agrag-ingestion-name_groups-apply_group_answer}
 
 ```python
-apply_group_answer(graph_store:GraphStore, *, item_id:str, content_version_seen:str, output:object, schema:GraphSchema, embedder:Embedder, vector_sync:VectorSync | None = None, comparator:str = 'client') -> ItemOutcome
+apply_group_answer(graph_store:GraphStore, *, item_id:str, content_version_seen:str, output:object, schema:GraphSchema, comparator:str = 'client') -> ItemOutcome
 ```
 
 Apply one answer to a question about equal or similar names.
@@ -18,8 +18,6 @@ Apply one answer to a question about equal or similar names.
 - **content_version_seen** (<code>str</code>) – The version the answer was given for.
 - **output** (<code>object</code>) – The answer, as the client or the server model sends it.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md)</code>) – Active schema, used to rebuild the joined entities.
-- **embedder** (<code>[Embedder](../../embedding/base/Embedder.md)</code>) – Embeds the rebuilt entities.
-- **vector_sync** (<code>[VectorSync](../vector_sync/VectorSync.md) | None</code>) – Synchronizes external vectors when set.
 - **comparator** (<code>str</code>) – Stored on each match as what decided it.
 
 **Returns:**

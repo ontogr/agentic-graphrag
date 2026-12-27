@@ -13,9 +13,6 @@ from agrag.cypher.entities import MERGE_ALIAS_LABEL, NODE_IDENTITY_LABEL
 def upsert_matches_query() -> str:
     """Build Cypher that idempotently records a confirmed entity match.
 
-    An edge tagged by another in-flight job is left unchanged. Committed edges
-    and newly created edges are updated.
-
     Returns:
         Parameterized Cypher expecting $entity_a_id, $entity_b_id,
         $match_id, $comparator, $score, $reasoning, $decided_at,
@@ -26,11 +23,9 @@ def upsert_matches_query() -> str:
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: $entity_a_id}}), "
         f"(b:{NODE_IDENTITY_LABEL} {{id: $entity_b_id}}) "
         f"MERGE (a)-[r:{MATCHES} {{id: $match_id}}]->(b) "
-        f"WITH r, {pending_filter_clause('r')} AS own "
-        "FOREACH (_ IN CASE WHEN own THEN [1] ELSE [] END | "
         "SET r.active = true, r.comparator = $comparator, r.score = $score, "
         "r.reasoning = $reasoning, r.decided_at = $decided_at, "
-        "r.similarity = $similarity, r.batch_id = $batch_id) "
+        "r.similarity = $similarity, r.batch_id = $batch_id "
         "RETURN r.id AS id"
     )
 
@@ -45,16 +40,16 @@ def deactivate_match_query() -> str:
 
 
 def replace_component_resolved_entities_query() -> str:
-    """Build Cypher replacing memberships outside a pending cutover.
+    """Build Cypher deleting the resolved entity memberships of the given members.
 
-    A pending cutover must not delete the previously committed
-    resolved entity: rollback can remove only rows created by that cutover.
-    The pending node remains alongside the old one until a later
-    consolidation pass replaces it after commit.
+    A resolved entity left with no remaining members is removed in the same
+    statement.
+
+    Returns:
+        Parameterized Cypher expecting $member_ids, a list of string ids.
     """
     return (
-        "UNWIND CASE WHEN $pending_job_id IS NULL THEN $member_ids ELSE [] END "
-        "AS member_id "
+        "UNWIND $member_ids AS member_id "
         f"MATCH (member:{NODE_IDENTITY_LABEL} {{id: member_id}})"
         f"-[membership:{RESOLVED_AS}]->"
         f"(resolved:{RESOLVED_ENTITY_LABEL}) "
@@ -63,24 +58,11 @@ def replace_component_resolved_entities_query() -> str:
         "FOREACH (membership IN memberships | DELETE membership) "
         "WITH resolved_entities "
         "UNWIND resolved_entities AS resolved "
-        "WITH resolved, resolved.id AS resolved_id "
         f"OPTIONAL MATCH (remaining:{NODE_IDENTITY_LABEL})"
         f"-[:{RESOLVED_AS}]->(resolved) "
-        "WITH resolved, resolved_id, count(remaining) AS remaining_members "
+        "WITH resolved, count(remaining) AS remaining_members "
         "FOREACH (_ IN CASE WHEN remaining_members = 0 THEN [1] ELSE [] END | "
-        "DETACH DELETE resolved) "
-        "RETURN collect(CASE WHEN remaining_members = 0 THEN resolved_id END) "
-        "AS removed_resolved_entity_ids"
-    )
-
-
-def set_resolved_entity_sync_status_query() -> str:
-    """Build Cypher setting the vector synchronization state of derived nodes."""
-    return (
-        "UNWIND $records AS record "
-        f"MATCH (resolved:{RESOLVED_ENTITY_LABEL} {{id: record.id}}) "
-        "SET resolved.vector_sync_status = record.status, "
-        "resolved.vector_sync_error = record.error"
+        "DETACH DELETE resolved)"
     )
 
 

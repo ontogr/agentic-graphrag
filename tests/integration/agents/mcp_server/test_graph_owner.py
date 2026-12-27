@@ -25,12 +25,29 @@ from mcp import Client, StdioServerParameters
 from mcp.client.session import ClientRequestContext
 from mcp.types import ElicitRequestFormParams, ElicitRequestParams, ElicitResult
 
+from agrag.chunking import Chunker
+from agrag.common.data_models.chunk import Chunk
+from agrag.common.data_models.extraction import (
+    ExtractedClaim,
+    ExtractedEntity,
+    ExtractedRelation,
+    ExtractionResult,
+)
+from agrag.common.data_models.graph_schema import (
+    EntityType,
+    GraphSchema,
+    RelationType,
+)
+from agrag.common.data_models.mcp_job import MCP_JOB_LABEL
+from agrag.graphdb.base import GraphStore
+from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.mcp_server.owner.layout import file_lock, owner_layout
 from agrag.mcp_server.owner.proxy import DEFAULT_OWNER_COMMAND
 from agrag.schema.loader import load_schema
 from tests.integration._backend import (
+    await_indexes,
     build_test_store,
     isolated_test_store,
     selected_backend,
@@ -40,9 +57,14 @@ from tests.integration.agents.mcp_server._graph_client import (
     run_job,
     text_of,
 )
+from tests.integration.ingestion._name_answers import (
+    REBUILD_MESSAGE,
+    seed_raw_mention,
+)
 from tests.integration.retrieval.evidence import _scripted as mill
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
+    make_document,
     span_evidence_id,
 )
 
@@ -130,6 +152,21 @@ async def owned_graph(tmp_path: Path) -> AsyncIterator[tuple[dict[str, str], Pat
         pid = json.loads(path.read_text(encoding="utf-8"))["pid"]
         if _pid_is_alive(pid):
             os.kill(pid, signal.SIGKILL)
+
+
+async def _counts_without_recovery(store: GraphStore) -> tuple[int, int]:
+    """Return the nodes and relationships, leaving out the recovery job record.
+
+    An owner records its startup document recovery as a job node. Every other
+    node counts, so a job that a write started would change the total.
+    """
+    rows = await store.execute_read(
+        f"MATCH (n) WHERE NOT (n:{MCP_JOB_LABEL} AND n.kind = $kind) "
+        "RETURN count(n) AS count",
+        {"kind": "resume_document_runs"},
+    )
+    edges = await store.execute_read("MATCH ()-[r]->() RETURN count(r) AS count", {})
+    return int(str(rows[0]["count"])), int(str(edges[0]["count"]))
 
 
 class TestOwnerReadiness:
@@ -292,6 +329,67 @@ class TestOwnerReadiness:
 
         assert result.is_error
         assert "embedding_model" in text_of(result)
+
+    async def test_old_graph_answers_searches_and_refuses_every_write(
+        self, seeded_graph: tuple[dict[str, str], Path, str]
+    ) -> None:
+        """An old graph answers searches and refuses each write with a rebuild."""
+        environment, runtime, _ = seeded_graph
+        async with isolated_test_store() as (store, _environment):
+            await store.connect()
+            await seed_raw_mention(store, "Person")
+            before = await _counts_without_recovery(store)
+
+        parameters = _proxy_parameters(
+            environment, runtime, MCP_OWNER_IDLE_SECONDS="0.5"
+        )
+        async with Client(parameters) as client:
+            pid = _read_discovery(runtime)["pid"]
+            with anyio.fail_after(_DEADLINE_SECONDS):
+                while True:
+                    search = await client.call_tool(
+                        "agrag_search_themes", {"query": "lighthouse"}
+                    )
+                    if "still preparing" not in text_of(search):
+                        break
+                    await anyio.sleep(0.02)
+            refusals = [
+                await client.call_tool(
+                    "agrag_add_document",
+                    {"document_key": "notes/harbor.txt", "text": "Harbor log."},
+                ),
+                await client.call_tool(
+                    "agrag_update_document",
+                    {"document_key": _DOCUMENT_KEY, "text": "Revised log."},
+                ),
+                await client.call_tool(
+                    "agrag_delete_document", {"document_key": _DOCUMENT_KEY}
+                ),
+                await client.call_tool(
+                    "agrag_submit_work_results",
+                    {
+                        "kind": "extraction",
+                        "results": [
+                            {
+                                "item_id": "missing",
+                                "content_version": "0",
+                                "output": {"entities": [], "relations": []},
+                            }
+                        ],
+                    },
+                ),
+            ]
+
+        assert search.is_error is False, text_of(search)
+        for refusal in refusals:
+            assert refusal.is_error is True
+            assert REBUILD_MESSAGE in text_of(refusal)
+        with anyio.fail_after(5):
+            while _pid_is_alive(pid):
+                await anyio.sleep(0.05)
+        async with isolated_test_store() as (store, _environment):
+            await store.connect()
+            assert await _counts_without_recovery(store) == before
 
 
 class TestWaitingJobs:
@@ -1099,6 +1197,105 @@ class TestOwnerElicitation:
         return visible
 
 
+_ROUNDS = "rounds://lamps"
+_ROUND = re.compile(r"Lamp (\d+) stands in Hut (\d+)\.")
+_ROUNDS_TEXT = "\n\n".join(
+    f"Lamp {number:02} stands in Hut {number:02}." for number in range(1, 26)
+)
+_ROUNDS_SCHEMA = GraphSchema(
+    name="rounds",
+    version="1",
+    entities=[EntityType(label="Thing", description="A lamp or a hut.")],
+    relations=[
+        RelationType(
+            label="STANDS_IN",
+            description="The first thing stands in the second.",
+            patterns=[("Thing", "Thing")],
+        )
+    ],
+)
+
+
+class _RoundsExtractor(Extractor):
+    """Finds one lamp, one hut, the relation between them and a claim per line."""
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Return the lamps, huts, relations and claims written in the chunk."""
+        entities: list[ExtractedEntity] = []
+        relations: list[ExtractedRelation] = []
+        claims: list[ExtractedClaim] = []
+        for match in _ROUND.finditer(chunk.text):
+            lamp, hut = f"Lamp {match[1]}", f"Hut {match[2]}"
+            base = len(entities)
+            for name in (lamp, hut):
+                start = chunk.text.index(name, match.start())
+                entities.append(
+                    ExtractedEntity(
+                        chunk_id=chunk.id,
+                        label="Thing",
+                        text=name,
+                        char_start=start,
+                        char_end=start + len(name),
+                    )
+                )
+            relations.append(
+                ExtractedRelation(
+                    chunk_id=chunk.id,
+                    label="STANDS_IN",
+                    source_index=base,
+                    target_index=base + 1,
+                    quote=match[0],
+                )
+            )
+            claims.append(
+                ExtractedClaim(
+                    chunk_id=chunk.id,
+                    text=f"{lamp} has a hut.",
+                    about_indexes=[base],
+                    holder_index=None,
+                    polarity="affirmed",
+                    modality="asserted",
+                    spans=[(match.start(), match.end())],
+                )
+            )
+        return ExtractionResult(
+            entities=entities,
+            relations=relations,
+            claims=claims,
+            extractor_name="rounds",
+        )
+
+
+async def _ask(client: Client, tool: str, **arguments: Any) -> str:
+    """Return the text of a call that succeeds."""
+    reply = await client.call_tool(tool, arguments)
+    assert reply.is_error is False, text_of(reply)
+    return text_of(reply)
+
+
+async def _wait_for_the_model(client: Client) -> None:
+    """Wait until a search runs whole. The owner prepares its model in parallel."""
+    with anyio.fail_after(_DEADLINE_SECONDS):
+        while True:
+            reply = await client.call_tool("agrag_search", {"query": "lamp"})
+            if "Every search ran" in text_of(reply):
+                return
+            await anyio.sleep(0.05)
+
+
+async def _every_page(client: Client, tool: str, first: str) -> list[str]:
+    """Return a reply with every reply that continues it."""
+    pages = [first]
+    while found := re.findall(r'"cursor": "([^"]+)"', pages[-1]):
+        pages.append(await _ask(client, tool, cursor=found[0]))
+    return pages
+
+
+def _rows(*pages: str) -> list[str]:
+    """Return the ids that begin a row or an opened item, in order."""
+    return re.findall(r"^[ERCSPD]\d+[a-z]+(?=  )", "\n".join(pages), re.MULTILINE)
+
+
 class TestRetrievalProfile:
     """One owner serves both profiles, and each session has its own ids."""
 
@@ -1128,6 +1325,15 @@ class TestRetrievalProfile:
             other = text_of(await second.call_tool("agrag_search", query))
             ids = re.findall(r"^[ERCP]\d+[a-z]+", found, re.MULTILINE)
             own = text_of(await first.call_tool("agrag_open", {"ids": ids}))
+            await run_job(
+                full,
+                "agrag_add_document",
+                {
+                    "document_key": mill.NOTES,
+                    "text": f"{mill.CRACKED} Ren Hale is away.",
+                },
+            )
+            replaced = text_of(await first.call_tool("agrag_open", {"ids": ids}))
             foreign = text_of(await second.call_tool("agrag_open", {"ids": ids}))
             os.kill(_read_discovery(runtime)["pid"], signal.SIGKILL)
         async with Client(staff) as later:
@@ -1141,5 +1347,64 @@ class TestRetrievalProfile:
         assert "Ada Brook" in found
         assert "Ada Brook" not in other
         assert "Not opened" not in own
+        assert "This changed since your last call" in replaced
+        assert replaced.count("not of the current view") == len(ids)
         for reply in (foreign, restarted):
             assert reply.count("not of the current view") == len(ids)
+
+    @pytest.fixture
+    async def rounds(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> StdioServerParameters:
+        """Write 25 lamps, each with a relation and a claim, and start a proxy."""
+        store = build_test_store()
+        writer = await Graph.open(
+            schema=_ROUNDS_SCHEMA,
+            graph_store=store,
+            embedder=BagOfWordsEmbedder(),
+            extractor=_RoundsExtractor(),
+            extraction_settings=ExtractionSettings(mode="gliner"),
+            chunker=Chunker(size=400),
+        )
+        await await_indexes(store)
+        await writer.add(documents=[make_document(_ROUNDS, _ROUNDS_TEXT)])
+        await writer.close()
+        return _proxy_parameters(
+            *owned_graph, MCP_PROFILE="retrieval", MCP_MAX_REPLY_BYTES="6000"
+        )
+
+    async def test_a_search_gives_the_graph_and_goes_on_in_pages_of_its_size(
+        self, rounds: StdioServerParameters
+    ) -> None:
+        """A short list that goes on gives the rows of the long one, in its order."""
+        query = {"query": "Lamp stands in Hut"}
+        async with Client(rounds) as client:
+            await _wait_for_the_model(client)
+            default = await _ask(client, "agrag_search", **query)
+            explicit = await _ask(client, "agrag_search", **query, target="graph")
+            refused = [
+                await client.call_tool("agrag_search", {**query, "target": target})
+                for target in ("all", "text")
+            ]
+            groups = default.split("\n\n")[1:]
+            short = [await _every_page(client, "agrag_search", g) for g in groups]
+            long = [
+                await _every_page(
+                    client,
+                    "agrag_search",
+                    await _ask(client, "agrag_search", **query, target=target),
+                )
+                for target in ("entities", "relationships", "claims")
+            ]
+
+        assert default == explicit
+        names = [group.split(".")[0] for group in groups]
+        assert names == ["Entities", "Relationships", "Claims"]
+        for reply in refused:
+            assert reply.is_error
+            assert "Lamp 01" not in text_of(reply)
+        for pages, single in zip(short, long, strict=True):
+            assert [len(_rows(page)) for page in pages[:2]] == [10, 10]
+            assert len(_rows(single[0])) > 10
+            assert _rows(*pages) == _rows(*single)
+            assert len(set(_rows(*pages))) == len(_rows(*pages)) >= 25

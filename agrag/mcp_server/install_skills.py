@@ -8,6 +8,7 @@ changed are kept unless ``--force`` is given.
 import argparse
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -47,8 +48,12 @@ def install_skills(
     file whose digest matches the install record is replaced when the package
     changes. Any other file is a user edit and is kept, unless ``force`` is set.
     Files named by a record but no longer packaged are removed when their bytes
-    still match the record. Client folders that resolve to the same directory are
-    installed once.
+    still match the record. A client folder may also hold a skill from an earlier
+    release. A child folder that is not packaged, is not a symlink, and has a
+    non-empty install record gets the same treatment, so its unedited files are
+    removed. When no recorded file is left, its record and empty folders are
+    removed. Folders without a record are never touched. Client folders that
+    resolve to the same directory are installed once.
 
     Args:
         project_dir: Project that receives the skill folders.
@@ -69,11 +74,13 @@ def install_skills(
         roots.setdefault(_require_inside(project_dir, target), project_dir / target)
     plans: list[tuple[Path, _FileAction, bytes | None]] = []
     records: dict[Path, dict[str, str]] = {}
-    for folder in sorted(source_dir.iterdir()):
-        if not folder.is_dir():
-            continue
-        for root in roots.values():
-            target_plans, target_records = _plan_target(folder, root, force=force)
+    packaged_names = {folder.name for folder in source_dir.iterdir() if folder.is_dir()}
+    for root in roots.values():
+        names = packaged_names | set(_recorded_skill_names(root, packaged_names))
+        for name in sorted(names):
+            target_plans, target_records = _plan_target(
+                source_dir / name, root, force=force
+            )
             plans.extend(target_plans)
             records.update(target_records)
     return _apply(plans, records)
@@ -153,11 +160,27 @@ def _apply(
             _write(path, data)
         changes.append(SkillFileChange(path, action))
     for record_path, content in records.items():
+        if not content:
+            _forget_skill(record_path)
+            continue
         record_path.parent.mkdir(parents=True, exist_ok=True)
         record_path.write_text(
             json.dumps(content, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
     return changes
+
+
+def _forget_skill(record_path: Path) -> None:
+    """Delete an install record that tracks no files, and its empty folders.
+
+    A folder without a record is a user folder, so nothing happens to it.
+    """
+    if not record_path.is_file():
+        return
+    record_path.unlink()
+    for directory, _, _ in os.walk(record_path.parent, topdown=False):
+        if not any(Path(directory).iterdir()):
+            Path(directory).rmdir()
 
 
 def _plan_file(
@@ -180,6 +203,20 @@ def _plan_file(
     if force:
         return "replaced", True, digest
     return "kept", False, record.get(relative)
+
+
+def _recorded_skill_names(root: Path, packaged_names: set[str]) -> list[str]:
+    """Return the unpackaged skill folders under a client folder that have a record."""
+    if not root.is_dir():
+        return []
+    return [
+        child.name
+        for child in sorted(root.iterdir())
+        if child.name not in packaged_names
+        and child.is_dir()
+        and not child.is_symlink()
+        and _read_record(child / RECORD_FILE)
+    ]
 
 
 def _packaged_files(folder: Path) -> dict[str, bytes]:

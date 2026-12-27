@@ -135,7 +135,6 @@ async def write_keep_apart_blocks(
                 "source": block_source.value,
                 "reason": reason,
                 "created_at": datetime.now(UTC).isoformat(),
-                "pending_job_id": None,
             },
         )
 
@@ -149,10 +148,7 @@ async def fetch_blocked_partners(
         return {}
     rows = await graph_store.execute_read(
         fetch_keep_apart_query(),
-        {
-            "entity_ids": [str(entity_id) for entity_id in entity_ids],
-            "pending_job_id": None,
-        },
+        {"entity_ids": [str(entity_id) for entity_id in entity_ids]},
     )
     partners: dict[UUID, set[UUID]] = {}
     for row in rows:

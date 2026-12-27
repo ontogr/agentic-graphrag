@@ -25,7 +25,6 @@ from agrag.cypher.match_questions import (
 )
 from agrag.cypher.resolution_read import (
     fetch_active_matches_among_ids_query,
-    load_failed_resolved_entities_query,
 )
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
@@ -55,7 +54,6 @@ from agrag.ingestion.name_groups import (
 )
 from agrag.ingestion.reports import ConsolidationReport, ReevaluationReport
 from agrag.ingestion.resolve.shortlist import build_short_lists
-from agrag.ingestion.resolved_embeddings import embed_resolved_entities
 from agrag.ingestion.resolved_entities import (
     MatchComponent,
     MatchDecision,
@@ -64,7 +62,6 @@ from agrag.ingestion.resolved_entities import (
     match_id_for,
     write_matches_and_rebuild,
 )
-from agrag.ingestion.vector_sync import VectorSync, parse_resolved_entity
 from agrag.loaders.types import ErrorPolicy
 from agrag.observability import record_stage_failure
 from agrag.vectordb.base import VectorStore
@@ -128,27 +125,23 @@ async def write_and_rebuild_components(
     *,
     schema: GraphSchema,
     graph_store: GraphStore,
-    embedder: Embedder,
     tracer: Tracer,
     error_policy: ErrorPolicy,
-    vector_sync: VectorSync | None = None,
 ) -> tuple[list[ResolvedEntity], list[StageFailure], list[MatchDecision]]:
-    """Rebuild committed match components and embed the resolved entities.
+    """Rebuild committed match components and return the resolved entities.
 
     Runs outside any Cutover Job, so each write replaces the previous
     rebuild of the components it grows or merges, including its
-    ``RESOLVED_AS`` edges. The rebuilt resolved entities are then embedded.
+    ``RESOLVED_AS`` edges.
 
     Args:
         components: The match decisions and raw members of each
             component to rebuild.
         schema: The graph schema.
         graph_store: The store the matches live in.
-        embedder: Embeds rebuilt resolved entities.
         tracer: A tracer to record spans.
         error_policy: RAISE propagates the first failure; any other
             policy records it and continues.
-        vector_sync: Mirrors rebuilt resolved-entity vectors when set.
 
     Returns:
         The rebuilt resolved entities, the recorded failures, and the match
@@ -172,7 +165,6 @@ async def write_and_rebuild_components(
                         graph_store=graph_store,
                         schema=schema,
                         members=members,
-                        vector_sync=vector_sync,
                     )
                 except Exception as exc:  # noqa: BLE001
                     if error_policy is ErrorPolicy.RAISE:
@@ -190,15 +182,6 @@ async def write_and_rebuild_components(
                     continue
             rebuilt.extend(rebuild.resolved_entities)
             refused.extend(rebuild.refused_decisions)
-        failures.extend(
-            await embed_resolved_entities(
-                rebuilt,
-                embedder=embedder,
-                graph_store=graph_store,
-                error_policy=error_policy,
-                vector_sync=vector_sync,
-            )
-        )
         return rebuilt, failures, refused
 
 
@@ -207,11 +190,9 @@ async def deactivate_match(
     *,
     schema: GraphSchema,
     graph_store: GraphStore,
-    embedder: Embedder,
     tracer: Tracer,
-    vector_sync: VectorSync | None = None,
 ) -> list[ResolvedEntity]:
-    """Deactivate a semantic match and embed the replacement resolved entities."""
+    """Deactivate a semantic match and return the replacement resolved entities."""
     with tracer.start_as_current_span(
         "agrag.ingestion.deactivate_match",
         attributes={"agrag.match_id": str(match_id)},
@@ -220,15 +201,7 @@ async def deactivate_match(
             match_id,
             graph_store=graph_store,
             schema=schema,
-            vector_sync=vector_sync,
             block_source=BlockSource.USER,
-        )
-        await embed_resolved_entities(
-            result.resolved_entities,
-            embedder=embedder,
-            graph_store=graph_store,
-            error_policy=ErrorPolicy.RAISE,
-            vector_sync=vector_sync,
         )
         return result.resolved_entities
 
@@ -271,7 +244,6 @@ async def ask_about_entities(
     tracer: Tracer,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_store: VectorStore | None = None,
-    vector_sync: VectorSync | None = None,
     llm_enabled: bool = True,
     pool: list[Entity] | None = None,
     apply: bool = True,
@@ -286,11 +258,10 @@ async def ask_about_entities(
         entities: The entities that ask.
         schema: The graph schema.
         graph_store: The store the entities live in.
-        embedder: Embeds names and rebuilt resolved entities.
+        embedder: Embeds entity names.
         tracer: A tracer to record spans.
         llm_concurrency: Maximum server LLM calls at a time.
         vector_store: External vector index for candidates, or None.
-        vector_sync: Mirrors rebuilt resolved-entity vectors when set.
         llm_enabled: Whether a server LLM may be called.
         pool: When set, candidates come only from these entities.
         apply: Whether to write the matches and the questions.
@@ -350,9 +321,7 @@ async def ask_about_entities(
         run.matches,
         schema=schema,
         graph_store=graph_store,
-        embedder=embedder,
         tracer=tracer,
-        vector_sync=vector_sync,
     )
     run.applied = bool(rebuilt)
     run.failures.extend(write_failures)
@@ -378,9 +347,7 @@ async def write_matches(
     *,
     schema: GraphSchema,
     graph_store: GraphStore,
-    embedder: Embedder,
     tracer: Tracer,
-    vector_sync: VectorSync | None = None,
     error_policy: ErrorPolicy = ErrorPolicy.SKIP,
 ) -> tuple[list[ResolvedEntity], list[StageFailure], list[MatchDecision]]:
     """Write match decisions, one component at a time.
@@ -405,10 +372,8 @@ async def write_matches(
         components,
         schema=schema,
         graph_store=graph_store,
-        embedder=embedder,
         tracer=tracer,
         error_policy=error_policy,
-        vector_sync=vector_sync,
     )
 
 
@@ -446,8 +411,6 @@ async def _settle_replies(
     call_errors: dict[str, Exception],
     *,
     schema: GraphSchema,
-    embedder: Embedder,
-    vector_sync: VectorSync | None,
     result: ServerAnswers,
     skipped: set[str],
 ) -> dict[str, str]:
@@ -472,8 +435,6 @@ async def _settle_replies(
                 content_version_seen=item["content_version"],
                 output=answers[item_id],
                 schema=schema,
-                embedder=embedder,
-                vector_sync=vector_sync,
                 comparator="llm",
             )
         except Exception as exc:  # noqa: BLE001
@@ -491,9 +452,7 @@ async def answer_open_questions(
     *,
     schema: GraphSchema,
     graph_store: GraphStore,
-    embedder: Embedder,
     tracer: Tracer,
-    vector_sync: VectorSync | None = None,
 ) -> ServerAnswers:
     """Let the server's LLM answer the open questions, names first.
 
@@ -505,9 +464,7 @@ async def answer_open_questions(
     Args:
         schema: The graph schema.
         graph_store: The store the questions live in.
-        embedder: Embeds the rebuilt entities.
         tracer: A tracer to record spans.
-        vector_sync: Mirrors rebuilt vectors when set.
 
     Returns:
         The answered questions, the failed calls and the failures.
@@ -542,8 +499,6 @@ async def answer_open_questions(
                 answers,
                 call_errors,
                 schema=schema,
-                embedder=embedder,
-                vector_sync=vector_sync,
                 result=result,
                 skipped=skipped,
             )
@@ -568,7 +523,6 @@ async def advance_matching(
     tracer: Tracer,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_store: VectorStore | None = None,
-    vector_sync: VectorSync | None = None,
     llm_enabled: bool,
 ) -> list[StageFailure]:
     """Ask the questions that can be asked now. Safe to repeat.
@@ -584,11 +538,10 @@ async def advance_matching(
         touched_entity_ids: Entities that a committed job created or changed.
         schema: The graph schema.
         graph_store: The store the job committed to.
-        embedder: Embeds entity names and rebuilt resolved entities.
+        embedder: Embeds entity names.
         tracer: A tracer to record spans.
         llm_concurrency: Maximum server LLM calls at a time.
         vector_store: External vector index for candidates, or None.
-        vector_sync: Uses the configured external vector store when set.
         llm_enabled: Whether the server's LLM answers the open questions.
 
     Returns:
@@ -614,9 +567,7 @@ async def advance_matching(
                 server = await answer_open_questions(
                     schema=schema,
                     graph_store=graph_store,
-                    embedder=embedder,
                     tracer=tracer,
-                    vector_sync=vector_sync,
                 )
                 failures.extend(server.failures)
             if await open_name_questions(graph_store, waiting=waiting):
@@ -648,7 +599,6 @@ async def advance_matching(
                     tracer=tracer,
                     llm_concurrency=llm_concurrency,
                     vector_store=vector_store,
-                    vector_sync=vector_sync,
                     llm_enabled=False,
                     waiting=waiting,
                 )
@@ -667,9 +617,7 @@ async def advance_matching(
                 server = await answer_open_questions(
                     schema=schema,
                     graph_store=graph_store,
-                    embedder=embedder,
                     tracer=tracer,
-                    vector_sync=vector_sync,
                 )
                 failures.extend(server.failures)
             return failures
@@ -695,7 +643,6 @@ async def consolidate(
     tracer: Tracer,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     vector_store: VectorStore | None = None,
-    vector_sync: VectorSync | None = None,
     llm_enabled: bool = True,
 ) -> ConsolidationReport:
     """Ask about every persisted entity. See ``Graph.consolidate``."""
@@ -718,7 +665,6 @@ async def consolidate(
             tracer=tracer,
             llm_concurrency=llm_concurrency,
             vector_store=vector_store,
-            vector_sync=vector_sync,
             llm_enabled=False,
             apply=apply,
         )
@@ -727,32 +673,12 @@ async def consolidate(
             server = await answer_open_questions(
                 schema=schema,
                 graph_store=graph_store,
-                embedder=embedder,
                 tracer=tracer,
-                vector_sync=vector_sync,
-            )
-        # A group whose embedding failed, including one that the answers above
-        # joined, gets its embedding again.
-        retry_failures: list[StageFailure] = []
-        if apply:
-            rows = await graph_store.execute_read(
-                load_failed_resolved_entities_query(), {}
-            )
-            retry_failures = await embed_resolved_entities(
-                [
-                    group
-                    for row in rows
-                    if (group := parse_resolved_entity(row.get("resolved"))) is not None
-                ],
-                embedder=embedder,
-                graph_store=graph_store,
-                error_policy=ErrorPolicy.SKIP,
-                vector_sync=vector_sync,
             )
         return ConsolidationReport(
             would_match=run.matches,
             applied=run.applied or server.answered > 0,
-            failures=[*retry_failures, *run.failures, *server.failures],
+            failures=[*run.failures, *server.failures],
             questions_asked=run.asked,
             questions_answered=server.answered,
             questions_pending=run.asked - server.answered,
@@ -769,7 +695,6 @@ async def reevaluate(
     embedder: Embedder,
     tracer: Tracer,
     llm_concurrency: int = DEFAULT_LLM_CONCURRENCY,
-    vector_sync: VectorSync | None = None,
     llm_enabled: bool = True,
 ) -> ReevaluationReport:
     """Ask again about the given entities. See ``Graph.reevaluate``."""
@@ -783,7 +708,7 @@ async def reevaluate(
         entities = await load_input_entities(graph_store, unique_ids, tracer=tracer)
         edge_rows = await graph_store.execute_read(
             fetch_active_matches_among_ids_query(),
-            {"ids": [str(e) for e in unique_ids], "job_id": None},
+            {"ids": [str(e) for e in unique_ids]},
         )
         active: dict[frozenset[UUID], UUID] = {}
         for row in edge_rows:
@@ -805,7 +730,6 @@ async def reevaluate(
             embedder=embedder,
             tracer=tracer,
             llm_concurrency=llm_concurrency,
-            vector_sync=vector_sync,
             llm_enabled=llm_enabled,
             pool=entities,
             apply=False,
@@ -823,9 +747,7 @@ async def reevaluate(
             decisions,
             schema=schema,
             graph_store=graph_store,
-            embedder=embedder,
             tracer=tracer,
-            vector_sync=vector_sync,
             error_policy=ErrorPolicy.RAISE,
         )
         refused_pairs = {frozenset((d.entity_a_id, d.entity_b_id)) for d in refused}
@@ -838,7 +760,6 @@ async def reevaluate(
         matches_removed: list[UUID] = []
         matches_unverified: list[UUID] = []
         removed_pairs: set[frozenset[UUID]] = set()
-        deactivated: list[ResolvedEntity] = []
         for pair, match_id in sorted(active.items(), key=lambda item: str(item[1])):
             if pair in confirmed or len({names[e] for e in pair}) == 1:
                 continue
@@ -850,22 +771,13 @@ async def reevaluate(
                 "agrag.merge.deactivate_component",
                 attributes={"agrag.match_id": str(match_id)},
             ):
-                deactivation = await deactivate_match_and_rebuild(
+                await deactivate_match_and_rebuild(
                     match_id,
                     graph_store=graph_store,
                     schema=schema,
-                    vector_sync=vector_sync,
                 )
-            deactivated.extend(deactivation.resolved_entities)
             matches_removed.append(match_id)
             removed_pairs.add(pair)
-        await embed_resolved_entities(
-            deactivated,
-            embedder=embedder,
-            graph_store=graph_store,
-            error_policy=ErrorPolicy.SKIP,
-            vector_sync=vector_sync,
-        )
         await graph_store.run_in_transaction(
             lambda transaction: save_questions(transaction, run.rows)
         )

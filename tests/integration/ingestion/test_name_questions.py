@@ -792,7 +792,7 @@ class TestNameQuestions:
             assert "the daughter" in str(card["passage"])
 
     async def test_listing_continues_after_a_crash(self) -> None:
-        """A name answer saved without advancing still lists the similar names."""
+        """A crash after a name answer hides similar names until the graph opens."""
         async with isolated_test_store() as (store, _):
             label = validate_identifier(f"Person_{uuid4().hex[:8]}")
             graph = await _open(store, label, ["Mara"])
@@ -830,7 +830,12 @@ class TestNameQuestions:
                 outcome = await submit_groups(graph, name_item, [_numbers(name_item)])
             assert outcome.accepted == 1
 
-            similar = await _similar(graph)
+            before = await _snapshot(store, label)
+            assert await _similar(graph) == []
+            assert await _snapshot(store, label) == before
+
+            reopened = await _open(store, label, ["Mara"])
+            similar = await _similar(reopened)
             assert any(
                 {"Mara Voss", "Mara Quill"} <= card_names(item) for item in similar
             )

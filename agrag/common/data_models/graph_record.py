@@ -146,10 +146,6 @@ class DeferredWrites:
         """Return the number of deferred statements."""
         return len(self.entries)
 
-    def add(self, query: str, parameters: Mapping[str, Any]) -> None:
-        """Defer one statement whose parameters already carry no job id."""
-        self.entries.append((query, dict(parameters)))
-
     def add_unwritten(
         self,
         query: str,
