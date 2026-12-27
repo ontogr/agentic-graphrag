@@ -19,6 +19,7 @@ from agrag.ingestion.graph import Graph
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
     make_document,
+    named_documents,
 )
 from tests.integration.retrieval.evidence._scripted import (
     CRACKED,
@@ -67,15 +68,6 @@ async def entity(store: GraphStore, view: EvidenceView, name: str) -> str:
 
 # A stored arrow as a row draws it.
 TRUSTS = "\u2500\u2500TRUSTS\u2500\u2500\u2192"
-
-
-_NAMED_DOCUMENT = re.compile(r"\bD[1-9][0-9]{0,8}[a-z]{0,8}\b")
-
-
-def _named_documents(view: EvidenceView, text: str) -> set[str]:
-    """Return the keys of the documents that a text names by handle."""
-    handles = _NAMED_DOCUMENT.findall(text)
-    return {address.id for handle in handles if (address := view.address(handle))}
 
 
 class FlakyStore:
@@ -163,6 +155,12 @@ class TestOpenRecords:
             piece = re.search(r"Characters \d+ to (\d+) of (\d+)\.", head)
             if piece is None or piece[1] == piece[2]:
                 joined += "\n"
+        documents = {item.handle: item.documents for item in whole.items}
+        for part in replies:
+            for item in part.items:
+                if item.handle in (handles["relation"], handles["claim"]):
+                    assert item.documents
+                    assert item.documents == documents[item.handle]
         assert any(not item.whole for part in replies for item in part.items)
         assert joined.rstrip("\n") == whole.text.split("\n", 1)[1]
 
@@ -264,7 +262,7 @@ class TestListConnections:
         assert len(whole.items) == whole.total > 3
         assert read == whole.items
         listed = {key for item in whole.items for key in item.documents}
-        assert _named_documents(view, whole.text) <= listed
+        assert named_documents(view, whole.text) <= listed
 
     async def test_a_relation_shows_every_open_source_and_no_hidden_one(
         self, mill: tuple[GraphStore, Graph]
