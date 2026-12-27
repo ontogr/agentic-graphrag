@@ -161,6 +161,18 @@ def main() -> None:
         return
     proxy_version = os.environ.get("AGRAG_TEST_PROXY_PROTOCOL")
     command = [sys.executable, str(_THIS_FILE), "owner"]
+    if arguments[:1] == ["cli"]:
+        # The server command with its own arguments, on the test owner.
+        from functools import partial  # noqa: PLC0415
+        from unittest.mock import patch  # noqa: PLC0415
+
+        from agrag.mcp_server import __main__ as server_command  # noqa: PLC0415
+        from agrag.mcp_server.owner import proxy  # noqa: PLC0415
+
+        sys.argv = ["agrag-mcp", *arguments[1:]]
+        with patch.object(proxy, "run_proxy", partial(run_proxy, command)):
+            server_command.main()
+        return
     if proxy_version is None:
         anyio.run(run_proxy, command)
     else:

@@ -86,6 +86,18 @@ class TestSetupCodex:
         }
         assert after_second == after_first
 
+    def test_registers_the_chosen_profile(
+        self, codex_home: Path, tool_bin: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The registered entry starts the server with the profile."""
+        run_setup("codex", monkeypatch, "--profile", "ingestion")
+
+        servers = json.loads((codex_home / "mcp.json").read_text(encoding="utf-8"))
+        assert servers["agrag"] == {
+            "command": str(tool_bin / "agrag-mcp"),
+            "args": ["--profile", "ingestion"],
+        }
+
     def test_registers_bare_name_when_uv_does_not_report_the_bin_directory(
         self, codex_home: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

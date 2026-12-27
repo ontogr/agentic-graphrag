@@ -226,6 +226,38 @@ class TestStdioRefusal:
         assert b"at least one document key" in completed.stderr
         assert list(tmp_path.glob("agrag-*/*/discovery.json")) == []
 
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            ["--profile=retrieval"],
+            ["--profile", "retrieval"],
+            ["--profle", "ingestion"],
+            ["--profile"],
+            ["--profile="],
+            ["--profile", "ingestion", "--verbose"],
+            ["--profile=ingestion", "--profile=full"],
+            ["ingestion"],
+        ],
+    )
+    def test_an_argument_it_cannot_read_starts_no_server(
+        self, arguments: list[str], tmp_path: Path
+    ) -> None:
+        """A wrong selection never falls back to the full profile."""
+        completed = subprocess.run(
+            [sys.executable, "-m", "agrag.mcp_server", *arguments],
+            env=_server_environment("*", {"XDG_RUNTIME_DIR": str(tmp_path)}),
+            cwd=os.getcwd(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+
+        assert completed.returncode == 2
+        assert completed.stdout == b""
+        assert b"usage: agrag-mcp" in completed.stderr
+        assert list(tmp_path.glob("agrag-*/*/discovery.json")) == []
+
 
 class TestIngestRealPathRule:
     """File ingestion follows symbolic links to their real location."""

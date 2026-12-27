@@ -20,8 +20,8 @@ from pathlib import Path
 args = sys.argv[1:]
 if args[:2] == ["tool", "install"]:
     package, = [arg for arg in args[2:] if not arg.startswith("-")]
-    existing = Path(os.environ["UV_TOOL_BIN_DIR"], "agrag-mcp")
-    if existing.exists() and "--force" not in args:
+    bin_dir = os.environ.get("UV_TOOL_BIN_DIR")
+    if bin_dir and Path(bin_dir, "agrag-mcp").exists() and "--force" not in args:
         sys.exit("Executable already exists: agrag-mcp (use `--force` to overwrite)")
     Path(sys.argv[0]).with_name("installed-package").write_text(package)
 elif args == ["tool", "dir", "--bin"]:

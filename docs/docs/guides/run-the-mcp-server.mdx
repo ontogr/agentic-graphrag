@@ -123,7 +123,7 @@ The server registers the tools of one profile. Set the profile with `MCP_PROFILE
 | `retrieval-memory` | Answering questions, and keeping tasks and decisions. | `agrag_guide`, `agrag_list_documents`, the read tools, `agrag_search_themes`, and the task and decision tools, with `agrag_delete_task`, `agrag_redact_event`, and `agrag_reject_decision`. |
 | `ingestion` | Importing and maintaining documents, the schema, and the graph. | `agrag_guide`, `agrag_list_documents`, the add, update, delete, job, and pending work tools, and the schema, identity, community, and vector tools. |
 
-A call to a tool outside the profile fails. A profile chooses the tools and does not make the server read-only: `retrieval-memory` and `ingestion` accept writes. Set `MCP_READ_ONLY=true` to refuse every write.
+A call to a tool outside the profile fails. A profile limits the tool list that the local client gets. It is not authorization, and no profile takes the place of access control to the graph and the machine. A profile also does not make the server read-only: `retrieval-memory` and `ingestion` accept writes. Set `MCP_READ_ONLY=true` to refuse every write.
 
 In the `full` and `retrieval-memory` profiles, text that `agrag_open` returns whole can support a decision. Each document read in a session also counts for every task written in that session, so a narrower document scope can hide a task.
 

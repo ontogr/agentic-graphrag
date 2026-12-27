@@ -1237,6 +1237,23 @@ def _switch_profile(
 class TestProfiles:
     """One owner serves every profile, and each session has its own ids."""
 
+    @pytest.mark.parametrize(
+        "arguments", [["--profile", "ingestion"], ["--profile=ingestion"]]
+    )
+    async def test_the_profile_argument_takes_the_place_of_the_setting(
+        self, arguments: list[str], owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """Both forms of the argument serve the named profile."""
+        environment, runtime = owned_graph
+        parameters = _proxy_parameters(environment, runtime, MCP_PROFILE="full")
+        parameters.args = [str(_ENTRY), "cli", *arguments]
+
+        async with Client(parameters) as client:
+            names = {tool.name for tool in (await client.list_tools()).tools}
+
+        assert "agrag_add_document" in names
+        assert "agrag_search" not in names
+
     async def test_sessions_keep_their_profile_scope_and_ids(
         self, owned_graph: tuple[dict[str, str], Path]
     ) -> None:
