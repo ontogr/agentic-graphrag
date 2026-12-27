@@ -15,8 +15,9 @@ their queries. Evidence ids name passage text of one version of a document.
 
 - [**citation**](citation/index.md) – Check that cited evidence ids trace to evidence the caller fetched.
 - [**claims**](claims/index.md) – Read claims with their participants and the sources of their sentences.
-- [**contract**](contract/index.md) – Shared tool contract for the evidence functions, MCP tools and agent tools.
+- [**contract**](contract/index.md) – Shared tool contract for the evidence reader, MCP tools and agent tools.
 - [**cursors**](cursors/index.md) – Continue a search or a list from where an earlier page of it ended.
+- [**delivered**](delivered/index.md) – Record what a reader reply delivers, for the caller that keeps the record.
 - [**delivery**](delivery/index.md) – Deliver an answer as text in parts that a caller can continue.
 - [**discovery**](discovery/index.md) – Find entities, relations, claims and passages for one question, independently.
 - [**entities**](entities/index.md) – Find entities by name or meaning, and explore typed relations around one entity.
@@ -45,6 +46,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**CrossEncoderReranker**](rerank/CrossEncoderReranker.md) – A reranker backed by a FastEmbed cross-encoder.
 - [**EvidenceReader**](reader/EvidenceReader.md) – Answer retrieval calls from one view of the graph.
 - [**EvidenceView**](view/EvidenceView.md) – One caller's view. `open_view` makes it, and only the host may hold it.
+- [**GraphReadError**](reader/GraphReadError.md) – A call that failed because the graph could not be read.
 - [**PageReply**](reader/PageReply.md) – A reply that lists records, with the view that its ids belong to.
 - [**ReadError**](reader/ReadError.md) – A call that the reader cannot answer. The message says what to do.
 - [**SearchCursorError**](cursors/SearchCursorError.md) – A cursor that cannot continue the search or list it was passed to.
@@ -65,6 +67,7 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**inspect_claim**](inspection/inspect_claim.md) – Return one claim, and the requested categories about it.
 - [**inspect_entity**](inspection/inspect_entity.md) – Return the identity of one entity, and the requested categories about it.
 - [**inspect_relationship**](inspection/inspect_relationship.md) – Return one stated relation, and the requested categories about it.
+- [**keep_delivered_text**](delivered/keep_delivered_text.md) – Read the original text that an open call delivered and keep its outcomes.
 - [**list_connections**](links/list_connections.md) – Return one row for each record that the graph links to each given record.
 - [**navigate_document_tree**](navigate/navigate_document_tree.md) – Return the passages that one relation reaches from an evidence id.
 - [**open_records**](records/open_records.md) – Return the full stored record or the original text behind each handle.
@@ -74,10 +77,11 @@ their queries. Evidence ids name passage text of one version of a document.
 - [**search_evidence**](search/search_evidence.md) – Find up to `limit` visible passages that match a query.
 - [**search_records**](grouped/search_records.md) – Return rows of entities, relationships, claims and passages for one question.
 - [**search_themes**](themes/search_themes.md) – Find up to `limit` themes whose member passages match a query.
+- [**shown_document_keys**](delivered/shown_document_keys.md) – Return the keys of the documents that a reply shows.
 
 **Attributes:**
 
-- [**ConnectionKind**](reader/ConnectionKind.md) –
+- [**ConnectionKind**](contract/ConnectionKind.md) –
 - [**Reranker**](rerank/Reranker.md) –
-- [**SearchTarget**](reader/SearchTarget.md) –
-- [**SourceWindow**](reader/SourceWindow.md) –
+- [**SearchTarget**](contract/SearchTarget.md) –
+- [**SourceWindow**](contract/SourceWindow.md) –

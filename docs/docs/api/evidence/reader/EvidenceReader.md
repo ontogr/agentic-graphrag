@@ -6,7 +6,7 @@ sidebar_label: EvidenceReader
 # `agrag.evidence.reader.EvidenceReader` \{#agrag-evidence-reader-EvidenceReader}
 
 ```python
-EvidenceReader(store:GraphStore, embedder:Embedder, *, document_scope:frozenset[str], timeout_seconds:float, max_bytes:int, vector_store:VectorStore | None, reranker:Reranker | None, retrieval_settings:RetrievalSettings) -> None
+EvidenceReader(store:GraphStore, embedder:Embedder, *, document_scope:frozenset[str], timeout_seconds:float = DEFAULT_REQUEST_DEADLINE_SECONDS, reply_bytes:int = DEFAULT_REPLY_BYTES, vector_store:VectorStore | None = None, reranker:Reranker | None = None, retrieval_settings:RetrievalSettings | None = None) -> None
 ```
 
 Answer retrieval calls from one view of the graph.
@@ -16,6 +16,7 @@ creates one reader for each session or run.
 
 **Functions:**
 
+- [**evidence_id_of**](#agrag-evidence-reader-EvidenceReader-evidence_id_of) – Return the evidence id of an S or P handle that the current view shows.
 - [**find_path**](#agrag-evidence-reader-EvidenceReader-find_path) – Find the shortest chains between two entities.
 - [**get_started**](#agrag-evidence-reader-EvidenceReader-get_started) – Return the guide and the schema of the active graph, one part at a time.
 - [**list_neighbors**](#agrag-evidence-reader-EvidenceReader-list_neighbors) – List the stored links of known records.
@@ -28,10 +29,28 @@ creates one reader for each session or run.
 - **embedder** (<code>[Embedder](../../embedding/base/Embedder.md)</code>) – Embeds questions and relation texts. It should cache them.
 - **document_scope** (<code>frozenset\[str\]</code>) – Keys of the documents that the caller may read.
 - **timeout_seconds** (<code>float</code>) – The timeout of each read of the graph.
-- **max_bytes** (<code>int</code>) – The bytes that the text of one reply may take.
+- **reply_bytes** (<code>int</code>) – The bytes of one reply, status lines included.
 - **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Optional external vector store of the passage search.
 - **reranker** (<code>[Reranker](../rerank/Reranker.md) | None</code>) – Optional reranker of the passage search.
-- **retrieval_settings** (<code>[RetrievalSettings](../../retrieval/settings/RetrievalSettings.md)</code>) – Settings of the passage search.
+- **retrieval_settings** (<code>[RetrievalSettings](../../retrieval/settings/RetrievalSettings.md) | None</code>) – Settings of the passage search. Defaults to the
+  default settings.
+
+## `evidence_id_of` \{#agrag-evidence-reader-EvidenceReader-evidence_id_of}
+
+```python
+evidence_id_of(handle:str) -> str | None
+```
+
+Return the evidence id of an S or P handle that the current view shows.
+
+**Parameters:**
+
+- **handle** (<code>str</code>) – A handle from a reply of this reader. A handle of an earlier
+  view, or of any other kind of record, has no evidence id.
+
+**Returns:**
+
+- <code>str | None</code> – The `ev1:` id of the span or passage, or None.
 
 ## `find_path` \{#agrag-evidence-reader-EvidenceReader-find_path}
 
@@ -58,7 +77,7 @@ Find the shortest chains between two entities.
 ## `get_started` \{#agrag-evidence-reader-EvidenceReader-get_started}
 
 ```python
-get_started(cursor:str | None = None) -> str
+get_started(cursor:str | None = None) -> PageReply
 ```
 
 Return the guide and the schema of the active graph, one part at a time.
@@ -69,8 +88,8 @@ Return the guide and the schema of the active graph, one part at a time.
 
 **Returns:**
 
-- <code>str</code> – The part of the guide and schema, with the status that says whether more
-- <code>str</code> – follows.
+- <code>[PageReply](PageReply.md)</code> – The part of the guide and schema, with the status that says whether more
+- <code>[PageReply](PageReply.md)</code> – follows.
 
 **Raises:**
 
@@ -87,7 +106,7 @@ List the stored links of known records.
 **Parameters:**
 
 - **ids** (<code>Sequence\[str\] | None</code>) – Ids from any reply. Omit them with a cursor.
-- **kind** (<code>[ConnectionKind](ConnectionKind.md) | None</code>) – List only this kind of linked record.
+- **kind** (<code>[ConnectionKind](../contract/ConnectionKind.md) | None</code>) – List only this kind of linked record.
 - **relation** (<code>str | None</code>) – List only relationships of this type, as TYPE.
 - **cursor** (<code>str | None</code>) – The cursor of an earlier reply. Give it alone.
 
@@ -110,7 +129,7 @@ Open records and original text by id.
 **Parameters:**
 
 - **ids** (<code>Sequence\[str\] | None</code>) – Ids from any reply, or `ev1:` ids. Omit them with a cursor.
-- **scope** (<code>[SourceWindow](SourceWindow.md) | None</code>) – For S and P only. `window` adds one sentence on each side of an
+- **scope** (<code>[SourceWindow](../contract/SourceWindow.md) | None</code>) – For S and P only. `window` adds one sentence on each side of an
   S. `passage` gives the whole passage, and `previous` and `next`
   the passage beside it. Without it, S gives the cited words and P the
   whole passage.
@@ -135,7 +154,7 @@ Search the chosen kinds of record independently.
 **Parameters:**
 
 - **query** (<code>str | None</code>) – Words, a name or an id. Omit it with a cursor.
-- **target** (<code>[SearchTarget](SearchTarget.md)</code>) – The kinds of record to search. `graph` gives entities,
+- **target** (<code>[SearchTarget](../contract/SearchTarget.md)</code>) – The kinds of record to search. `graph` gives entities,
   relationships and claims, and any other value gives that kind only.
 - **within** (<code>str | None</code>) – A D id, to search only that document.
 - **cursor** (<code>str | None</code>) – The cursor of an earlier search. Give it alone.

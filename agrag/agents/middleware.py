@@ -38,6 +38,8 @@ class RunState:
         fetches: Outcomes of the original text delivered whole, by evidence id.
         consulted: Outcomes of all original text delivered, by evidence id and
             activation sequence.
+        shown_ids: ev1 ids that a reply showed without the whole text being
+            opened. An answer may cite them.
         read_document_keys: Keys of documents whose text this run delivered.
             They are recorded on the task with every event.
         decisions_read: Ids of decisions whose content this run received.
@@ -53,6 +55,7 @@ class RunState:
     retrieval_failed: bool = False
     fetches: dict[str, Any] = field(default_factory=dict)
     consulted: dict[tuple[str, int | None], FetchOutcome] = field(default_factory=dict)
+    shown_ids: set[str] = field(default_factory=set)
     read_document_keys: set[str] = field(default_factory=set)
     decisions_read: list[str] = field(default_factory=list)
     open_steps: dict[str, StepKind] = field(default_factory=dict)
@@ -151,11 +154,14 @@ class TaskEventMiddleware(AgentMiddleware):
 
     A tool that raises does not end the run. Its error is recorded as the tool
     result, the steps this run left in progress are marked failed, and the
-    model receives an error tool message so it can react.
+    model receives an error tool message so it can react. Without a task, nothing
+    is recorded, and the middleware only enforces the tool budget.
     """
 
-    def __init__(self, history: Any, task_name: str, run_state: RunState) -> None:
-        """Bind event capture to one task run."""
+    def __init__(
+        self, history: Any, task_name: str | None, run_state: RunState
+    ) -> None:
+        """Bind event capture to one task run, or to no task."""
         self._history = history
         self._task_name = task_name
         self._run_state = run_state
@@ -180,10 +186,7 @@ class TaskEventMiddleware(AgentMiddleware):
             )
         response = await handler(request)
         for message in response.result:
-            await record_event_or_flag(
-                self._history,
-                self._task_name,
-                self._run_state,
+            await self._record(
                 EventKind.MESSAGE,
                 role="assistant",
                 payload=_message_text(message),
@@ -197,10 +200,7 @@ class TaskEventMiddleware(AgentMiddleware):
     ) -> Any:
         """Record a tool call, then its result or the error that replaced it."""
         call = request.tool_call
-        await record_event_or_flag(
-            self._history,
-            self._task_name,
-            self._run_state,
+        await self._record(
             EventKind.TOOL_CALL,
             tool_name=call["name"],
             payload=json.dumps(
@@ -248,12 +248,30 @@ class TaskEventMiddleware(AgentMiddleware):
             )
         return result
 
-    async def _record_tool_result(self, call: Any, content: Any) -> Any:
-        """Store a result with the identifier of its originating tool call."""
+    async def _record(
+        self,
+        kind: EventKind,
+        *,
+        payload: str,
+        role: str | None = None,
+        tool_name: str | None = None,
+    ) -> Any:
+        """Append an event to the task, or do nothing when the run has no task."""
+        if self._task_name is None:
+            return None
         return await record_event_or_flag(
             self._history,
             self._task_name,
             self._run_state,
+            kind,
+            payload=payload,
+            role=role,
+            tool_name=tool_name,
+        )
+
+    async def _record_tool_result(self, call: Any, content: Any) -> Any:
+        """Store a result with the identifier of its originating tool call."""
+        return await self._record(
             EventKind.TOOL_RESULT,
             tool_name=call["name"],
             payload=json.dumps({"tool_call_id": call["id"], "content": content}),

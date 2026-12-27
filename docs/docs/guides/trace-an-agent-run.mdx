@@ -88,7 +88,7 @@ async def main() -> None:
         )
 
         await agent.ainvoke(
-            {"task_name": "headache-treatment", "question": "What treats headaches?"}
+            {"question": "What treats headaches?"}
         )
     finally:
         await graph_store.close()

@@ -150,7 +150,6 @@ async def main() -> None:
 
         # Ask a question about the document.
         result = await agent.ainvoke({
-            "task_name": "first-question",
             "question": "What are the main points of this document? Cite your sources.",
         })
         print(result["answer"])
@@ -162,6 +161,15 @@ asyncio.run(main())
 ```
 
 The script prints the answer with a numbered Sources list. The graph stays in a `.agrag` folder, so there is no database server to start.
+
+To keep a run as a task that later runs resume, pass a `task_name`:
+
+```python
+result = await agent.ainvoke({
+    "task_name": "first-question",
+    "question": "What are the main points of this document? Cite your sources.",
+})
+```
 
 To store the graph in Neo4j or FalkorDB, install the `neo4j` or `falkordb` extra and call `build_graph_store("neo4j")` or `build_graph_store("falkordb")`. [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends) lists the connection settings, and the [full quickstart](https://ontogr.github.io/agentic-graphrag/stable/get-started/quickstart) inspects the graph after the add. If you used 0.0.9, follow the [upgrade guide](https://ontogr.github.io/agentic-graphrag/stable/guides/upgrade-from-0-0-9) first.
 

@@ -1,4 +1,4 @@
-"""Agentic layer: one task-scoped evidence agent over the graph.
+"""Agentic layer: one evidence agent over the graph, optionally run on a task.
 
 ``build_agent`` is imported lazily because it needs the optional ``agents``
 extra. Importing this package does not require that extra.

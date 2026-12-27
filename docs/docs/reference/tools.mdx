@@ -51,7 +51,7 @@ The MCP column shows the exact names for MCP clients. For rows that also list th
 | Continue review propagation | `agrag_continue_decision_review` | Agent and MCP server |
 | Reject a decision | `agrag_reject_decision` | MCP server only. The agent cannot reject a human decision. |
 
-The agent works on one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `agrag_set_step` takes `result_event_sequence`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
+The agent works on at most one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `agrag_set_step` takes `result_event_sequence`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
 
 The agent records reads against the task it was started with.
 

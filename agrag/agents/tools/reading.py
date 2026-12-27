@@ -73,7 +73,7 @@ def make_reading_tools(  # noqa: PLR0915
     document_scope: frozenset[str],
     run_state: RunState,
     history: ConversationHistory | None = None,
-    task_name: str = "",
+    task_name: str | None = None,
     timeout: float,
     retrieval_settings: RetrievalSettings,
     reranker: Reranker | None = None,
@@ -91,7 +91,7 @@ def make_reading_tools(  # noqa: PLR0915
         run_state: The run that keeps the documents and text its replies show.
         history: Optional history that notes the evidence ids of each open call on
             the task.
-        task_name: The task that receives the notes.
+        task_name: The task that receives the notes. None writes no notes.
         timeout: The timeout of each read of the graph, in seconds.
         retrieval_settings: Settings of the passage and theme searches.
         reranker: Optional reranker of the passage search.
@@ -180,7 +180,7 @@ def make_reading_tools(  # noqa: PLR0915
                 consulted=run_state.consulted,
             )
             fetched = [i for i in run_state.fetches if i not in known]
-            if history is not None and fetched:
+            if history is not None and task_name is not None and fetched:
                 await record_event_or_flag(
                     history,
                     task_name,
@@ -255,6 +255,11 @@ def make_reading_tools(  # noqa: PLR0915
             )
             run_state.read_document_keys.update(
                 passage.document_key
+                for theme in found.themes
+                for passage in theme.passages
+            )
+            run_state.shown_ids.update(
+                passage.evidence_id
                 for theme in found.themes
                 for passage in theme.passages
             )

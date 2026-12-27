@@ -5,9 +5,9 @@ sidebar_label: core
 
 # `agrag.agents.tools.core` \{#agrag-agents-tools-core}
 
-Tools for scoped evidence, conversation history, and decisions.
+Tools for conversation history and decisions of the evidence agent.
 
 **Functions:**
 
-- [**make_core_tools**](make_core_tools.md) – Bind evidence, history, and decision tools to one trusted task scope.
+- [**make_core_tools**](make_core_tools.md) – Bind history and decision tools to one trusted task scope and run.
 - [**note_decision_read**](note_decision_read.md) – Record delivered decision ids on the run and on its task.

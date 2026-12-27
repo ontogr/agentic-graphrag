@@ -2,8 +2,7 @@
 
 import re
 from collections.abc import Sequence
-from pathlib import PurePath
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from agrag.common.data_models.evidence import (
     CitationSource,
@@ -25,8 +24,6 @@ def render_citations(
     answer: str,
     valid_ids: Sequence[str],
     fetched: Sequence[FetchOutcome],
-    *,
-    source_link_roots: dict[str, str] | None = None,
 ) -> tuple[str, list[FetchOutcome]]:
     """Replace validated inline IDs with numbered citations and a source list.
 
@@ -41,14 +38,11 @@ def render_citations(
         answer: Answer containing square-bracket evidence IDs, alone or grouped.
         valid_ids: IDs accepted by the final citation validation pass.
         fetched: Actual fetch outcomes from that run or session.
-        source_link_roots: Local directories mapped to HTTP(S) URL prefixes.
 
     Returns:
         Markdown answer and deduplicated fetched sources in citation order.
     """
-    rendered, numbered, sources = render_citation_parts(
-        answer, valid_ids, fetched, source_link_roots=source_link_roots
-    )
+    rendered, numbered, sources = render_citation_parts(answer, valid_ids, fetched)
     return append_sources(rendered, numbered), sources
 
 
@@ -57,20 +51,17 @@ def render_citation_parts(
     valid_ids: Sequence[str],
     fetched: Sequence[FetchOutcome],
     *,
-    source_link_roots: dict[str, str] | None = None,
     max_sources: int | None = None,
 ) -> tuple[str, list[CitationSource], list[FetchOutcome]]:
     """Number citations and collect sources before applying a response budget.
 
     A citation is replaced only when every id in its group resolves to a complete
-    fetch. Each citation links to its own passage lines when the source has a
-    link root. Code spans and existing Markdown links stay unchanged.
+    fetch. Code spans and existing Markdown links stay unchanged.
 
     Args:
         answer: Answer containing square-bracket evidence IDs, alone or grouped.
         valid_ids: IDs accepted by the final citation validation pass.
         fetched: Fetch outcomes from the same session or run.
-        source_link_roots: Local directories mapped to HTTP(S) URL prefixes.
         max_sources: The most source numbers to keep. Markers for later sources
             are removed. None keeps every source.
 
@@ -110,17 +101,12 @@ def render_citation_parts(
             reference = decode_evidence_id(evidence_id)
             key = (str(reference.document_node_id), reference.content_hash_prefix)
             if key not in numbered:
-                numbered[key] = _citation_source(
-                    len(numbered) + 1, source, source_link_roots or {}
-                )
+                numbered[key] = _citation_source(len(numbered) + 1, source)
             entry = numbered[key]
             if max_sources is not None and entry.number > max_sources:
                 continue
             marker = f"[{entry.number}]"
-            link = entry.link
-            if source_link_roots and source.evidence_id != entry.evidence_id:
-                link = _citation_source(entry.number, source, source_link_roots).link
-            if (destination := _source_uri(link)) is not None:
+            if (destination := _source_uri(entry.link)) is not None:
                 destination = quote(destination, safe=":/?#@!$&*+,;=%~.-_")
                 marker = f"[{marker}]({destination})"
             markers.setdefault(entry.number, marker)
@@ -172,9 +158,7 @@ def append_sources(answer: str, sources: Sequence[CitationSource]) -> str:
     return answer
 
 
-def _citation_source(
-    number: int, source: FetchOutcome, roots: dict[str, str]
-) -> CitationSource:
+def _citation_source(number: int, source: FetchOutcome) -> CitationSource:
     """Build a source entry with its best available reference."""
     location = source.location
     link = source.uri
@@ -186,29 +170,6 @@ def _citation_source(
             elif location.page_numbers:
                 pages = ", ".join(map(str, location.page_numbers))
                 link += f", page {pages}"
-        for root in sorted(roots, key=len, reverse=True):
-            prefix = _source_uri(roots[root])
-            if prefix is None:
-                continue
-            try:
-                relative = PurePath(path).relative_to(root)
-            except ValueError:
-                continue
-            if ".." in relative.parts:
-                continue
-            base = urlsplit(prefix)
-            mapped_path = (
-                f"{base.path.rstrip('/')}/{quote(relative.as_posix(), safe='/')}"
-            )
-            fragment = base.fragment
-            if (
-                location is not None
-                and location.line_start is not None
-                and location.line_end is not None
-            ):
-                fragment = f"L{location.line_start}-L{location.line_end}"
-            link = base._replace(path=mapped_path, fragment=fragment).geturl()
-            break
     return CitationSource(
         number=number,
         evidence_id=source.evidence_id,

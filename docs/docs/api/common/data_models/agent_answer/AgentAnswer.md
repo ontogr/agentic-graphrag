@@ -19,7 +19,7 @@ A final answer with an explicit evidence-support assessment.
 ## `answer` \{#agrag-common-data_models-agent_answer-AgentAnswer-answer}
 
 ```python
-answer: str = Field(description='Final answer text. Cite fetched evidence inline in square brackets immediately after each supported claim, using its full evidence id (for example [ev1:c:...]).')
+answer: str = Field(description='Final answer text. Cite a source inline in square brackets immediately after each supported claim. Use the S or P id that a reply shows, copied exactly, or an ev1: id from an opened source.')
 ```
 
 ## `citations` \{#agrag-common-data_models-agent_answer-AgentAnswer-citations}

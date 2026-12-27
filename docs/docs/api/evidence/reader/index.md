@@ -14,12 +14,7 @@ no other state, so a caller decides what to remember from the replies.
 **Classes:**
 
 - [**EvidenceReader**](EvidenceReader.md) – Answer retrieval calls from one view of the graph.
+- [**GraphReadError**](GraphReadError.md) – A call that failed because the graph could not be read.
 - [**PageReply**](PageReply.md) – A reply that lists records, with the view that its ids belong to.
 - [**ReadError**](ReadError.md) – A call that the reader cannot answer. The message says what to do.
 - [**SearchReply**](SearchReply.md) – The groups of a search, with the view that their ids belong to.
-
-**Attributes:**
-
-- [**ConnectionKind**](ConnectionKind.md) –
-- [**SearchTarget**](SearchTarget.md) –
-- [**SourceWindow**](SourceWindow.md) –

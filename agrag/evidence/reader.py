@@ -74,6 +74,7 @@ _KINDS = {
     "passages": HandleKind.PASSAGE,
     "sources": HandleKind.SPAN,
 }
+_SOURCE_KINDS = (HandleKind.SPAN, HandleKind.PASSAGE)
 # Rows of each group in a search of the graph, and in a search of one kind.
 _ROWS, _ROWS_OF_ONE_KIND = 10, 40
 # Records that one list of links loads for a reply. The size can keep it to fewer.
@@ -386,6 +387,23 @@ class EvidenceReader:
             _page("agrag_find_path", reply, state=state_line),
             reply,
         )
+
+    def evidence_id_of(self, handle: str) -> str | None:
+        """Return the evidence id of an S or P handle that the current view shows.
+
+        Args:
+            handle: A handle from a reply of this reader. A handle of an earlier
+                view, or of any other kind of record, has no evidence id.
+
+        Returns:
+            The ``ev1:`` id of the span or passage, or None.
+        """
+        if self._view is None:
+            return None
+        address = self._view.address(handle)
+        if address is None or address.kind not in _SOURCE_KINDS:
+            return None
+        return address.id
 
     async def _answer(
         self, run: Callable[[EvidenceView], Awaitable[_ReplyT]]

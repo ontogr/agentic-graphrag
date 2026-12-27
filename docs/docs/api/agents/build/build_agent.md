@@ -27,7 +27,8 @@ For a Relate graph, the project settings file configures reranking.
 
 **Returns:**
 
-- <code>Any</code> – An agent with `ainvoke({"task_name": ..., "question": ...})`.
+- <code>Any</code> – An agent with `ainvoke({"question": ...})`. Add `"task_name"` to run
+- <code>Any</code> – or resume a task.
 
 **Raises:**
 

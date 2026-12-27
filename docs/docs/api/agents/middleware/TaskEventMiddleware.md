@@ -6,7 +6,7 @@ sidebar_label: TaskEventMiddleware
 # `agrag.agents.middleware.TaskEventMiddleware` \{#agrag-agents-middleware-TaskEventMiddleware}
 
 ```python
-TaskEventMiddleware(history:Any, task_name:str, run_state:RunState) -> None
+TaskEventMiddleware(history:Any, task_name:str | None, run_state:RunState) -> None
 ```
 
 Bases: <code>AgentMiddleware</code>
@@ -15,7 +15,8 @@ Persist assistant messages, tool calls and tool results as task events.
 
 A tool that raises does not end the run. Its error is recorded as the tool
 result, the steps this run left in progress are marked failed, and the
-model receives an error tool message so it can react.
+model receives an error tool message so it can react. Without a task, nothing
+is recorded, and the middleware only enforces the tool budget.
 
 **Functions:**
 

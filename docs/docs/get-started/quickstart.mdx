@@ -136,10 +136,7 @@ async def main() -> None:
             llm_settings=AgentLLMSettings.from_openai_compatible_env(),
         )
         result = await agent.ainvoke(
-            {
-                "task_name": "first-question",
-                "question": "Who approves a vendor contract? Cite your sources.",
-            }
+            {"question": "Who approves a vendor contract? Cite your sources."}
         )
         print(result["status"])
         print(result["answer"])
@@ -160,7 +157,7 @@ BAML_LOG=off python ask.py
 
 The script prints the run status, such as `answered` or `budget_exhausted`, then the answer. The answer ends with a Sources list, and each number in the text refers to a passage the agent read. The wording of the answer varies with your model.
 
-Run the script again with the same `task_name`. Agentic GraphRAG resumes the task from its recorded events and steps.
+This run needs no task name, so it writes nothing to the graph. To keep a run as a task that later runs resume, pass a `task_name`. [Retrieve and answer](../guides/retrieve-and-answer.mdx) shows a task that resumes.
 
 ## Step 5: Look at the graph
 
