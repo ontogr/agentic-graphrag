@@ -202,10 +202,8 @@ See [Observability](../concepts/observability.mdx) and [Trace spans](../referenc
 
 ## Measure quality on your own data
 
-- Answer scores cover correctness, faithfulness, context precision, context recall, and citation accuracy. A judge model that you choose computes them.
+- DeepEval scores answers for correctness, faithfulness, and recall, and cited answers for citation faithfulness. A judge model that you choose computes the scores.
 - Each cited sentence is checked against the evidence that sentence cites.
-- Extraction is scored against hand-written answers, and duplicate groups are scored with standard clustering measures.
-- Agent runs can be scored from their traces.
 - A ready-made script runs the answer scores on your own documents and questions, and prints a table of results.
 
 See [Score on your own questions](../guides/score-agrag-on-your-questions.mdx).
@@ -215,6 +213,6 @@ See [Score on your own questions](../guides/score-agrag-on-your-questions.mdx).
 - Every component reads its settings from environment variables or a file, with a prefix for each area.
 - Point extraction, the agent, and the judge at one OpenAI-compatible endpoint, or give each its own.
 - Stored fingerprints of the schema and the extraction settings decide whether an update chunks again, extracts again, or skips the work.
-- You can install only the optional parts you use. They cover storage, local extraction, LLM calls, the agent, the MCP server, PDF reading, communities, tracing, and evaluation.
+- You can install only the optional parts you use. They cover storage, local extraction, LLM calls, the agent, the MCP server, PDF reading, communities, and tracing.
 
 See [Installation](./installation.mdx) and [Configuration](../reference/configuration.mdx).

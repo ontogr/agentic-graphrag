@@ -236,16 +236,6 @@
       "timeout": 60,
       "id": "neo4j-vector-weaviate",
       "reuse_neo4j": true
-    },
-    {
-      "id": "neo4j-benchmark-fixtures",
-      "name": "benchmark-fixtures",
-      "backend": "neo4j",
-      "paths": "tests/integration/benchmarks",
-      "workers": 0,
-      "dist": "loadscope",
-      "services": "",
-      "timeout": 60
     }
   ],
   "e2e": [

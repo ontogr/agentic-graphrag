@@ -2,9 +2,8 @@
 
 Each case drives real BAML calls against a local OpenAI-compatible server and
 checks the parent/child structure of the exported spans: under
-``asyncio.gather``, across retries, across a provider fallback, and through
-DeepEval's own scheduler. Nothing below the HTTP
-boundary is mocked, so a span that lost its parent fails here.
+``asyncio.gather``, across retries, and across a provider fallback. Nothing
+below the HTTP boundary is mocked, so a span that lost its parent fails here.
 """
 
 import asyncio
@@ -357,115 +356,3 @@ class TestFallback:
         ]
         assert served == ["secondary"]
         write_span_tree(span_tree_path("nesting_fallback_stalled_primary.json"), spans)
-
-
-class TestJudgeUnderDeepEvalScheduler:
-    """Judge spans nest under the caller's span through DeepEval's scheduler.
-
-    The tests are deliberately synchronous: ``deepeval.evaluate`` calls
-    ``loop.run_until_complete``, which cannot run inside the event loop
-    pytest-asyncio gives an ``async def`` test.
-    """
-
-    def _judge(self, local: LocalLLM, tracer: Any) -> Any:
-        """Return a judge pointed at the fake endpoint."""
-        from langchain_openai import ChatOpenAI  # noqa: PLC0415
-
-        from agrag.eval.judge import ChatModelJudge  # noqa: PLC0415
-
-        return ChatModelJudge(
-            ChatOpenAI(
-                model="requested-model",
-                api_key="sk-nesting-test-key",
-                base_url=local.url("ok"),
-                max_retries=0,
-            ),
-            "requested-model",
-            tracer=tracer,
-        )
-
-    def _metric(self, judge: Any) -> Any:
-        """Return a custom metric that calls the judge once per case."""
-        from deepeval.metrics import BaseMetric  # noqa: PLC0415
-        from deepeval.test_case import LLMTestCase  # noqa: PLC0415
-
-        class _JudgeMetric(BaseMetric):
-            """Call the judge and report success."""
-
-            def __init__(self) -> None:
-                """Build with no model of DeepEval's own."""
-                super().__init__()
-                self.threshold = 0.5
-
-            def _fill(self, *, is_async: bool) -> None:
-                """Record the score DeepEval reads off the metric."""
-                self.score = 1.0
-                self.success = True
-                self.reason = "judged"
-                self.evaluation_steps = []
-                self.evaluation_model = "requested-model"
-                self.strict_mode = False
-                self.async_mode = is_async
-                self.strict_thresh = 0.5
-                self.include_reason = True
-
-            def measure(self, test_case: LLMTestCase) -> Any:
-                """Run one judge call synchronously."""
-                judge.generate("rate this")
-                self._fill(is_async=False)
-                return self.score
-
-            async def a_measure(self, test_case: LLMTestCase) -> Any:
-                """Run one judge call asynchronously."""
-                await judge.a_generate("rate this")
-                self._fill(is_async=True)
-                return self.score
-
-        return _JudgeMetric()
-
-    @staticmethod
-    def _cases() -> list[Any]:
-        """Return two minimal test cases for the scheduler to run."""
-        from deepeval.test_case import LLMTestCase  # noqa: PLC0415
-
-        return [
-            LLMTestCase(input="q1", actual_output="a1"),
-            LLMTestCase(input="q2", actual_output="a2"),
-        ]
-
-    @staticmethod
-    def _assert_judges_nested(
-        exporter: InMemorySpanExporter, expected: int
-    ) -> tuple[ReadableSpan, ...]:
-        """Assert the judge spans hang under the root, and count them."""
-        spans = exporter.get_finished_spans()
-        judges = [span for span in spans if span.name == "agrag.eval.judge"]
-        assert len(judges) == expected
-        for span in judges:
-            assert "root" in _ancestor_names(span, spans)
-        return spans
-
-    @pytest.mark.parametrize("run_async", [False, True], ids=["sync", "async"])
-    def test_evaluation_nests_the_judge_spans(
-        self, local: LocalLLM, run_async: bool
-    ) -> None:
-        """deepeval.evaluate keeps the nesting with either scheduler."""
-        from deepeval import evaluate  # noqa: PLC0415
-        from deepeval.evaluate.configs import AsyncConfig  # noqa: PLC0415
-
-        exporter = InMemorySpanExporter()
-        provider = TracerProvider()
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
-        tracer = provider.get_tracer("test")
-        metric = self._metric(self._judge(local, tracer))
-
-        with tracer.start_as_current_span("root"):
-            evaluate(
-                test_cases=self._cases(),
-                metrics=[metric],
-                async_config=AsyncConfig(run_async=run_async),
-            )
-
-        spans = self._assert_judges_nested(exporter, 2)
-        name = "async" if run_async else "sync"
-        write_span_tree(span_tree_path(f"nesting_judge_{name}.json"), spans)

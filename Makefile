@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := test
 
-.PHONY: test-unit test-cov test-ingestion test-retrieval bench-lite bench bench-dry bench-clean bench-extraction test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-changed test-resolution test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
+.PHONY: test-unit test-cov test-ingestion test-retrieval test-cov-map test-cov-map-suites sync sync-docs-pins baml-gen lint-actions test test-changed test-resolution test-integration test-isolation test-e2e test-all dev-services-up dev-services-down cov-report cov lint-typing lint-style lint-fmt lint-check lint-typos lint-all security-bandit security-audit security build wheel-test clean help changelog docs-api docs-install docs-dev docs-build docs-lint-links docs-check-version docs-version docs-test
 
 export UV_LOCKED = 1
 
@@ -17,10 +17,6 @@ help:
 	@echo "  make test-integration - Run the Relate integration suite (SUITE=integration for all backends)"
 	@echo "  make test-e2e         - Run the full E2E suite set (requires Neo4j)"
 	@echo "  make test-all         - Run unit, integration, and e2e tests in order"
-	@echo "  make bench-lite DOMAIN=<name> - Run a benchmark on its lite set (requires Docker, Neo4j and an LLM key)"
-	@echo "  make bench DOMAIN=<name> - Run a benchmark on its full set; asks first (same requirements)"
-	@echo "  make bench-dry DOMAIN=<name> MODE=lite|full - Bound calls and tokens without a model"
-	@echo "  make bench-clean      - Delete the benchmark graphs and volumes"
 	@echo "  make test-cov-map     - Run all suites with JUnit files and per-test coverage contexts"
 	@echo "  make dev-services-up  - Start local Neo4j, FalkorDB and Weaviate for integration tests"
 	@echo "  make dev-services-down - Stop and remove local backend services and their data"
@@ -162,32 +158,6 @@ test-all: test-unit
 	$(MAKE) test-integration SUITE=integration
 	$(MAKE) test-e2e
 
-# Benchmark runs are manual, cost real model calls, and never run in CI. See
-# benchmarks/README.md.
-MODE ?= lite
-FIXTURE ?= benchmarks/fixtures/extraction/kpi_edgar
-EXTRACTOR ?= llm
-PLANTED_FIXTURE ?= benchmarks/fixtures/planted_error/financial
-REPEATS ?= 1
-
-bench-lite:
-	uv run python -m benchmarks run $(DOMAIN) --mode lite
-
-bench:
-	uv run python -m benchmarks run $(DOMAIN) --mode full
-
-bench-dry:
-	uv run python -m benchmarks dry-run $(DOMAIN) --mode $(MODE)
-
-bench-extraction:
-	uv run python -m benchmarks extraction $(FIXTURE) --extractor $(EXTRACTOR)
-
-bench-planted:
-	uv run python -m benchmarks planted-error $(PLANTED_FIXTURE) --repeats $(REPEATS)
-
-bench-clean:
-	uv run python -m benchmarks clean
-
 dev-services-up:
 	docker compose -f docker/docker-compose.ci.yml up -d --wait --wait-timeout 420
 
@@ -200,7 +170,7 @@ cov-report:
 cov: test-cov cov-report
 
 lint-typing:
-	uv run ty check agrag/ benchmarks/ examples/ tests/ docs/conftest.py .github/scripts/
+	uv run ty check agrag/ examples/ tests/ docs/conftest.py .github/scripts/
 
 lint-style:
 	uv run ruff check .
@@ -250,7 +220,7 @@ clean:
 DOCS_GRIPPE2MD ?= uv run --group docs griffe2md
 DOCS_PYTHON ?= uv run python
 # Community APIs live in agrag.ingestion.community, not agrag.communities.
-DOCS_API_PKGS ?= agents chunking common embedding eval graphdb ingestion loaders observability retrieval evidence history decisions schema vectordb
+DOCS_API_PKGS ?= agents chunking common embedding graphdb ingestion loaders observability retrieval evidence history decisions schema vectordb
 
 docs-api:
 	mkdir -p docs/docs/api

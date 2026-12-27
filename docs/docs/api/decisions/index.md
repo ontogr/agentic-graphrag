@@ -1,6 +1,6 @@
 ---
 title: agrag.decisions
-sidebar_position: 14
+sidebar_position: 13
 ---
 
 

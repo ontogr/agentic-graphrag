@@ -47,10 +47,6 @@ _SPEC.loader.exec_module(ci_changes)
         (["tests/integration/example.py"], {"unit": True, "backend_tests": True}),
         (["tests/fixtures/sample.json"], {"unit": True, "backend_tests": True}),
         (
-            ["benchmarks/example.py"],
-            {"typing": True, "unit": True, "backend_tests": False},
-        ),
-        (
             [".github/scripts/docs_api_links.py"],
             {
                 "python_lint": True,

@@ -71,16 +71,6 @@ agents = [
     "deepagents>=0.7.15",
     "langchain-openai>=1.0",
 ]
-eval = [
-    "deepeval>=4.2.6",
-    "agentevals>=0.0.9",
-    "er-evaluation>=2.3.0",
-    "scikit-learn>=1.5",
-    "scipy>=1.14",
-    "langchain-openai>=1.0",
-    "opentelemetry-sdk>=1.20",
-    "openinference-instrumentation-langchain>=0.1.76,<0.2",
-]
 community = ["graspologic-native>=1.2.5"]
 schema-formats = ["rdflib>=7.1"]
 
@@ -135,12 +125,7 @@ docs = [
   "pytest-markdown-docs>=0.9.2",
   "pytest-forked>=1.6.0",
 ]
-benchmarks = [
-  "huggingface_hub>=0.30",
-  "tiktoken",
-  "rouge-score>=0.1.2",
-  "pyarrow>=15",
-]
+examples = ["deepeval>=4.3.7"]
 torch-cpu = [
   "torch",
   "torchvision",
@@ -259,21 +244,14 @@ signature_crossrefs = true
 # Fixtures under tests/**/fixtures/ hold deliberately non-UTF-8 bytes (latin-1,
 # UTF-16 with BOM) and intentional odd words that exercise decode edge cases.
 # thoughts/ holds vendored reference repos and research notes, not this project's
-# own prose (see the matching [tool.ruff] extend-exclude). benchmarks/fixtures/ holds
-# question ids and quotes from public datasets, misspellings included.
-# benchmarks/results/ holds run records, whose ids and hashes look like words.
+# own prose (see the matching [tool.ruff] extend-exclude).
 extend-exclude = [
   "tests/**/fixtures/**",
-  "benchmarks/fixtures/**",
-  "benchmarks/results/**",
   "thoughts/**",
   "agrag/llm/baml_client/**",
 ]
 
 [tool.typos.default.extend-words]
-# The HealthBench grader prompt in benchmarks/grading/healthbench.py is kept word
-# for word, including this misspelling.
-critera = "critera"
 # Deliberate misspellings in schema-loader tests that check the error hints.
 defalt = "defalt"
 entites = "entites"

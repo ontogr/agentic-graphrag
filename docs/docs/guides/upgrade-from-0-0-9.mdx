@@ -9,8 +9,9 @@ An upgrade from agentic-graphrag 0.0.9 changes the install extras, several setti
 | Setting or surface | 0.0.9 | Now |
 | --- | --- | --- |
 | `mcp` and `llm` extras | Optional extras | Removed. `mcp`, `baml-py` and `relate-db` are base dependencies. |
-| `LLM_MODEL_ID`, `AGENT_LLM_MODEL_ID`, `EVAL_JUDGE_MODEL_ID` | Model settings | Renamed to `LLM_MODEL_NAME`, `AGENT_LLM_MODEL_NAME`, `EVAL_JUDGE_MODEL_NAME` |
+| `LLM_MODEL_ID`, `AGENT_LLM_MODEL_ID` | Model settings | Renamed to `LLM_MODEL_NAME`, `AGENT_LLM_MODEL_NAME` |
 | `EMBEDDING_MODEL` | Embedding model setting | Renamed to `EMBEDDING_MODEL_NAME` |
+| `agrag.eval` and the `eval` extra | Metric functions and the judge settings | Removed. Use DeepEval directly, as shown in [Score on your own questions](./score-agrag-on-your-questions.mdx). |
 | Stored graph properties | `document_id`, `seq` and others | `document_node_id`, `sequence` and others, with no migration |
 | `MCP_GRAPH_STORE` | `neo4j` | `relate` |
 | `EXTRACTION_MODE` | `hybrid` | `llm` |
@@ -38,7 +39,6 @@ The old names are no longer read, so a setting under an old name falls back to t
 | --- | --- |
 | `LLM_MODEL_ID` | `LLM_MODEL_NAME` |
 | `AGENT_LLM_MODEL_ID` | `AGENT_LLM_MODEL_NAME` |
-| `EVAL_JUDGE_MODEL_ID` | `EVAL_JUDGE_MODEL_NAME` |
 | `EMBEDDING_MODEL` | `EMBEDDING_MODEL_NAME` |
 
 Change them in `.env`, in your shell, and in the `env` block of each MCP client entry.
