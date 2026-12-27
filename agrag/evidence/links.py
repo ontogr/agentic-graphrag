@@ -24,6 +24,7 @@ from agrag.common.data_models.expansion import (
     RelationshipRef,
     SourceRef,
 )
+from agrag.common.data_models.inspection import Inventory
 from agrag.common.data_models.record_view import (
     HandleKind,
     ItemStatus,
@@ -235,7 +236,7 @@ class _Origin:
         rows: The kind and id of each linked record, in order.
         notes: What part a linked record has in the link.
         sources: The places behind the rows of kind ``SPAN``, by evidence id.
-        failed: Whether a kind of link could not be read whole.
+        failed: Whether a read of a kind of link failed, which a retry may fix.
     """
 
     handle: str
@@ -368,14 +369,16 @@ def _origin(
     shown = view.handle(address.kind, address.id)
     name = getattr(found.record, "name", "")
     label = f"{name} [{shown}]" if name else shown
-    counts, failed = [], []
+    counts, missing = [], []
+    broken = False
     rows: list[tuple[HandleKind, str]] = []
     notes: dict[tuple[HandleKind, str], str] = {}
     sources: dict[str, SourceRef] = {}
     for kind in kinds:
-        links = _connections(found, _LINKS[address.kind][kind])
-        if links is None:
-            failed.append(_read_failed(KIND_WORDS[kind]))
+        links, unread = _connections(found, _LINKS[address.kind][kind])
+        if unread is not None:
+            missing.append(_unread_text(KIND_WORDS[kind], unread))
+            broken |= unread.status is DiscoveryStatus.FAILED
             continue
         if relation_type:
             links = [item for item in links if _relation_type(item) == relation_type]
@@ -399,13 +402,13 @@ def _origin(
         text = f"{handle} lies in passage {shown}. {text}"
     return _Origin(
         handle,
-        " ".join([text, *failed]),
-        ItemStatus.PARTIAL if failed else ItemStatus.OK,
+        " ".join([text, *missing]),
+        ItemStatus.PARTIAL if missing else ItemStatus.OK,
         label,
         rows,
         notes,
         sources,
-        bool(failed),
+        broken,
     )
 
 
@@ -414,17 +417,30 @@ def _read_failed(what: str) -> str:
     return f"The read of its {what} failed. This is not a zero."
 
 
+def _unread_text(what: str, inventory: Inventory[Connection]) -> str:
+    """Return the sentence for links that were not read, and why."""
+    if inventory.status is DiscoveryStatus.UNAVAILABLE:
+        return f"Its {what} are not read: {inventory.detail}. This is not a zero."
+    return _read_failed(what)
+
+
 def _connections(
     found: Expansion, wanted: Sequence[ConnectionKind]
-) -> list[Connection] | None:
-    """Return the connections of some kinds, or None when one could not be read."""
+) -> tuple[list[Connection], Inventory[Connection] | None]:
+    """Return the connections of some kinds, and the first inventory not read whole.
+
+    The second value is None when every kind was read. An inventory that is
+    ``unavailable`` is not read whole, so it adds no connections and no zero.
+    """
     records = []
     for item in wanted:
         inventory = getattr(found, item.value)
-        if inventory is None or inventory.status is DiscoveryStatus.FAILED:
-            return None
+        if inventory is None:
+            return [], Inventory[Connection](status=DiscoveryStatus.FAILED)
+        if inventory.status in (DiscoveryStatus.FAILED, DiscoveryStatus.UNAVAILABLE):
+            return [], inventory
         records += inventory.records
-    return records
+    return records, None
 
 
 def _linked_id(connection: Connection, kind: HandleKind) -> str:
