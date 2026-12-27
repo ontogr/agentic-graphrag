@@ -77,6 +77,9 @@ class SessionState:
         read_decision_ids: Ids of the decisions that decision reads of this
             session delivered. Every task write of the session records them on
             its task.
+        read_task_names: Names of the tasks whose events, steps or resume view
+            this session delivered. Every task write of the session records the
+            documents behind them on its task.
         fetched_evidence: Complete fetch outcomes used by history and decision
             citation checks. Original text that ``agrag_open`` delivered whole
             adds its outcomes here.
@@ -98,6 +101,7 @@ class SessionState:
     retention: HistoryRetention
     read_document_keys: set[str] = field(default_factory=set)
     read_decision_ids: set[str] = field(default_factory=set)
+    read_task_names: set[str] = field(default_factory=set)
     fetched_evidence: dict[str, Any] = field(default_factory=dict)
     consulted_evidence: dict[tuple[str, int | None], FetchOutcome] = field(
         default_factory=dict

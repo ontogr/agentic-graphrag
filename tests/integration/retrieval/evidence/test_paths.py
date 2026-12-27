@@ -11,9 +11,12 @@ import pytest
 
 from agrag.common.data_models.evidence import EvidenceCoverage
 from agrag.common.data_models.record_view import HandleKind
-from agrag.evidence import EvidenceView, find_paths, open_view
+from agrag.evidence import EvidenceView, ViewChangedError, find_paths, open_view
 from tests.integration._backend import isolated_test_store
-from tests.integration.retrieval.evidence._corpus import make_document
+from tests.integration.retrieval.evidence._corpus import (
+    make_document,
+    named_documents,
+)
 from tests.integration.retrieval.evidence._join import join_equal_names
 from tests.integration.retrieval.evidence._scripted import (
     LATER,
@@ -54,13 +57,19 @@ def _plain(text: str) -> str:
     return re.sub(r" \[[A-Z]\d+\]|\b[A-Z]\d+(?:  |, )", "", text)
 
 
-_NAMED_DOCUMENT = re.compile(r"\bD[1-9][0-9]{0,8}[a-z]{0,8}\b")
-
-
-def _named_documents(view: EvidenceView, text: str) -> set[str]:
-    """Return the keys of the documents that a text names by handle."""
-    handles = _NAMED_DOCUMENT.findall(text)
-    return {address.id for handle in handles if (address := view.address(handle))}
+# Writes to the people. A visible relation is one that a passage of the scope states.
+ADD_ANA_TRUSTS_ELI = """
+MATCH (:Document {document_key: $key})-[:HAS_PART]->(c:Chunk)
+    -[:MENTIONED_IN]->(a:_Node {name: 'Ana'}),
+    (c)-[:MENTIONED_IN]->(e:_Node {name: 'Eli'})
+WITH c, a, e LIMIT 1
+CREATE (a)-[:TRUSTS {id: 'ana-trusts-eli',
+    source_chunk_ids: [c.id], quotes: [c.id + ' Ana trusts Eli.']}]->(e)
+"""
+REMOVE_HIDDEN_ANA_TRUSTS_FAY = """
+MATCH (:_Node {name: 'Ana'})-[r:TRUSTS]->(:_Node {name: 'Fay'})
+DELETE r
+"""
 
 
 class TestPaths:
@@ -131,4 +140,38 @@ class TestPaths:
         assert [item for part in pages for item in part.items] == whole.items
         for part in [whole, *pages]:
             listed = {key for item in part.items for key in item.documents}
-            assert _named_documents(view, part.text) <= listed
+            assert named_documents(view, part.text) <= listed
+
+    async def test_a_visible_change_while_paused_ends_the_search(
+        self,
+        people: tuple[EvidenceView, dict[str, str]],
+    ) -> None:
+        """A paused search is refused, and never reports that no chain exists."""
+        view, handle = people
+        access = {"view_id": view.view_id, "scope": view.scope}
+        paused = await find_paths(
+            view, handle["Ana"], handle["Eli"], seconds=0, **access
+        )
+        assert paused.coverage is EvidenceCoverage.INTERRUPTED
+
+        await view.store.execute_write(ADD_ANA_TRUSTS_ELI, {"key": PUPILS})
+
+        with pytest.raises(ViewChangedError):
+            await find_paths(view, cursor=paused.next_cursor, **access)
+
+    async def test_a_hidden_change_lets_a_paused_search_go_on(
+        self,
+        people: tuple[EvidenceView, dict[str, str]],
+    ) -> None:
+        """Passages and relationships outside the scope do not end a search."""
+        view, handle = people
+        access = {"view_id": view.view_id, "scope": view.scope}
+        ends = (handle["Ana"], handle["Fay"])
+        whole = await find_paths(view, *ends, **access)
+        page = await find_paths(view, *ends, seconds=0, **access)
+
+        await view.store.execute_write(REMOVE_HIDDEN_ANA_TRUSTS_FAY, {})
+        while page.coverage is EvidenceCoverage.INTERRUPTED:
+            page = await find_paths(view, cursor=page.next_cursor, seconds=0, **access)
+
+        assert page.text == whole.text

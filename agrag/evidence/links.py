@@ -24,6 +24,7 @@ from agrag.common.data_models.expansion import (
     RelationshipRef,
     SourceRef,
 )
+from agrag.common.data_models.inspection import Inventory
 from agrag.common.data_models.record_view import (
     HandleKind,
     ItemStatus,
@@ -243,7 +244,7 @@ class _Origin:
         rows: The kind and id of each linked record, in order.
         notes: What part a linked record has in the link.
         sources: The places behind the rows of kind ``SPAN``, by evidence id.
-        failed: Whether a kind of link could not be read whole.
+        failed: Whether a read of a kind of link failed, which a retry may fix.
     """
 
     handle: str
@@ -376,14 +377,16 @@ def _origin(
     shown = view.handle(address.kind, address.id)
     name = getattr(found.record, "name", "")
     label = f"{name} [{shown}]" if name else shown
-    counts, failed = [], []
+    counts, unread_kinds = [], []
+    broken = False
     rows: list[tuple[HandleKind, str]] = []
     notes: dict[tuple[HandleKind, str], str] = {}
     sources: dict[str, SourceRef] = {}
     for kind in kinds:
-        links = _connections(found, _LINKS[address.kind][kind])
-        if links is None:
-            failed.append(_read_failed(KIND_WORDS[kind]))
+        links, unread = _connections(found, _LINKS[address.kind][kind])
+        if unread is not None:
+            unread_kinds.append((KIND_WORDS[kind], unread))
+            broken |= unread.status is DiscoveryStatus.FAILED
             continue
         if relation_type:
             links = [item for item in links if _relation_type(item) == relation_type]
@@ -405,15 +408,16 @@ def _origin(
     text = f"Links of {label}: {', '.join(counts) or 'none read'}."
     if shown != handle:
         text = f"{handle} lies in passage {shown}. {text}"
+    missing = _unread_texts(unread_kinds)
     return _Origin(
         handle,
-        " ".join([text, *failed]),
-        ItemStatus.PARTIAL if failed else ItemStatus.OK,
+        " ".join([text, *missing]),
+        ItemStatus.PARTIAL if missing else ItemStatus.OK,
         label,
         rows,
         notes,
         sources,
-        bool(failed),
+        broken,
     )
 
 
@@ -422,17 +426,45 @@ def _read_failed(what: str) -> str:
     return f"The read of its {what} failed. This is not a zero."
 
 
+def _unread_texts(unread: Sequence[tuple[str, Inventory[Connection]]]) -> list[str]:
+    """Return a sentence for each reason that links were not read.
+
+    Kinds that are not read for the same reason share one sentence. A failed read
+    keeps its own sentence.
+    """
+    texts = []
+    by_reason: dict[str | None, list[str]] = {}
+    for what, inventory in unread:
+        if inventory.status is DiscoveryStatus.UNAVAILABLE:
+            by_reason.setdefault(inventory.detail, []).append(what)
+        else:
+            texts.append(_read_failed(what))
+    for detail, whats in by_reason.items():
+        if len(whats) == 1:
+            names = whats[0]
+        else:
+            names = f"{', '.join(whats[:-1])} and {whats[-1]}"
+        texts.append(f"Its {names} are not read: {detail}. This is not a zero.")
+    return texts
+
+
 def _connections(
     found: Expansion, wanted: Sequence[ConnectionKind]
-) -> list[Connection] | None:
-    """Return the connections of some kinds, or None when one could not be read."""
+) -> tuple[list[Connection], Inventory[Connection] | None]:
+    """Return the connections of some kinds, and the first inventory not read whole.
+
+    The second value is None when every kind was read. An inventory that is
+    ``unavailable`` is not read whole, so it adds no connections and no zero.
+    """
     records = []
     for item in wanted:
         inventory = getattr(found, item.value)
-        if inventory is None or inventory.status is DiscoveryStatus.FAILED:
-            return None
+        if inventory is None:
+            return [], Inventory[Connection](status=DiscoveryStatus.FAILED)
+        if inventory.status in (DiscoveryStatus.FAILED, DiscoveryStatus.UNAVAILABLE):
+            return [], inventory
         records += inventory.records
-    return records
+    return records, None
 
 
 def _linked_id(connection: Connection, kind: HandleKind) -> str:

@@ -28,6 +28,7 @@ from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.provenance import BoundingBox, PageSpan
 from agrag.embedding.base import Embedder
+from agrag.evidence import EvidenceView
 from agrag.evidence.ids import encode_evidence_id
 from agrag.ingestion.extract import Extractor
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
@@ -334,3 +335,12 @@ def make_sectioned_document(
         line_count=text.count("\n") + 1,
         sections=document_sections,
     )
+
+
+_NAMED_DOCUMENT = re.compile(r"\bD[1-9][0-9]{0,8}[a-z]{0,8}\b")
+
+
+def named_documents(view: EvidenceView, text: str) -> set[str]:
+    """Return the keys of the documents that a text names by handle."""
+    handles = _NAMED_DOCUMENT.findall(text)
+    return {address.id for handle in handles if (address := view.address(handle))}
