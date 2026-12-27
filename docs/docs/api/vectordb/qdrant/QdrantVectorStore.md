@@ -31,6 +31,7 @@ Use and close each store instance on the event loop that initializes it.
 - [**delete**](#agrag-vectordb-qdrant-QdrantVectorStore-delete) – Delete in batches of 256 and wait for the changes to become visible.
 - [**delete_collection**](#agrag-vectordb-qdrant-QdrantVectorStore-delete_collection) – Remove a collection; an absent collection is already deleted.
 - [**ensure_collection**](#agrag-vectordb-qdrant-QdrantVectorStore-ensure_collection) – Create both vector indexes or reject a mismatched existing index.
+- [**fetch**](#agrag-vectordb-qdrant-QdrantVectorStore-fetch) – Retrieve stored records in batches of 256, omitting missing IDs.
 - [**hybrid_search**](#agrag-vectordb-qdrant-QdrantVectorStore-hybrid_search) – Fuse dense and BM25 ranks; alpha endpoints select one leg exactly.
 - [**initialize**](#agrag-vectordb-qdrant-QdrantVectorStore-initialize) – Connect once, authenticate and check that the server is reachable.
 - [**list_ids**](#agrag-vectordb-qdrant-QdrantVectorStore-list_ids) – Page ascending UUIDs, excluding the cursor even if it still exists.
@@ -102,6 +103,14 @@ ensure_collection(kind:VectorKind, *, dimensions:int, distance:Distance) -> None
 ```
 
 Create both vector indexes or reject a mismatched existing index.
+
+## `fetch` \{#agrag-vectordb-qdrant-QdrantVectorStore-fetch}
+
+```python
+fetch(kind:VectorKind, ids:Sequence[UUID]) -> dict[UUID, VectorRecord]
+```
+
+Retrieve stored records in batches of 256, omitting missing IDs.
 
 ## `hybrid_search` \{#agrag-vectordb-qdrant-QdrantVectorStore-hybrid_search}
 

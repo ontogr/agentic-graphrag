@@ -158,7 +158,7 @@ class EvidenceReader:
             document_scope: Keys of the documents that the caller may read.
             timeout_seconds: The timeout of each read of the graph.
             reply_bytes: The bytes of one reply, status lines included.
-            vector_store: Optional external vector store of the passage search.
+            vector_store: Optional external vector store of the graph.
             reranker: Optional reranker of the passage search.
             retrieval_settings: Settings of the passage search. Defaults to the
                 default settings.

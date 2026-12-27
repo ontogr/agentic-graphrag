@@ -156,7 +156,7 @@ async def search_records(
             sets no limit.
         cursor: The ``next_cursor`` of one group of an earlier reply. It stands for the
             question, the kind and the document, so give none of them with it.
-        vector_store: Optional external vector store of the passage search.
+        vector_store: Optional external vector store of the graph.
         reranker: Optional reranker of the passage search.
         settings: Settings of the passage search.
 

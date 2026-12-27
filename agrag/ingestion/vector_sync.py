@@ -238,7 +238,11 @@ class VectorSync:
     ) -> VectorRepairResult:
         """Restore missing vectors and optionally delete store-only ids."""
         result = VectorRepairResult()
-        selected_kinds = tuple(VectorKind) if kinds is None else tuple(kinds)
+        selected_kinds = (
+            tuple(kind for kind in VectorKind if kind is not VectorKind.RELATION)
+            if kinds is None
+            else tuple(kinds)
+        )
         for kind in selected_kinds:
             counts = VectorRepairCounts()
             missing: list[UUID] = []

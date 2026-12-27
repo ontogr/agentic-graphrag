@@ -7,9 +7,11 @@ sidebar_label: VectorKind
 
 Bases: <code>StrEnum</code>
 
-Collections for chunks, claims, raw entities and communities.
+Collections for chunks, claims, raw entities, communities and relations.
 
-Each member names the external collection that holds one kind of vector.
+Each member names the external collection that holds one kind of vector. A
+relation record holds the embedding of one text of a relation, and its id is
+the text id.
 
 **Attributes:**
 
@@ -17,6 +19,7 @@ Each member names the external collection that holds one kind of vector.
 - [**CLAIM**](#agrag-common-data_models-vector_record-VectorKind-CLAIM) –
 - [**COMMUNITY**](#agrag-common-data_models-vector_record-VectorKind-COMMUNITY) –
 - [**ENTITY**](#agrag-common-data_models-vector_record-VectorKind-ENTITY) –
+- [**RELATION**](#agrag-common-data_models-vector_record-VectorKind-RELATION) –
 
 ## `CHUNK` \{#agrag-common-data_models-vector_record-VectorKind-CHUNK}
 
@@ -40,4 +43,10 @@ COMMUNITY = 'communities'
 
 ```python
 ENTITY = 'entities'
+```
+
+## `RELATION` \{#agrag-common-data_models-vector_record-VectorKind-RELATION}
+
+```python
+RELATION = 'relations'
 ```

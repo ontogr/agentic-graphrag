@@ -31,7 +31,7 @@ that the groups before it left.
   sets no limit.
 - **cursor** (<code>str | None</code>) – The `next_cursor` of one group of an earlier reply. It stands for the
   question, the kind and the document, so give none of them with it.
-- **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Optional external vector store of the passage search.
+- **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Optional external vector store of the graph.
 - **reranker** (<code>[Reranker](../rerank/Reranker.md) | None</code>) – Optional reranker of the passage search.
 - **settings** (<code>[RetrievalSettings](../../retrieval/settings/RetrievalSettings.md) | None</code>) – Settings of the passage search.
 

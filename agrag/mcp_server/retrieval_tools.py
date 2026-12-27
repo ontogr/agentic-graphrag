@@ -89,7 +89,7 @@ def register_retrieval_tools(
         store: The graph store to read.
         embedder: Embeds questions and relation texts. It should cache them.
         sessions: Gives the scope, the limits and the reader of each session.
-        vector_store: Optional external vector store of the passage search.
+        vector_store: Optional external vector store of the graph.
         reranker: Optional reranker of the passage search.
         retrieval_settings: Settings of the passage search.
         remember_reads: Whether a session keeps what its replies show. Task writes
