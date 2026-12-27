@@ -385,6 +385,7 @@ class TestRelationsEvidenceQueries:
             {
                 "document_node_id": document_id,
                 "keep_node_ids": [self._id(f"new_{name}") for name in keep],
+                "version_id": "v2",
                 "closed_at": closed_at,
                 "job_id": None,
             },
