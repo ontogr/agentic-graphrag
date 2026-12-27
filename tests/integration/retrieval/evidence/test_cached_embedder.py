@@ -75,6 +75,31 @@ class TestCachedEmbedder:
         assert vectors[0] == vectors[1] == [[0.01, 2.01, 0.01, 0.01]]
         assert len(inner.embed_calls) == 1
 
+    @pytest.mark.parametrize("cancelled", [0, 1], ids=["embedding", "waiting"])
+    async def test_a_cancelled_call_leaves_the_others_their_vector(
+        self, cancelled: int
+    ) -> None:
+        """Calls that share a text are not cancelled with one of them."""
+        release = asyncio.Event()
+
+        class _HeldEmbedder(_CountingEmbedder):
+            async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+                await release.wait()
+                return await super().embed(texts)
+
+        embedder = CachedEmbedder(_HeldEmbedder())
+        calls = [
+            asyncio.create_task(embedder.embed(["keep activity"])) for _ in range(3)
+        ]
+        await asyncio.sleep(0)
+        calls[cancelled].cancel()
+        await asyncio.sleep(0)
+        release.set()
+        results = await asyncio.gather(*calls, return_exceptions=True)
+
+        assert isinstance(results.pop(cancelled), asyncio.CancelledError)
+        assert results == [[[0.01, 2.01, 0.01, 0.01]]] * 2
+
     async def test_failed_embed_is_retried_by_the_next_call(self) -> None:
         """A failed call removes its futures so the next call tries again."""
 

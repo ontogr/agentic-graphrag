@@ -76,7 +76,8 @@ Embed a batch of texts, using the cache and in-flight sharing.
   the other texts go to the wrapped embedder. A failure of
   `load` fails the call like a failure of the embedder. A call
   that waits for a text of a call with another `load` does not
-  take that failure, and tries the text with its own.
+  take that failure, and tries the text with its own. Cancelling one
+  call does not cancel the calls that share a text with it.
 
 **Returns:**
 

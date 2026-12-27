@@ -8,6 +8,10 @@ from agrag.common.data_models.vector_record import Distance
 from agrag.embedding.base import Embedder
 
 
+class _AbandonedError(Exception):
+    """The call that was embedding a text was cancelled before it finished."""
+
+
 class CachedEmbedder(Embedder):
     """An ``Embedder`` that caches query vectors and deduplicates in-flight calls.
 
@@ -59,7 +63,7 @@ class CachedEmbedder(Embedder):
             self._dimensions = await self._inner.dimensions()
         return self._dimensions
 
-    async def embed(  # noqa: PLR0912
+    async def embed(  # noqa: PLR0912, PLR0915
         self,
         texts: Sequence[str],
         load: Callable[[list[str]], Awaitable[dict[str, list[float]]]] | None = None,
@@ -75,7 +79,8 @@ class CachedEmbedder(Embedder):
                 the other texts go to the wrapped embedder. A failure of
                 ``load`` fails the call like a failure of the embedder. A call
                 that waits for a text of a call with another ``load`` does not
-                take that failure, and tries the text with its own.
+                take that failure, and tries the text with its own. Cancelling one
+                call does not cancel the calls that share a text with it.
 
         Returns:
             One vector per input text, in the same order. Vector values are
@@ -120,11 +125,13 @@ class CachedEmbedder(Embedder):
                     if not futures[text].done():
                         futures[text].set_result(list(vector))
             except BaseException as exc:
+                # A cancellation belongs to this call, not to those that wait.
+                error = exc if isinstance(exc, Exception) else _AbandonedError()
                 for text in started:
                     self._in_flight.pop(text, None)
                     future = futures[text]
                     if not future.done():
-                        future.set_exception(exc)
+                        future.set_exception(error)
                         # The initiating caller raises directly instead of
                         # awaiting its future; read the exception once so
                         # asyncio does not log it as never retrieved.
@@ -134,7 +141,9 @@ class CachedEmbedder(Embedder):
         retried: list[str] = []
         for text, future in futures.items():
             try:
-                known[text] = await future
+                known[text] = await asyncio.shield(future)
+            except _AbandonedError:
+                retried.append(text)
             except Exception:
                 if text not in borrowed:
                     raise
