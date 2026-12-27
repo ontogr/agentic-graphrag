@@ -142,10 +142,6 @@ Pass only ids that `check_citations` marked valid, together with the fetch outco
 - [Passage search](../tools/passage-search.mdx), [Entity search](../tools/entity-search.mdx), [Explore relationships](../tools/explore-relationships.mdx), [Document tree navigation](../tools/navigate-document-tree.mdx), [Fetch evidence](../tools/fetch-evidence.mdx), and [Check citations](../tools/check-citations.mdx) list the inputs, the result fields, and the statuses of each call.
 - [Evidence ids and citations](../concepts/evidence-and-citations.mdx) describes id formats, fetch statuses, and citation verdicts.
 - Explanation: [Agent loop](../concepts/agent-loop.mdx) describes how one task-scoped agent turns a question into a cited answer with these functions.
-- How-to: [Run the MCP server](./run-the-mcp-server.mdx) gives an MCP client tools to search themes, read passages, and check citations.
+- How-to: [Run the MCP server](./run-the-mcp-server.mdx) gives an MCP client read tools for search, reading records by id, and paths between entities.
 - Reference: [Tools](../reference/tools.mdx) for parameters and limits, [Evidence API](../api/evidence/index.md) for signatures.
 
-
-## Render a draft through MCP
-
-Call `agrag_check_citations` with the original question and the whole draft. Cite each sourced claim with a bracketed evidence id from a complete fetch. Use `answer_markdown` from the reply and read `summary` for the answer status, uncited sentences and source details. If the reply has citation problems, revise the draft and call the tool again. [Check citations](../tools/check-citations.mdx#on-the-mcp-server) lists the repair steps.

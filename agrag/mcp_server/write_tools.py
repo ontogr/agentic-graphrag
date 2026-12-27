@@ -43,7 +43,7 @@ from agrag.mcp_server.confirm import (
     run_destructive,
 )
 from agrag.mcp_server.results import bounded_result
-from agrag.mcp_server.sessions import SessionRegistry
+from agrag.mcp_server.sessions import SessionRegistry, SessionState
 from agrag.mcp_server.settings import McpServerSettings
 
 
@@ -65,6 +65,28 @@ def _require_writable(settings: McpServerSettings) -> None:
     """Refuse a mutation when the server is configured read-only."""
     if settings.read_only:
         raise ToolError("the server is read-only")
+
+
+async def _record_session_reads(state: SessionState, task_name: str) -> None:
+    """Record the documents and decisions that the session read on a task.
+
+    The scope of a reader then sees the task only where it can see everything the
+    task read. A store failure raises, so the write does not go on without them.
+    A missing or hidden task is left to the write, which reports it.
+    """
+    await state.history.record_document_reads(
+        task_name, sorted(state.read_document_keys)
+    )
+    await state.history.record_decision_reads(
+        task_name, sorted(state.read_decision_ids)
+    )
+
+
+async def _record_decision_task_reads(state: SessionState, decision_id: UUID) -> None:
+    """Record the session reads on the task that holds a decision, if it is visible."""
+    lookup = await state.decisions.get_decision(decision_id)
+    if lookup.decision is not None:
+        await _record_session_reads(state, lookup.decision.task_name)
 
 
 def register_write_tools(  # noqa: PLR0915
@@ -105,10 +127,18 @@ def register_write_tools(  # noqa: PLR0915
         state = sessions.state(ctx)
         settings = state.settings
         _require_writable(settings)
+
+        async def create() -> CreateTaskResult:
+            result = await state.history.create_task(
+                task_name, goal, request_id=request_id
+            )
+            await _record_session_reads(state, task_name)
+            return result
+
         return await bounded_result(
             settings.request_deadline_seconds,
             settings.max_response_chars,
-            state.history.create_task(task_name, goal, request_id=request_id),
+            create(),
         )
 
     @server.tool(
@@ -132,17 +162,22 @@ def register_write_tools(  # noqa: PLR0915
         state = sessions.state(ctx)
         settings = state.settings
         _require_writable(settings)
-        return await bounded_result(
-            settings.request_deadline_seconds,
-            settings.max_response_chars,
-            state.history.record_event(
+
+        async def record() -> RecordEventResult:
+            await _record_session_reads(state, task_name)
+            return await state.history.record_event(
                 task_name,
                 kind,
                 role=role,
                 tool_name=tool_name,
                 payload=payload,
                 request_id=request_id,
-            ),
+            )
+
+        return await bounded_result(
+            settings.request_deadline_seconds,
+            settings.max_response_chars,
+            record(),
         )
 
     @server.tool(
@@ -166,10 +201,10 @@ def register_write_tools(  # noqa: PLR0915
         settings = session.settings
         _require_writable(settings)
         fetched = list(fetched_evidence_for(ctx))
-        return await bounded_result(
-            settings.request_deadline_seconds,
-            settings.max_response_chars,
-            session.history.set_step(
+
+        async def set_the_step() -> SetStepResult:
+            await _record_session_reads(session, task_name)
+            return await session.history.set_step(
                 task_name,
                 name,
                 state,
@@ -179,7 +214,12 @@ def register_write_tools(  # noqa: PLR0915
                 supports=supports or (),
                 fetched_evidence=fetched,
                 request_id=request_id,
-            ),
+            )
+
+        return await bounded_result(
+            settings.request_deadline_seconds,
+            settings.max_response_chars,
+            set_the_step(),
         )
 
     @server.tool(
@@ -207,10 +247,10 @@ def register_write_tools(  # noqa: PLR0915
         _require_writable(settings)
         fetched = list(fetched_evidence_for(ctx))
         consulted = list(consulted_for(ctx))
-        return await bounded_result(
-            settings.request_deadline_seconds,
-            settings.max_response_chars,
-            state.decisions.record_decision(
+
+        async def record() -> RecordDecisionResult:
+            await _record_session_reads(state, task_name)
+            return await state.decisions.record_decision(
                 task_name,
                 choice_key,
                 conclusion,
@@ -221,7 +261,12 @@ def register_write_tools(  # noqa: PLR0915
                 assumptions=assumptions,
                 open_questions=open_questions,
                 request_id=request_id,
-            ),
+            )
+
+        return await bounded_result(
+            settings.request_deadline_seconds,
+            settings.max_response_chars,
+            record(),
         )
 
     @server.tool(
@@ -244,10 +289,10 @@ def register_write_tools(  # noqa: PLR0915
         state = sessions.state(ctx)
         settings = state.settings
         _require_writable(settings)
-        return await bounded_result(
-            settings.request_deadline_seconds,
-            settings.max_response_chars,
-            state.decisions.supersede_decision(
+
+        async def supersede() -> RecordDecisionResult:
+            await _record_decision_task_reads(state, decision_id)
+            return await state.decisions.supersede_decision(
                 decision_id,
                 conclusion,
                 rationale,
@@ -258,7 +303,12 @@ def register_write_tools(  # noqa: PLR0915
                 assumptions=assumptions,
                 open_questions=open_questions,
                 request_id=request_id,
-            ),
+            )
+
+        return await bounded_result(
+            settings.request_deadline_seconds,
+            settings.max_response_chars,
+            supersede(),
         )
 
     @server.tool(
@@ -280,16 +330,21 @@ def register_write_tools(  # noqa: PLR0915
         settings = state.settings
         _require_writable(settings)
         supports = [DocumentSupportInput(evidence_id=item) for item in evidence_ids]
-        return await bounded_result(
-            settings.request_deadline_seconds,
-            settings.max_response_chars,
-            state.decisions.reaffirm_decision(
+
+        async def reaffirm() -> ReaffirmDecisionResult:
+            await _record_decision_task_reads(state, decision_id)
+            return await state.decisions.reaffirm_decision(
                 decision_id,
                 supports,
                 fetched_evidence=list(fetched_evidence_for(ctx)),
                 reason=reason,
                 request_id=request_id,
-            ),
+            )
+
+        return await bounded_result(
+            settings.request_deadline_seconds,
+            settings.max_response_chars,
+            reaffirm(),
         )
 
     @server.tool(
@@ -368,6 +423,7 @@ def register_write_tools(  # noqa: PLR0915
         _require_writable(settings)
 
         async def apply(revision: str) -> RejectDecisionResult:
+            await _record_decision_task_reads(state, decision_id)
             return await state.decisions.reject_decision(
                 decision_id,
                 reason,
@@ -463,6 +519,7 @@ def register_write_tools(  # noqa: PLR0915
 
         async def apply(revision: str) -> RetentionResult:
             event_id, _, _ = await event_redaction_preview(ctx, task_name, sequence)
+            await _record_session_reads(state, task_name)
             return await state.retention.redact_event(
                 event_id, request_id=request_id, expected_revision=revision
             )

@@ -87,13 +87,10 @@ class _InterleavedStore:
 
 
 async def _fetches_in_full(client: Client, text: str) -> bool:
-    """Report whether the passage with this text is still fetched in full."""
+    """Report whether opening the passage with this text still returns it."""
     evidence_id = span_evidence_id(_KEY, text, 0, len(text))
-    fetched = await client.call_tool(
-        "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
-    )
-    assert fetched.is_error is False, text_of(fetched)
-    return fetched.structured_content["outcomes"][0]["status"] == "ok"
+    opened = await client.call_tool("agrag_open", {"ids": [evidence_id]})
+    return text in text_of(opened)
 
 
 class TestMcpDestructiveGraphTools:

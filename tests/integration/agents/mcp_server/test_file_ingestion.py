@@ -94,9 +94,7 @@ class TestMcpFileIngestion:
             job = await run_job(client, "agrag_add_file", {"path": str(notes)})
             found = await _lexical_hits(empty_store, "lighthouse", notes)
             hit = found.hits[0]
-            fetched = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [hit.evidence_id]}
-            )
+            fetched = await client.call_tool("agrag_open", {"ids": [hit.evidence_id]})
             tables = await empty_store.execute_read(
                 "MATCH (t:Table) RETURN t.columns AS columns", {}
             )
@@ -138,8 +136,8 @@ class TestMcpFileIngestion:
             found = await _lexical_hits(empty_store, "lighthouse", outline)
             hits = found.hits
             fetched = await client.call_tool(
-                "agrag_fetch_evidence",
-                {"evidence_ids": [hit.evidence_id for hit in hits]},
+                "agrag_open",
+                {"ids": [hit.evidence_id for hit in hits]},
             )
 
         assert job["state"] == "done", job

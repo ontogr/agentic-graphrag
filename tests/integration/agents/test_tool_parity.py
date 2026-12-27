@@ -1,7 +1,7 @@
 """Compare Python, built-in agent and MCP evidence tool behavior.
 
-The draft citation tool has its own arguments. Evidence reads and citation
-verdicts use the same scope and return the same underlying evidence.
+Evidence reads and citation verdicts use the same scope and return the same
+underlying evidence on the library and built-in agent surfaces.
 """
 
 import inspect
@@ -10,11 +10,7 @@ from typing import Any
 from mcp import Client
 
 from agrag.agents.tools.core import make_core_tools
-from agrag.common.data_models.evidence import (
-    CheckedAnswer,
-    CitationResult,
-    FetchResult,
-)
+from agrag.common.data_models.evidence import CitationResult, FetchResult
 from agrag.decisions import DecisionTraces
 from agrag.evidence import (
     check_citations,
@@ -45,9 +41,9 @@ _PYTHON_FUNCTIONS = {
     "check_citations": check_citations,
 }
 
-_MCP_FUNCTIONS = {"fetch_evidence", "search_themes"}
+_MCP_FUNCTIONS = {"search_themes"}
 
-_SURFACE_ONLY_ARGUMENTS = {"ctx", "callbacks"}
+_SURFACE_ONLY_ARGUMENTS = {"ctx", "callbacks", "attribute_to_task"}
 
 
 def _strip_titles(node: Any) -> Any:
@@ -101,7 +97,7 @@ class TestParity:
     async def test_agent_and_mcp_argument_schemas_share_evidence_inputs(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """The MCP citation tool accepts a draft and the other tools share inputs."""
+        """The MCP search tools and the agent tools take the same evidence inputs."""
         agent_tools = _agent_tools(evidence_env)
         server = build_server(
             evidence_env.store,
@@ -114,10 +110,6 @@ class TestParity:
             tool.name: _strip_titles(tool.input_schema) for tool in listing.tools
         }
 
-        assert set(mcp_schemas["agrag_check_citations"]["properties"]) == {
-            "question",
-            "draft",
-        }
         for name in _PYTHON_FUNCTIONS.keys() - {"check_citations"}:
             agent_properties = {
                 argument: spec
@@ -127,10 +119,7 @@ class TestParity:
                 if argument not in _SURFACE_ONLY_ARGUMENTS
             }
             parameters = inspect.signature(_PYTHON_FUNCTIONS[name]).parameters
-            # Task attribution belongs to the tool surfaces, not the functions.
             for argument, spec in agent_properties.items():
-                if argument == "attribute_to_task":
-                    continue
                 assert parameters[argument].default == spec.get(
                     "default", inspect.Parameter.empty
                 ), (name, argument)
@@ -145,7 +134,7 @@ class TestParity:
     async def test_fetch_and_citations_track_the_same_outcomes(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """Fetch returns a FetchResult and citation checks agree on all surfaces."""
+        """Fetch returns a FetchResult and citation checks agree for the agent."""
         scope = frozenset({evidence_env.keep, evidence_env.harbor})
         search = await search_evidence(
             evidence_env.store,
@@ -174,34 +163,10 @@ class TestParity:
         agent_checks = CitationResult.model_validate_json(
             await agent_tools["check_citations"].ainvoke({"evidence_ids": ids})
         )
-        server = build_server(
-            evidence_env.store,
-            BagOfWordsEmbedder(),
-            _mcp_settings(evidence_env),
-        )
-        async with Client(server) as client:
-            fetch_call = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": ids}
-            )
-            assert not fetch_call.is_error
-            mcp_fetch = FetchResult.model_validate(fetch_call.structured_content)
-            citation_call = await client.call_tool(
-                "agrag_check_citations",
-                {
-                    "question": "What does the source say?",
-                    "draft": f"Claim [{', '.join(ids)}].",
-                },
-            )
-            assert not citation_call.is_error
-            mcp_checks = CheckedAnswer.model_validate(citation_call.structured_content)
 
         assert [
             outcome.model_dump(mode="json") for outcome in python_fetch.outcomes
         ] == [outcome.model_dump(mode="json") for outcome in agent_fetch.outcomes]
-        assert [
-            outcome.model_dump(mode="json") for outcome in python_fetch.outcomes
-        ] == [outcome.model_dump(mode="json") for outcome in mcp_fetch.outcomes]
-        for checks in (agent_checks, mcp_checks):
-            assert [check.model_dump(mode="json") for check in checks.checks] == [
-                check.model_dump(mode="json") for check in python_checks.checks
-            ]
+        assert [check.model_dump(mode="json") for check in agent_checks.checks] == [
+            check.model_dump(mode="json") for check in python_checks.checks
+        ]

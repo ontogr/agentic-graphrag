@@ -91,37 +91,6 @@ def parse_citations(text: str) -> ParsedCitations:
     )
 
 
-def find_uncited_sentences(text: str, valid_evidence_ids: Iterable[str]) -> list[str]:
-    """Return sentences without a citation to valid evidence.
-
-    Sentence boundaries are periods, question marks, or exclamation marks
-    followed by whitespace outside bracket groups and Markdown code spans.
-
-    Args:
-        text: Draft text to inspect.
-        valid_evidence_ids: Evidence ids that count as valid citations.
-
-    Returns:
-        Trimmed, non-empty sentences whose parsed citation ids are not valid.
-    """
-    valid_ids = set(valid_evidence_ids)
-    sentences: list[str] = []
-    sentence_start = 0
-    visible = mask_code_spans(text)
-    for match in re.finditer(r"\[[^\[\]\r\n]*\]|[.?!](?=\s)", visible):
-        if match.group().startswith("["):
-            continue
-        sentence = text[sentence_start : match.end()].strip()
-        if sentence and not valid_ids.intersection(parse_citations(sentence).ids):
-            sentences.append(sentence)
-        sentence_start = match.end()
-
-    sentence = text[sentence_start:].strip()
-    if sentence and not valid_ids.intersection(parse_citations(sentence).ids):
-        sentences.append(sentence)
-    return sentences
-
-
 async def check_citations(
     store: GraphStore,
     evidence_ids: Sequence[str],

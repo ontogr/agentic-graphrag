@@ -9,7 +9,6 @@ import re
 import unicodedata
 from datetime import date
 from enum import StrEnum
-from typing import Literal
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
@@ -566,52 +565,3 @@ class CitationSource(BaseModel):
     location: EvidenceLocation | None = None
     link: str | None = None
     version_status: VersionStatus | None = None
-
-
-class CitationProblem(BaseModel):
-    """A rejected citation and the action a caller can take to fix it.
-
-    Attributes:
-        evidence_id: The rejected id or malformed bracket token.
-        verdict: Why the citation was rejected.
-        next_step: How to repair or retry the citation.
-    """
-
-    evidence_id: str
-    verdict: CitationVerdict
-    next_step: str
-
-
-class CitationSummary(BaseModel):
-    """The answer status, uncited sentences and numbered source details.
-
-    Attributes:
-        question: The caller's question, copied verbatim.
-        answer_status: Whether all, some or none of the draft has citations.
-        uncited_sentences: Draft sentences without a valid citation.
-        sources: Source details in the order first cited in the answer.
-    """
-
-    question: str
-    answer_status: Literal["answered", "partial", "not_found"]
-    uncited_sentences: list[str]
-    sources: list[CitationSource] = Field(default_factory=list)
-
-
-class CheckedAnswer(BaseModel):
-    """The rendered answer, citation checks and machine-readable summary.
-
-    Attributes:
-        answer_markdown: Answer with numbered citations and a source list.
-            None when any citation has a problem.
-        summary: Question, answer status, uncited sentences and source details.
-        checks: Verdicts for the distinct evidence ids in the draft.
-        problems: Rejected ids and malformed bracket tokens with repair steps.
-        truncated: The number of sources dropped to meet the response limit.
-    """
-
-    answer_markdown: str | None = None
-    summary: CitationSummary
-    checks: list[CitationCheck]
-    problems: list[CitationProblem]
-    truncated: int = 0

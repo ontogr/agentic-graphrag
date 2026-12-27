@@ -1,21 +1,28 @@
 """Start the evidence MCP server on stdio."""
 
 import logging
+import os
 import sys
+from typing import get_args
 
 import anyio
 from pydantic import ValidationError
 
 from agrag.mcp_server.install_skills import main as install_skills_main
-from agrag.mcp_server.settings import McpServerSettings
+from agrag.mcp_server.settings import McpProfile, McpServerSettings
 from agrag.mcp_server.setup_command import main as setup_main
 
 
 _EXIT_INVALID_SETTINGS = 2
 _EXIT_OWNER_UNAVAILABLE = 1
-_USAGE = """usage: agrag-mcp [command]
+_USAGE = """usage: agrag-mcp [--profile full|retrieval]
+       agrag-mcp command
 
 With no command, serve the evidence tools over stdio for an MCP client.
+
+options:
+  --profile full        serve every tool (the default)
+  --profile retrieval   serve only the five read-only retrieval tools
 
 commands:
   setup codex|claude   install the server and register it with a coding client
@@ -32,7 +39,8 @@ def main() -> None:
     forwards this client's session to it. The ``install-skills`` command writes
     the guides into the project folders and exits without importing the MCP
     server. The ``setup`` command installs the server as a uv tool and registers
-    it with a coding client. ``--help`` prints the commands and exits.
+    it with a coding client. ``--profile`` chooses the tools, and takes the place
+    of ``MCP_PROFILE``. ``--help`` prints the commands and exits.
     """
     if sys.argv[1:2] in (["-h"], ["--help"]):
         sys.stdout.write(_USAGE)
@@ -41,6 +49,11 @@ def main() -> None:
         raise SystemExit(install_skills_main(sys.argv[1:]))
     if sys.argv[1:2] == ["setup"]:
         raise SystemExit(setup_main(sys.argv[1:]))
+    if sys.argv[1:2] == ["--profile"]:
+        if sys.argv[2:] not in [[name] for name in get_args(McpProfile)]:
+            sys.stderr.write(_USAGE)
+            raise SystemExit(_EXIT_INVALID_SETTINGS)
+        os.environ["MCP_PROFILE"] = sys.argv[2]
 
     logging.basicConfig(
         stream=sys.stderr,

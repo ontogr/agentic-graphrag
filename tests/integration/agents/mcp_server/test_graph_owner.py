@@ -8,6 +8,7 @@ language model is called.
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -39,6 +40,7 @@ from tests.integration.agents.mcp_server._graph_client import (
     run_job,
     text_of,
 )
+from tests.integration.retrieval.evidence import _scripted as mill
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
     span_evidence_id,
@@ -168,7 +170,7 @@ class TestOwnerReadiness:
         async with Client(parameters) as client:
             listing = await client.list_tools()
             elapsed = time.monotonic() - started
-            assert "agrag_fetch_evidence" in {tool.name for tool in listing.tools}
+            assert "agrag_open" in {tool.name for tool in listing.tools}
             assert elapsed < 5
             with anyio.fail_after(3):
                 while not (model_dir / "downloading").exists():
@@ -877,7 +879,7 @@ class TestOwnerHandover:
                     assert current["generation"] != previous["generation"]
                     assert current["protocol_version"] > previous["protocol_version"]
                     tools = await upgraded_client.list_tools()
-                    assert "agrag_fetch_evidence" in {tool.name for tool in tools.tools}
+                    assert "agrag_open" in {tool.name for tool in tools.tools}
                     finished_schema = await finish_job(upgraded_client, schema_id)
                     assert finished_schema["state"] == "done"
                     finished_add = await finish_job(upgraded_client, add_id)
@@ -1087,14 +1089,57 @@ class TestOwnerElicitation:
             assert added["state"] == "done"
 
     async def _visible_documents(self, client: Client, *keys: str) -> set[str]:
-        """Return the given keys whose passage the server still fetches in full."""
+        """Return the given keys whose passage the server still opens."""
         visible: set[str] = set()
         for key in keys:
             evidence_id = span_evidence_id(key, _DOCUMENT_TEXT, 0, len(_DOCUMENT_TEXT))
-            fetched = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
-            )
-            assert fetched.is_error is False, text_of(fetched)
-            if fetched.structured_content["outcomes"][0]["status"] == "ok":
+            opened = await client.call_tool("agrag_open", {"ids": [evidence_id]})
+            if _DOCUMENT_TEXT in text_of(opened):
                 visible.add(key)
         return visible
+
+
+class TestRetrievalProfile:
+    """One owner serves both profiles, and each session has its own ids."""
+
+    async def test_sessions_keep_their_profile_scope_and_ids(
+        self, owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """Ids work in the session that got them, and in no other or later one."""
+        environment, runtime = owned_graph
+        writer = await mill.open_mill(build_test_store())
+        await writer.close()
+
+        def session(**extra: str) -> StdioServerParameters:
+            return _proxy_parameters(environment, runtime, **extra)
+
+        staff = session(MCP_PROFILE="retrieval", MCP_SCOPE_DOCUMENT_KEYS=mill.NOTES)
+        minutes = session(MCP_PROFILE="retrieval", MCP_SCOPE_DOCUMENT_KEYS=mill.LEDGER)
+        query = {"query": "Ada Brook"}
+        async with (
+            Client(session()) as full,
+            Client(staff) as first,
+            Client(minutes) as second,
+        ):
+            menu = {tool.name for tool in (await full.list_tools()).tools}
+            small = {tool.name for tool in (await first.list_tools()).tools}
+            refused = await first.call_tool("agrag_list_documents", {})
+            found = text_of(await first.call_tool("agrag_search", query))
+            other = text_of(await second.call_tool("agrag_search", query))
+            ids = re.findall(r"^[ERCP]\d+[a-z]+", found, re.MULTILINE)
+            own = text_of(await first.call_tool("agrag_open", {"ids": ids}))
+            foreign = text_of(await second.call_tool("agrag_open", {"ids": ids}))
+            os.kill(_read_discovery(runtime)["pid"], signal.SIGKILL)
+        async with Client(staff) as later:
+            await later.call_tool("agrag_search", query)
+            restarted = text_of(await later.call_tool("agrag_open", {"ids": ids}))
+
+        assert len(small) == 5
+        assert small <= menu
+        assert "agrag_add_document" in menu
+        assert refused.is_error
+        assert "Ada Brook" in found
+        assert "Ada Brook" not in other
+        assert "Not opened" not in own
+        for reply in (foreign, restarted):
+            assert reply.count("not of the current view") == len(ids)

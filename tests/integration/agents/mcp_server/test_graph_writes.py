@@ -426,21 +426,11 @@ class TestMcpGraphWrites:
             )
             found = await _lexical_hits(empty_store, "lighthouse", key)
             [hit] = found.hits
-            await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [hit.evidence_id]}
-            )
-            draft = f"The lighthouse logged ferry signals [{hit.evidence_id}]."
-            checked = await client.call_tool(
-                "agrag_check_citations",
-                {"question": "What did the lighthouse log?", "draft": draft},
-            )
+            opened = await client.call_tool("agrag_open", {"ids": [hit.evidence_id]})
 
-        assert checked.is_error is False, text_of(checked)
-        answer = checked.structured_content["answer_markdown"]
-        [source] = checked.structured_content["summary"]["sources"]
-        assert "inline://" not in answer
-        assert source["link"] is None
-        assert "### Sources" in answer
+        assert opened.is_error is False, text_of(opened)
+        assert "The lighthouse logged ferry signals." in text_of(opened)
+        assert "inline://" not in text_of(opened)
 
     async def test_concurrent_schema_setup_and_first_add_leave_one_schema(
         self, empty_store: GraphStore

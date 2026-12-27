@@ -1,4 +1,4 @@
-"""Per-task attribution for the passages a serving layer actually delivered."""
+"""What the serving layer delivered, recorded for task scope checks."""
 
 from collections.abc import Sequence
 
@@ -10,7 +10,6 @@ from agrag.common.data_models.decision import (
     DecisionReviewList,
     DecisionSearchResult,
 )
-from agrag.common.data_models.evidence import FetchResult
 from agrag.common.data_models.task import TaskLookup
 from agrag.common.data_models.theme_search import ThemeResult
 from agrag.history import ConversationHistory
@@ -29,38 +28,11 @@ def delivered_document_keys(result: object) -> list[str]:
     Returns:
         Distinct document keys in a stable order.
     """
-    keys: set[str] = set()
-    if isinstance(result, FetchResult):
-        keys.update(key for outcome in result.outcomes if (key := outcome.document_key))
-    elif isinstance(result, ThemeResult):
-        keys.update(
-            passage.document_key
-            for theme in result.themes
-            for passage in theme.passages
-        )
-    return sorted(keys)
-
-
-async def attribute_read(
-    history: ConversationHistory | None,
-    task_name: str | None,
-    document_keys: Sequence[str],
-) -> None:
-    """Persist delivered document keys on an explicitly named task.
-
-    An untagged read stays standalone and adds no history provenance. The
-    entry point is shared so decision-read attribution can use the same path.
-
-    Args:
-        history: The history service that owns the task, or None when the
-            serving layer has no writable history.
-        task_name: The task the read contributed to, or None for a standalone
-            read.
-        document_keys: Keys of the documents whose text was delivered.
-    """
-    if history is None or not task_name or not document_keys:
-        return
-    await history.record_document_reads(task_name, document_keys)
+    if not isinstance(result, ThemeResult):
+        return []
+    return sorted(
+        {passage.document_key for theme in result.themes for passage in theme.passages}
+    )
 
 
 def delivered_decision_ids(result: object) -> list[str]:
@@ -99,21 +71,17 @@ def delivered_decision_ids(result: object) -> list[str]:
 
 
 async def attribute_decision_read(
-    history: ConversationHistory | None,
+    history: ConversationHistory,
     task_name: str | None,
     decision_ids: Sequence[str],
 ) -> None:
-    """Persist delivered decision ids on an explicitly named task.
-
-    An untagged read stays standalone and adds no task provenance.
+    """Persist delivered decision ids on the task that a read names.
 
     Args:
-        history: The history service that owns the task, or None when the
-            serving layer has no writable history.
-        task_name: The task the read contributed to, or None for a standalone
-            read.
+        history: The history service of the session.
+        task_name: The task the read names, or None when it names none.
         decision_ids: Ids of the decisions whose content was delivered.
     """
-    if history is None or not task_name or not decision_ids:
+    if not task_name or not decision_ids:
         return
     await history.record_decision_reads(task_name, decision_ids)

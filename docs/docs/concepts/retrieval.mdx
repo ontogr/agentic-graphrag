@@ -207,7 +207,7 @@ Here is a worked example with the default schema. Take an entity search with `la
 | Needs the section, the table, or the text around a passage you already have | `navigate_document_tree` from that passage's id | Read the neighbors you cite with `fetch_evidence`. |
 | Asks for the main themes of a corpus | `search_themes` | Read and cite the supporting passages with `fetch_evidence`. |
 
-The table uses the tool names of the built-in agent. The MCP server adds the `agrag_` prefix to the names it offers. The Python functions in `agrag.evidence` have the same names.
+The table uses the tool names of the built-in agent. The Python functions in `agrag.evidence` have the same names. The MCP server offers its own read tools, listed in the [tools reference](../reference/tools.mdx#mcp-retrieval-tools).
 
 Passage search belongs in every sequence that ends in a citation. Entity search depends on extraction, so a fact that extraction missed has no entity, and passage search still finds it because it reads the stored text.
 

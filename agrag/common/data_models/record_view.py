@@ -96,11 +96,17 @@ class ReplyItem(BaseModel):
         handle: The handle as the caller gave it, or the handle of a listed record.
         status: What happened to it.
         whole: Whether this reply holds the text of the item from start to end.
+        documents: Keys of the documents that the item shows without a document
+            handle, such as the support of an entity.
+        evidence_id: The evidence id that the item prints for its original text,
+            set once the reply holds all of that text. None otherwise.
     """
 
     handle: str
     status: ItemStatus
     whole: bool = True
+    documents: list[str] = Field(default_factory=list)
+    evidence_id: str | None = None
 
 
 class RecordReply(BaseModel):

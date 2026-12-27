@@ -8,6 +8,7 @@ through the same public client calls used by an MCP host.
 import asyncio
 import hashlib
 import json
+import re
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -20,20 +21,25 @@ from mcp.types import ElicitResult, TextContent
 import agrag.mcp_server.confirm as confirm_module
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL
 from agrag.common.data_models.decision import DocumentSupportInput
-from agrag.common.data_models.evidence import EvidenceSearchMode, VersionStatus
+from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.task import EventKind
 from agrag.cypher.schema import FULLTEXT_COPY_PREFIX, fulltext_index_name
 from agrag.decisions import DecisionTraces
 from agrag.evidence import fetch_evidence, search_evidence
+from agrag.graphdb.base import GraphStore
 from agrag.graphdb.falkordb import FalkorDBGraphStore
 from agrag.history.tasks import ConversationHistory
+from agrag.ingestion.graph import Graph
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration._backend import await_indexes
+from tests.integration.agents.mcp_server._graph_client import text_of
+from tests.integration.retrieval.evidence import _scripted as scripted
 from tests.integration.retrieval.evidence._corpus import (
     HARBOR_SENTENCE,
     HARBOR_TEXT,
     HARBOR_TEXT_V2,
+    KEEP_TEXT,
     BagOfWordsEmbedder,
     make_document,
     span_evidence_id,
@@ -111,12 +117,10 @@ class TestMcpHistoryTools:
                     "request_id": "harbor-note",
                 },
             )
-            fetch_reply = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [partial_id]}
-            )
-            outcome = fetch_reply.structured_content["outcomes"][0]
-            assert outcome["status"] == "partial"
-            assert outcome["text"] == HARBOR_TEXT_V2[start:content_end]
+            fetch_reply = await client.call_tool("agrag_open", {"ids": [partial_id]})
+            opened_text = text_of(fetch_reply)
+            assert "Only this part of the named place is stored" in opened_text
+            assert HARBOR_TEXT_V2[start:content_end] in opened_text
             arguments = {
                 "task_name": "harbor",
                 "choice_key": "keep-log",
@@ -133,9 +137,7 @@ class TestMcpHistoryTools:
                 ],
             }
             recorded = await client.call_tool("agrag_record_decision", arguments)
-            await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [partial_id]}
-            )
+            await client.call_tool("agrag_open", {"ids": [partial_id]})
             retried = await client.call_tool("agrag_record_decision", arguments)
             assert retried.structured_content == recorded.structured_content
             decision = recorded.structured_content["decision"]
@@ -394,9 +396,10 @@ class TestMcpHistoryTools:
             assert missing_fetch.structured_content["recorded"] is False
             assert missing_fetch.structured_content["error"] == "support_not_fetched"
             evidence_fetch = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
+                "agrag_open", {"ids": [evidence_id]}
             )
-            assert evidence_fetch.structured_content["outcomes"][0]["status"] == "ok"
+            assert evidence_fetch.is_error is False
+            assert "Original text" in text_of(evidence_fetch)
             step = await client.call_tool(
                 "agrag_set_step",
                 {
@@ -651,8 +654,8 @@ class TestMcpHistoryTools:
             )
             evidence_id = found.hits[0].evidence_id
             await client.call_tool(
-                "agrag_fetch_evidence",
-                {"evidence_ids": [evidence_id]},
+                "agrag_open",
+                {"ids": [evidence_id]},
             )
             await evidence_env.graph.add(
                 documents=[make_document(evidence_env.harbor, HARBOR_TEXT_V2)]
@@ -661,13 +664,8 @@ class TestMcpHistoryTools:
             old_id = span_evidence_id(
                 evidence_env.harbor, HARBOR_TEXT, start, start + len(HARBOR_SENTENCE)
             )
-            stale = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [old_id]}
-            )
-            assert (
-                stale.structured_content["outcomes"][0]["version_status"]
-                == VersionStatus.EARLIER_INGEST.value
-            )
+            stale = await client.call_tool("agrag_open", {"ids": [old_id]})
+            assert "It is of an earlier version of the document." in (text_of(stale))
             refused = await client.call_tool(
                 "agrag_record_decision",
                 {
@@ -694,8 +692,8 @@ class TestMcpHistoryTools:
             )
             current_id = found.hits[0].evidence_id
             await client.call_tool(
-                "agrag_fetch_evidence",
-                {"evidence_ids": [current_id]},
+                "agrag_open",
+                {"ids": [current_id]},
             )
             parent = await client.call_tool(
                 "agrag_record_decision",
@@ -773,14 +771,128 @@ class TestMcpHistoryTools:
             assert result.structured_content["error"] == "result_required"
             assert listed.structured_content["steps"] == []
 
-
-class TestMcpScopeAttribution:
-    """Reads attributed to a task survive a reconnect under a narrower scope."""
-
-    async def test_history_written_under_wider_scope_is_hidden_under_narrower_scope(
+    async def test_text_from_each_open_scope_supports_a_decision(
         self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
     ) -> None:
-        """A task that read an out-of-scope document is hidden by a second server."""
+        """The printed ids of every open scope are accepted as decision supports."""
+        project_id, agent_id = history_identity
+        settings = McpServerSettings(
+            scope_document_keys=evidence_env.harbor,
+            project_id=project_id,
+            agent_id=agent_id,
+            read_only=False,
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        start = HARBOR_TEXT.index(HARBOR_SENTENCE)
+        sentence_id = span_evidence_id(
+            evidence_env.harbor, HARBOR_TEXT, start, start + len(HARBOR_SENTENCE)
+        )
+        async with Client(server) as client:
+            await client.call_tool(
+                "agrag_create_task",
+                {
+                    "task_name": "scopes",
+                    "goal": "Support from every scope",
+                    "request_id": "create-scopes",
+                },
+            )
+            found = await client.call_tool(
+                "agrag_search", {"query": "lighthouse", "target": "passages"}
+            )
+            passage_id = re.search(r"\bP\d+[a-z]{4}\b", text_of(found))
+            assert passage_id is not None
+            cases = [
+                (sentence_id, "passage"),
+                (sentence_id, "window"),
+                (sentence_id, "previous"),
+                (sentence_id, "next"),
+                (passage_id[0], "next"),
+            ]
+            for number, (source, scope) in enumerate(cases):
+                opened = await client.call_tool(
+                    "agrag_open", {"ids": [source], "scope": scope}
+                )
+                printed = re.findall(r"ev1:[^\s\]]+", text_of(opened))
+                assert printed, text_of(opened)
+                recorded = await client.call_tool(
+                    "agrag_record_decision",
+                    {
+                        "task_name": "scopes",
+                        "choice_key": f"scope-{number}",
+                        "conclusion": "Keep the log.",
+                        "rationale": f"Support from {scope}.",
+                        "request_id": f"scope-{number}",
+                        "supports": [{"evidence_id": printed[0]}],
+                        "assumptions": [],
+                        "open_questions": [],
+                    },
+                )
+                assert recorded.structured_content["recorded"] is True, scope
+
+    async def test_split_text_supports_a_decision_only_after_its_last_piece(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """Original text in several replies counts once its last piece arrived."""
+        project_id, agent_id = history_identity
+        key = evidence_env.key("long")
+        text = "\n\n".join(
+            f"Piece {number}. " + "The lock held the water level steady. " * 4
+            for number in range(40)
+        )
+        await evidence_env.graph.add(documents=[make_document(key, text)])
+        settings = McpServerSettings(
+            scope_document_keys=key,
+            project_id=project_id,
+            agent_id=agent_id,
+            max_reply_bytes=4000,
+            read_only=False,
+        )
+        server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+        whole = span_evidence_id(key, text, 0, len(text))
+
+        def arguments(choice: str) -> dict[str, Any]:
+            return {
+                "task_name": "long",
+                "choice_key": choice,
+                "conclusion": "Keep the lock log.",
+                "rationale": "The log covers the whole lock.",
+                "request_id": choice,
+                "supports": [{"evidence_id": whole}],
+                "assumptions": [],
+                "open_questions": [],
+            }
+
+        async with Client(server) as client:
+            await client.call_tool(
+                "agrag_create_task",
+                {
+                    "task_name": "long",
+                    "goal": "Read the lock log",
+                    "request_id": "create-long",
+                },
+            )
+            first = text_of(await client.call_tool("agrag_open", {"ids": [whole]}))
+            page = first
+            early = await client.call_tool("agrag_record_decision", arguments("early"))
+            assert early.structured_content["recorded"] is False
+            assert early.structured_content["error"] == "support_not_fetched"
+            while cursors := re.findall(r'\{"cursor": "([^"]+)"\}', page):
+                page = text_of(
+                    await client.call_tool("agrag_open", {"cursor": cursors[0]})
+                )
+            late = await client.call_tool("agrag_record_decision", arguments("late"))
+
+        assert "Characters 1 to" in first
+        assert late.structured_content["recorded"] is True
+
+
+class TestMcpScopeAttribution:
+    """A task written in a session is hidden from a narrower scope."""
+
+    async def test_task_written_after_reads_is_hidden_under_narrower_scope(
+        self, evidence_env: EvidenceEnv, history_identity: tuple[str, str]
+    ) -> None:
+        """Documents read before a view is replaced still hide the task from them."""
         project_id, agent_id = history_identity
         shared_settings = {
             "project_id": project_id,
@@ -801,7 +913,7 @@ class TestMcpScopeAttribution:
             McpServerSettings(scope_document_keys=evidence_env.keep, **shared_settings),
         )
         async with Client(wide) as client:
-            created = await client.call_tool(
+            await client.call_tool(
                 "agrag_create_task",
                 {
                     "task_name": "attributed",
@@ -809,23 +921,97 @@ class TestMcpScopeAttribution:
                     "request_id": "attributed-create",
                 },
             )
-            assert created.structured_content["recorded"] is True
-            searched = await client.call_tool(
-                "agrag_fetch_evidence",
+            start = HARBOR_TEXT.index(HARBOR_SENTENCE)
+            harbor_id = span_evidence_id(
+                evidence_env.harbor,
+                HARBOR_TEXT,
+                start,
+                start + len(HARBOR_SENTENCE),
+            )
+            opened = await client.call_tool("agrag_open", {"ids": [harbor_id]})
+            assert HARBOR_SENTENCE in text_of(opened)
+            await client.call_tool("agrag_search", {"query": "lighthouse"})
+            await evidence_env.graph.add(
+                documents=[make_document(evidence_env.keep, KEEP_TEXT + " Revised.")]
+            )
+            replaced = await client.call_tool("agrag_search", {"query": "lighthouse"})
+            assert "This changed since your last call" in text_of(replaced)
+            recorded = await client.call_tool(
+                "agrag_record_event",
                 {
-                    "evidence_ids": [
-                        span_evidence_id(evidence_env.harbor, HARBOR_TEXT, 0, 10)
-                    ],
-                    "attribute_to_task": "attributed",
+                    "task_name": "attributed",
+                    "kind": "note",
+                    "payload": "Checked the log",
+                    "request_id": "attributed-note",
                 },
             )
-            assert searched.is_error is False
+            assert recorded.structured_content["recorded"] is True
 
         async with Client(narrow) as client:
             hidden = await client.call_tool(
                 "agrag_get_task", {"task_name": "attributed"}
             )
 
+        assert hidden.structured_content["found"] is False
+
+    async def test_task_from_an_entity_row_of_two_documents_hides_from_one(
+        self, mill: tuple[GraphStore, Graph]
+    ) -> None:
+        """An entity described by two documents shows both to the task's readers."""
+        store, graph = mill
+        await graph.add(
+            documents=[
+                make_document(key, scripted.LATER[key].text)
+                for key in (scripted.PUPILS, scripted.SECRET)
+            ]
+        )
+        project_id = f"mcp-{uuid4().hex}"
+        shared = {"project_id": project_id, "agent_id": "agent", "read_only": False}
+        both_documents = f"{scripted.PUPILS},{scripted.SECRET}"
+        wide = build_server(
+            store,
+            BagOfWordsEmbedder(),
+            McpServerSettings(scope_document_keys=both_documents, **shared),
+        )
+        narrow = build_server(
+            store,
+            BagOfWordsEmbedder(),
+            McpServerSettings(scope_document_keys=scripted.PUPILS, **shared),
+        )
+        async with Client(wide) as client:
+            await client.call_tool(
+                "agrag_create_task",
+                {
+                    "task_name": "entity-row",
+                    "goal": "Check Ana",
+                    "request_id": "entity-row-create",
+                },
+            )
+            row = await client.call_tool(
+                "agrag_search", {"query": "Ana", "target": "entities"}
+            )
+            assert "Ana" in text_of(row)
+            recorded = await client.call_tool(
+                "agrag_record_event",
+                {
+                    "task_name": "entity-row",
+                    "kind": "note",
+                    "payload": "Checked Ana",
+                    "request_id": "entity-row-note",
+                },
+            )
+            assert recorded.structured_content["recorded"] is True
+
+        async with Client(wide) as client:
+            visible = await client.call_tool(
+                "agrag_get_task", {"task_name": "entity-row"}
+            )
+        async with Client(narrow) as client:
+            hidden = await client.call_tool(
+                "agrag_get_task", {"task_name": "entity-row"}
+            )
+
+        assert visible.structured_content["found"] is True
         assert hidden.structured_content["found"] is False
 
 

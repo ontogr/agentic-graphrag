@@ -9,19 +9,27 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from concurrent.futures import Future
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
+from typing import get_args
 
 import anyio
 import uvicorn
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
+from starlette.applications import Starlette
+from starlette.responses import PlainTextResponse
+from starlette.routing import Mount
+from starlette.types import Receive, Scope, Send
 
 from agrag import __version__
 from agrag.common.data_models.owner_readiness import OwnerReadiness, OwnerReadinessState
 from agrag.embedding.base import Embedder
 from agrag.embedding.readiness import ModelPreparationError, ModelReadiness
+from agrag.evidence.rerank import CrossEncoderReranker, reranker_from_settings
 from agrag.graphdb import build_graph_store
 from agrag.graphdb.location import ensure_graph_dir
 from agrag.mcp_server.graph_slot import GraphSlot
@@ -40,8 +48,8 @@ from agrag.mcp_server.owner.layout import (
 from agrag.mcp_server.owner.readiness import OwnerEmbedder
 from agrag.mcp_server.owner.settings import OwnerSettings
 from agrag.mcp_server.server import build_server
-from agrag.mcp_server.sessions import SessionRegistry
-from agrag.mcp_server.settings import McpServerSettings
+from agrag.mcp_server.sessions import OWNER_SESSION_HEADER, SessionRegistry
+from agrag.mcp_server.settings import McpProfile, McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.vectordb import build_vector_store
 from agrag.vectordb.errors import VectorPlacementError
@@ -99,6 +107,7 @@ def run_owner_process(
             embedder,
             prepare_model=prepare_model,
             retrieval_settings=retrieval_settings,
+            reranker=reranker_from_settings(retrieval_settings),
             on_ready=_announce_ready,
             protocol_version=protocol_version,
             on_idle=on_idle,
@@ -122,6 +131,7 @@ async def run_owner(
     *,
     prepare_model: Callable[[], ModelReadiness],
     retrieval_settings: RetrievalSettings,
+    reranker: CrossEncoderReranker | None,
     on_ready: Callable[[Discovery], None],
     protocol_version: int = OWNER_PROTOCOL_VERSION,
     on_idle: Callable[[str], Awaitable[None]] | None = None,
@@ -138,6 +148,7 @@ async def run_owner(
         embedder: Embeds queries and documents for the graph.
         prepare_model: Downloads and verifies the model in a worker thread.
         retrieval_settings: Retrieval configuration for theme search.
+        reranker: Optional cross-encoder for hybrid search.
         on_ready: Called once the discovery record is published.
         protocol_version: The protocol version published in discovery.
         on_idle: Optional callback at the idle decision and after discovery removal.
@@ -158,6 +169,7 @@ async def run_owner(
             layout,
             prepare_model=prepare_model,
             retrieval_settings=retrieval_settings,
+            reranker=reranker,
             on_ready=on_ready,
             protocol_version=protocol_version,
             on_idle=on_idle,
@@ -191,6 +203,7 @@ async def _serve_graph(
     *,
     prepare_model: Callable[[], ModelReadiness],
     retrieval_settings: RetrievalSettings,
+    reranker: CrossEncoderReranker | None,
     on_ready: Callable[[Discovery], None],
     protocol_version: int,
     on_idle: Callable[[str], Awaitable[None]] | None,
@@ -238,6 +251,11 @@ async def _serve_graph(
                 probe_vector=await embedder.embed_one(PROBE_TEXT),
                 record_placement_if_missing=False,
             )
+            if reranker is not None:
+                try:
+                    await reranker.warm_up()
+                except Exception:
+                    _LOGGER.exception("The reranker model did not load")
             await jobs.finish_preparation(
                 resume if await graph.has_schema() else None,
                 partial(execute_graph_write, graph),
@@ -259,19 +277,23 @@ async def _serve_graph(
     try:
         if vectors is not None:
             await vectors.initialize()
-        server = build_server(
-            store,
-            OwnerEmbedder(embedder, readiness),
-            settings,
-            vector_store=vectors,
-            retrieval_settings=retrieval_settings,
-            jobs=jobs,
-            sessions=sessions,
-            graph_slot=graph,
-        )
+        servers = {
+            profile: build_server(
+                store,
+                OwnerEmbedder(embedder, readiness),
+                settings.model_copy(update={"profile": profile}),
+                vector_store=vectors,
+                retrieval_settings=retrieval_settings,
+                reranker=reranker,
+                jobs=jobs,
+                sessions=sessions,
+                graph_slot=graph,
+            )
+            for profile in get_args(McpProfile)
+        }
         readiness.state = OwnerReadinessState.OPENING_STORE
         await _listen(
-            server,
+            servers,
             owner_settings,
             layout,
             jobs,
@@ -287,8 +309,46 @@ async def _serve_graph(
         await store.close()
 
 
+def _profile_app(
+    servers: Mapping[McpProfile, MCPServer], sessions: SessionRegistry
+) -> Starlette:
+    """Return an app that sends each request to the server of its declared profile.
+
+    Each server has its own HTTP session manager and knows only the MCP sessions
+    that it opened. A session that declares another profile later finds no session
+    on that server and is refused. A declaration that cannot be read is refused
+    too, so no request reaches the full profile by accident.
+    """
+    apps = {
+        profile: server.streamable_http_app(session_idle_timeout=None, host="127.0.0.1")
+        for profile, server in servers.items()
+    }
+    header = OWNER_SESSION_HEADER.encode("ascii")
+
+    @asynccontextmanager
+    async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
+        async with AsyncExitStack() as stack:
+            for app in apps.values():
+                await stack.enter_async_context(app.router.lifespan_context(app))
+            yield
+
+    async def route(scope: Scope, receive: Receive, send: Send) -> None:
+        declaration = dict(scope["headers"])[header].decode("ascii")
+        try:
+            profile = sessions.profile(declaration)
+        except ToolError:
+            response = PlainTextResponse(
+                "the session declaration is not valid", status_code=400
+            )
+            await response(scope, receive, send)
+            return
+        await apps[profile](scope, receive, send)
+
+    return Starlette(lifespan=lifespan, routes=[Mount("/", app=route)])
+
+
 async def _listen(
-    server: MCPServer,
+    servers: Mapping[McpProfile, MCPServer],
     owner_settings: OwnerSettings,
     layout: OwnerLayout,
     jobs: JobManager,
@@ -312,7 +372,7 @@ async def _listen(
         drain_requested.set()
 
     guard = OwnerGuard(
-        server.streamable_http_app(session_idle_timeout=None, host="127.0.0.1"),
+        _profile_app(servers, sessions),
         bearer=bearer,
         port=port,
         generation=generation,

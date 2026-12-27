@@ -455,6 +455,7 @@ async def mcp() -> dict[str, Any]:
     """Exercise scoped evidence and decision review tools through stdio MCP."""
     from mcp import ClientSession, StdioServerParameters  # noqa: PLC0415
     from mcp.client.stdio import stdio_client  # noqa: PLC0415
+    from mcp.types import TextContent  # noqa: PLC0415
 
     store = build_graph_store("neo4j")
     embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
@@ -494,7 +495,7 @@ async def mcp() -> dict[str, Any]:
         available = {tool.name for tool in (await session.list_tools()).tools}
         needed = {
             "agrag_create_task",
-            "agrag_fetch_evidence",
+            "agrag_open",
             "agrag_list_decisions_for_review",
             "agrag_record_decision",
             "agrag_reaffirm_decision",
@@ -503,12 +504,13 @@ async def mcp() -> dict[str, Any]:
             needed.issubset(available),
             f"MCP tools missing: {sorted(needed - available)}",
         )
-        fetched = await session.call_tool(
-            "agrag_fetch_evidence", {"evidence_ids": [search.hits[0].evidence_id]}
+        hit_id = search.hits[0].evidence_id
+        opened = await session.call_tool("agrag_open", {"ids": [hit_id]})
+        _require(not opened.is_error, "MCP evidence open failed")
+        opened_text = " ".join(
+            block.text for block in opened.content if isinstance(block, TextContent)
         )
-        _require(not fetched.is_error, "MCP evidence fetch failed")
-        hit_fetch = fetched.structured_content["outcomes"][0]
-        _require(hit_fetch["status"] == "ok", "MCP did not return fetched evidence")
+        _require("Not opened" not in opened_text, "MCP did not open the evidence")
         task = await session.call_tool(
             "agrag_create_task",
             {
@@ -528,7 +530,7 @@ async def mcp() -> dict[str, Any]:
                 "choice_key": "current-policy",
                 "conclusion": "The current passage describes the sharing policy.",
                 "rationale": "Recorded from evidence fetched in this stdio session.",
-                "supports": [{"evidence_id": hit_fetch["evidence_id"]}],
+                "supports": [{"evidence_id": hit_id}],
                 "request_id": "connected-context-mcp-decision",
                 "assumptions": [],
                 "open_questions": [],
@@ -543,7 +545,7 @@ async def mcp() -> dict[str, Any]:
             "agrag_reaffirm_decision",
             {
                 "decision_id": decision_id,
-                "evidence_ids": [hit_fetch["evidence_id"]],
+                "evidence_ids": [hit_id],
                 "reason": "Rechecked the currently fetched source passage.",
                 "request_id": "connected-context-mcp-reaffirm",
             },
@@ -560,7 +562,7 @@ async def mcp() -> dict[str, Any]:
             "stage": "mcp",
             "tool_names": sorted(available),
             "search": search.model_dump(mode="json"),
-            "fetch": fetched.structured_content,
+            "open": opened_text,
             "decision": created.structured_content,
             "reaffirmation": reaffirmed.structured_content,
             "review": reviews.structured_content,

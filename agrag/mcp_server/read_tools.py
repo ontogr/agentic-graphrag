@@ -50,7 +50,6 @@ from agrag.evidence.contract import (
 from agrag.evidence.run_status import attach_run_statuses
 from agrag.evidence.source_status import source_status as read_source_status
 from agrag.graphdb.base import GraphStore
-from agrag.history import ConversationHistory
 from agrag.ingestion.community import (
     CommunityDetectionMissingExtraError,
     detect_communities,
@@ -64,7 +63,6 @@ from agrag.ingestion.resolved_entities import (
 )
 from agrag.mcp_server.attribution import (
     attribute_decision_read,
-    attribute_read,
     delivered_decision_ids,
     delivered_document_keys,
 )
@@ -74,7 +72,7 @@ from agrag.mcp_server.descriptions import (
 )
 from agrag.mcp_server.jobs import JobManager
 from agrag.mcp_server.results import bounded_result, bounded_value
-from agrag.mcp_server.sessions import SessionRegistry
+from agrag.mcp_server.sessions import SessionRegistry, SessionState
 from agrag.mcp_server.settings import McpServerSettings
 from agrag.retrieval.settings import RetrievalSettings
 from agrag.schema.canonical import dump_schema
@@ -173,12 +171,11 @@ def register_evidence_read_tools(
         query: Query,
         limit: ThemeLimit = DEFAULT_THEME_LIMIT,
         support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
-        attribute_to_task: str | None = None,
     ) -> Annotated[CallToolResult, ThemeResult]:
         """Find themes using only the configured document scope."""
         state = sessions.state(ctx)
         settings = state.settings
-        return await _bounded_attributed(
+        return await _bounded_themes(
             settings,
             _schema_aware(
                 search_themes_evidence(
@@ -193,8 +190,7 @@ def register_evidence_read_tools(
                     timeout=settings.request_deadline_seconds,
                 )
             ),
-            task_name=attribute_to_task,
-            history=state.attribution_history,
+            state,
         )
 
     @server.tool(
@@ -251,7 +247,7 @@ def register_history_read_tools(
             settings,
             state.history.get_task(task_name),
             task_name=task_name,
-            history=state.history,
+            state=state,
         )
 
     @server.tool(
@@ -324,7 +320,6 @@ def register_history_read_tools(
         ctx: Context[Any, Any],
         query: Annotated[str, Field(min_length=1, max_length=1000)],
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
-        attribute_to_task: Annotated[str | None, Field(max_length=200)] = None,
     ) -> Annotated[CallToolResult, DecisionSearchResult]:
         """Search decisions in the configured project."""
         state = sessions.state(ctx)
@@ -339,8 +334,7 @@ def register_history_read_tools(
         return await _bounded_decision_read(
             settings,
             search(),
-            task_name=attribute_to_task,
-            history=state.history,
+            state=state,
         )
 
     @server.tool(
@@ -359,9 +353,10 @@ def register_history_read_tools(
         """Return same-choice decisions with different conclusions."""
         state = sessions.state(ctx)
         settings = state.settings
-        return await _bounded(
+        return await _bounded_decision_read(
             settings,
             state.decisions.list_conflicts(after_choice_key=after_choice_key),
+            state=state,
         )
 
     @server.tool(
@@ -374,7 +369,6 @@ def register_history_read_tools(
     async def get_decision(
         ctx: Context[Any, Any],
         decision_id: UUID,
-        attribute_to_task: Annotated[str | None, Field(max_length=200)] = None,
     ) -> Annotated[CallToolResult, DecisionLookup]:
         """Return a project-scoped decision lookup."""
         state = sessions.state(ctx)
@@ -382,8 +376,7 @@ def register_history_read_tools(
         return await _bounded_decision_read(
             settings,
             state.decisions.get_decision(decision_id),
-            task_name=attribute_to_task,
-            history=state.history,
+            state=state,
         )
 
     @server.tool(
@@ -423,7 +416,7 @@ def register_history_read_tools(
             settings,
             state.decisions.list_decisions(task_name),
             task_name=task_name,
-            history=state.history,
+            state=state,
         )
 
     @server.tool(
@@ -446,7 +439,7 @@ def register_history_read_tools(
                 task_name=task_name, limit=limit, offset=offset
             ),
             task_name=task_name,
-            history=state.history,
+            state=state,
         )
 
 
@@ -803,10 +796,13 @@ async def _bounded_decision_read(
     settings: McpServerSettings,
     operation: Any,
     *,
-    task_name: str | None,
-    history: ConversationHistory,
+    state: SessionState,
+    task_name: str | None = None,
 ) -> CallToolResult:
-    """Bound a decision read, then attribute only the decisions delivered."""
+    """Bound a decision read, then remember the decisions that it delivered.
+
+    A read that names its task also records the decisions on that task.
+    """
     try:
         async with asyncio.timeout(settings.request_deadline_seconds):
             value = await operation
@@ -819,10 +815,10 @@ async def _bounded_decision_read(
                     settings.max_response_chars,
                     _without_passage_texts(to_jsonable_python(value, by_alias=True)),
                 )
+            decision_ids = delivered_decision_ids(value)
+            state.read_decision_ids.update(decision_ids)
             if not settings.read_only:
-                await attribute_decision_read(
-                    history, task_name, delivered_decision_ids(value)
-                )
+                await attribute_decision_read(state.history, task_name, decision_ids)
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None
     return response
@@ -841,19 +837,15 @@ def _without_passage_texts(node: Any) -> Any:
     return cleared
 
 
-async def _bounded_attributed(
-    settings: McpServerSettings,
-    operation: Any,
-    *,
-    task_name: str | None,
-    history: ConversationHistory | None,
+async def _bounded_themes(
+    settings: McpServerSettings, operation: Any, state: SessionState
 ) -> CallToolResult:
-    """Bound a read, then attribute only the passages that were delivered."""
+    """Bound a theme read, then remember the documents of the passages delivered."""
     try:
         async with asyncio.timeout(settings.request_deadline_seconds):
             value = await operation
             response = bounded_value(settings.max_response_chars, value)
-            await attribute_read(history, task_name, delivered_document_keys(value))
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None
+    state.read_document_keys.update(delivered_document_keys(value))
     return response

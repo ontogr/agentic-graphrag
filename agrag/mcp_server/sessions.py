@@ -12,15 +12,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import anyio
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ValidationError
 
 from agrag.common.data_models.evidence import FetchOutcome
 from agrag.decisions import DecisionTraces
+from agrag.evidence import EvidenceView
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory, HistoryRetention
-from agrag.mcp_server.settings import McpServerSettings
+from agrag.mcp_server.settings import McpProfile, McpServerSettings
 
 
 OWNER_SESSION_HEADER = "x-agrag-session"
@@ -70,19 +72,24 @@ class SessionState:
         history: Task history for this session's project and author.
         decisions: Decision traces for this session's project and author.
         retention: History retention for this session's project and author.
-        attribution_history: The history that records delivered reads for this
-            session's identity, or None when it cannot write history.
-        fetched_ids: Evidence ids that fetch returned in full. Citation checks
-            trace against this record. It is not persisted, so a restart clears
-            it.
+        read_document_keys: Keys of the documents that the replies of this
+            session showed. Every task write of the session records them on
+            its task. The keys stay after the view is replaced.
+        read_decision_ids: Ids of the decisions that decision reads of this
+            session delivered. Every task write of the session records them on
+            its task.
         fetched_evidence: Complete fetch outcomes used by history and decision
-            citation checks.
+            citation checks. Original text that ``agrag_open`` delivered whole
+            adds its outcomes here.
         consulted_evidence: Text-bearing fetch outcomes used to track sources
             read without making them citation-eligible.
         confirmations: Unconsumed approvals for destructive calls, keyed by
             token or call digest. They expire and do not survive a restart.
         consumed_states: Digests of used approvals with their expiry times, so
             they cannot be replayed before they expire.
+        evidence_view: The view that gave this session its short ids, or None
+            before its first retrieval call. No other session can use it.
+        evidence_lock: Held while the view is opened or replaced.
     """
 
     settings: McpServerSettings
@@ -90,14 +97,16 @@ class SessionState:
     history: ConversationHistory
     decisions: DecisionTraces
     retention: HistoryRetention
-    attribution_history: ConversationHistory | None
-    fetched_ids: set[str] = field(default_factory=set)
+    read_document_keys: set[str] = field(default_factory=set)
+    read_decision_ids: set[str] = field(default_factory=set)
     fetched_evidence: dict[str, Any] = field(default_factory=dict)
     consulted_evidence: dict[tuple[str, int | None], FetchOutcome] = field(
         default_factory=dict
     )
     confirmations: dict[str, Any] = field(default_factory=dict)
     consumed_states: dict[str, float] = field(default_factory=dict)
+    evidence_view: EvidenceView | None = None
+    evidence_lock: anyio.Lock = field(default_factory=anyio.Lock)
 
 
 class SessionRegistry:
@@ -135,6 +144,14 @@ class SessionRegistry:
             self._states[session_id] = state
         return state
 
+    def profile(self, declaration: str) -> McpProfile:
+        """Return the profile that a declaration header asks for.
+
+        Raises:
+            ToolError: The declaration is not valid.
+        """
+        return _decode_declaration(declaration).settings.profile
+
     def forget(self, session_id: str) -> None:
         """Drop the state of an HTTP session that has ended."""
         self._states.pop(session_id, None)
@@ -156,11 +173,6 @@ class SessionRegistry:
             agent_id=settings.agent_id,
             scope=settings.scope,
         )
-        writable = (
-            settings.project_id.strip()
-            and settings.agent_id.strip()
-            and not settings.read_only
-        )
         return SessionState(
             settings=settings,
             cwd=cwd,
@@ -176,5 +188,4 @@ class SessionRegistry:
                 project_id=settings.project_id,
                 agent_id=settings.agent_id,
             ),
-            attribution_history=history if writable else None,
         )

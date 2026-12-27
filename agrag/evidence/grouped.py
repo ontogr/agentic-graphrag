@@ -40,7 +40,7 @@ from agrag.evidence.cursors import SearchCursorError, digest
 from agrag.evidence.delivery import Block, deliver, sent_size
 from agrag.evidence.discovery import discover
 from agrag.evidence.entities import visible_groups
-from agrag.evidence.record_text import Record, record_rows
+from agrag.evidence.record_text import Record, record_rows, row_documents
 from agrag.evidence.records import refusal
 from agrag.evidence.rerank import Reranker
 from agrag.evidence.search import search_evidence
@@ -406,7 +406,15 @@ def _group(
         name += f" in {view.handle(HandleKind.DOCUMENT, request.document)} only"
     note = f" {found.note}" if found.note else ""
     lines = record_rows(view, page, query=request.query)
-    blocks = [Block(line.split()[0], ItemStatus.OK, line) for line in lines]
+    blocks = [
+        Block(
+            line.split()[0],
+            ItemStatus.OK,
+            line,
+            documents=row_documents(view, record),
+        )
+        for line, record in zip(lines, page, strict=True)
+    ]
     total = len(found.records)
 
     def head(last: int) -> str:

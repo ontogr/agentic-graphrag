@@ -18,11 +18,21 @@ from agrag.evidence.view import Continuation, EvidenceView
 
 @dataclass(frozen=True)
 class Block:
-    """The text of one item, which is split only when it is larger than a reply."""
+    """The text of one item, which is split only when it is larger than a reply.
+
+    Attributes:
+        handle: The handle of the item.
+        status: What happened to the item.
+        text: The text of the item.
+        documents: Keys of the documents that the text shows without a document handle.
+        evidence_id: The evidence id that the text prints for its original text.
+    """
 
     handle: str
     status: ItemStatus
     text: str
+    documents: tuple[str, ...] = ()
+    evidence_id: str | None = None
 
 
 def sent_size(text: str) -> int:
@@ -119,7 +129,12 @@ def deliver(
         )
         if count or (not blocks and sent_size(text) <= room):
             items = [
-                ReplyItem(handle=block.handle, status=block.status)
+                ReplyItem(
+                    handle=block.handle,
+                    status=block.status,
+                    documents=list(block.documents),
+                    evidence_id=block.evidence_id,
+                )
                 for block in blocks[:count]
             ]
             return reply(text, items, start.item + count)
@@ -148,7 +163,15 @@ def deliver(
     low = _good_end(block.text, start.offset, low)
     done = low == len(block.text)
     whole = done and not start.offset
-    items = [ReplyItem(handle=block.handle, status=block.status, whole=whole)]
+    items = [
+        ReplyItem(
+            handle=block.handle,
+            status=block.status,
+            whole=whole,
+            documents=list(block.documents),
+            evidence_id=block.evidence_id if done else None,
+        )
+    ]
     if done:
         return reply(piece(low), items, start.item + 1)
     return reply(piece(low), items, start.item, low)

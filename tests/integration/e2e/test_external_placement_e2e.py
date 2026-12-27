@@ -39,6 +39,7 @@ from agrag.loaders.common import text_sections
 from agrag.vectordb.qdrant import QdrantSettings, QdrantVectorStore
 from tests.integration._backend import build_test_store
 from tests.integration._vector_backend import build_vector_store, selected_vector_stores
+from tests.integration.agents.mcp_server._graph_client import text_of
 from tests.integration.e2e._artifact import write_artifact
 
 
@@ -263,17 +264,18 @@ class TestExternalPlacementE2E:
                 deadline = time.monotonic() + _MODEL_PREPARATION_TIMEOUT_SECONDS
                 while True:
                     result = await client.call_tool(
-                        "agrag_search_themes",
-                        {"query": "spacecraft trajectories"},
+                        "agrag_search",
+                        {"query": "spacecraft trajectories", "target": "passages"},
                     )
-                    if not result.is_error:
+                    reply = text_of(result)
+                    if _PREPARING_MESSAGE not in reply:
+                        assert result.is_error is False, reply
                         break
-                    if _PREPARING_MESSAGE not in str(result.content):
-                        raise AssertionError(result.content)
                     if time.monotonic() >= deadline:
-                        raise AssertionError(result.content)
+                        raise AssertionError(reply)
                     await anyio.sleep(_MODEL_PREPARATION_POLL_SECONDS)
-                assert "agrag_search_themes" in [tool.name for tool in listing.tools]
+                assert "agrag_search" in [tool.name for tool in listing.tools]
+                assert "Orbit mechanics" in reply
             evidence = await search_evidence(
                 store,
                 FastEmbedEmbedder(),

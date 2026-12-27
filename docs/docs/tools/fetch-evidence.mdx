@@ -11,22 +11,20 @@ Fetch evidence returns the exact stored text for each evidence id you give it, i
 |---|---|
 | Python function | `fetch_evidence` |
 | Built-in agent tool | `fetch_evidence` |
-| MCP tool | `agrag_fetch_evidence` |
 | Required inputs | `evidence_ids`. Python also needs `store` and `scope`. |
 | Optional inputs | None |
-| Returns | One `FetchOutcome` per id unless the MCP reply budget drops trailing outcomes |
+| Returns | One `FetchOutcome` per id |
 | Needs | Evidence ids from a search, an entity hit, or a navigation result |
 | Reads | The version of the document that each id names, current or from an earlier ingest |
 | API reference | [`agrag.evidence.fetch_evidence`](../api/evidence/fetch/fetch_evidence.md) |
 
 ## Overview
 
-Fetch returns the text named by the evidence id, subject to scope and fetch limits. The outcome also gives the document title, the source address, and whether the version is current. A complete fetch is required before citing the id, even when the search preview contains the whole chunk. The agent and the MCP server record each complete fetch for the [citation check](./check-citations.mdx).
+Fetch returns the text named by the evidence id, subject to scope and fetch limits. The outcome also gives the document title, the source address, and whether the version is current. A complete fetch is required before citing the id, even when the search preview contains the whole chunk. The agent records each complete fetch for the [citation check](./check-citations.mdx).
 
 - A chunk id returns the stored text of that chunk.
 - A span id returns the text of its character range.
 - A range that no chunk fully covers comes back cut to the covered part and marked `partial`.
-- The MCP server drops trailing outcomes when the reply exceeds its size budget.
 
 An id from an earlier version of an updated document still returns its text, and the outcome is labeled `earlier_ingest`. A missing id and an id outside the scope both return `unavailable`, so the response does not reveal which documents exist.
 
@@ -125,16 +123,6 @@ Call `fetch_evidence` as in the example above. Python needs the connected `store
 ### In the built-in agent
 
 The agent calls `fetch_evidence` on its own, with at most 20 ids per call. It can cite an id only after a fetch returned the id in full.
-
-### On the MCP server
-
-An MCP client calls `agrag_fetch_evidence` with the ids. The server remembers each complete fetch for the session.
-
-```json
-{"evidence_ids": ["ev1:c:f24b301d-f73a-5291-9d80-7ea3cbd5291c:c174f9d9eba7d79c:efae06f9-f4e7-5a7a-af99-d7f5d7c4d6ef"]}
-```
-
-The id count limit is in the [fetch parameters](../reference/tools.mdx#fetch).
 
 ## Result
 
