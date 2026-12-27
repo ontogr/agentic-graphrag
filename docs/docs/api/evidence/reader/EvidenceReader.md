@@ -16,7 +16,7 @@ creates one reader for each session or run.
 
 **Functions:**
 
-- [**evidence_id_of**](#agrag-evidence-reader-EvidenceReader-evidence_id_of) – Return the evidence id of an S or P handle that the current view shows.
+- [**evidence_id_of**](#agrag-evidence-reader-EvidenceReader-evidence_id_of) – Return the evidence id of an S or P handle of the current view.
 - [**find_path**](#agrag-evidence-reader-EvidenceReader-find_path) – Find the shortest chains between two entities.
 - [**get_started**](#agrag-evidence-reader-EvidenceReader-get_started) – Return the guide and the schema of the active graph, one part at a time.
 - [**list_neighbors**](#agrag-evidence-reader-EvidenceReader-list_neighbors) – List the stored links of known records.
@@ -42,12 +42,14 @@ creates one reader for each session or run.
 evidence_id_of(handle:str) -> str | None
 ```
 
-Return the evidence id of an S or P handle that the current view shows.
+Return the evidence id of an S or P handle of the current view.
 
 **Parameters:**
 
-- **handle** (<code>str</code>) – A handle from a reply of this reader. A handle of an earlier
-  view, or of any other kind of record, has no evidence id.
+- **handle** (<code>str</code>) – A handle of this reader. A handle of an earlier view, or of any
+  other kind of record, has no evidence id. A handle of a row that was
+  cut from a reply has one, so check the reply text to know whether a
+  caller saw it.
 
 **Returns:**
 
@@ -147,7 +149,7 @@ Open records and original text by id.
 ## `search` \{#agrag-evidence-reader-EvidenceReader-search}
 
 ```python
-search(query:str | None, *, target:SearchTarget = 'graph', within:str | None = None, cursor:str | None = None) -> SearchReply
+search(query:str | None = None, *, target:SearchTarget = 'graph', within:str | None = None, cursor:str | None = None) -> SearchReply
 ```
 
 Search the chosen kinds of record independently.

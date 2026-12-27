@@ -223,7 +223,7 @@ class EvidenceReader:
 
     async def search(
         self,
-        query: str | None,
+        query: str | None = None,
         *,
         target: SearchTarget = "graph",
         within: str | None = None,
@@ -395,11 +395,13 @@ class EvidenceReader:
         )
 
     def evidence_id_of(self, handle: str) -> str | None:
-        """Return the evidence id of an S or P handle that the current view shows.
+        """Return the evidence id of an S or P handle of the current view.
 
         Args:
-            handle: A handle from a reply of this reader. A handle of an earlier
-                view, or of any other kind of record, has no evidence id.
+            handle: A handle of this reader. A handle of an earlier view, or of any
+                other kind of record, has no evidence id. A handle of a row that was
+                cut from a reply has one, so check the reply text to know whether a
+                caller saw it.
 
         Returns:
             The ``ev1:`` id of the span or passage, or None.

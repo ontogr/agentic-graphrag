@@ -2,9 +2,11 @@
 
 import importlib.util
 import json
+import re
 from typing import Any
 
 from langchain.agents.structured_output import ToolStrategy
+from langchain_core.messages import BaseMessage, ToolMessage
 from opentelemetry.trace import Tracer
 
 from agrag.agents.errors import AgentMissingExtraError
@@ -289,6 +291,7 @@ class _TaskAgent:
                 task_name=task_name,
                 answer=answer,
                 declared=final.citations,
+                messages=messages_out,
             )
         if invalid and run_state.tool_calls < self._settings.max_tool_calls:
             if task_name is not None:
@@ -334,6 +337,7 @@ class _TaskAgent:
                         task_name=task_name,
                         answer=final.answer,
                         declared=final.citations,
+                        messages=messages_out,
                     )
         status = "answered"
         if run_state.recording_failed:
@@ -380,10 +384,12 @@ class _TaskAgent:
         task_name: str | None,
         answer: str,
         declared: list[str],
+        messages: list[BaseMessage],
     ) -> tuple[str, list[str], list[str]]:
         """Resolve the citations of an answer, read its sources, and check them.
 
-        An S or P handle that the run's reader shows is replaced by its ev1 id. The
+        An S or P handle that stands in a tool reply of the run is replaced by its
+        ev1 id. The
         original text of that id, and of an ev1 id that a reply showed, is read with
         the run's document scope. The text goes into ``cited``, not into the fetches
         that decisions and steps may cite. Any other ev1 id is valid only when the
@@ -396,17 +402,25 @@ class _TaskAgent:
             task_name: The task that records the read sources, or None.
             answer: The answer text.
             declared: The citation ids that the answer declares.
+            messages: The messages of the run so far, with its tool replies.
 
         Returns:
             The answer with its handles replaced, the valid evidence ids, and the
             invalid citations.
         """
         from_handles: list[str] = []
+        # The structured answer comes back as a tool message that repeats its handles.
+        replies = "\n".join(
+            str(message.content)
+            for message in messages
+            if isinstance(message, ToolMessage) and message.name != AgentAnswer.__name__
+        )
 
         def evidence_id_of(token: str) -> str | None:
             evidence_id = reader.evidence_id_of(token)
-            if evidence_id is not None:
-                from_handles.append(evidence_id)
+            if evidence_id is None or not re.search(rf"\b{token}\b", replies):
+                return None
+            from_handles.append(evidence_id)
             return evidence_id
 
         answer = resolve_citation_handles(answer, evidence_id_of)
@@ -430,7 +444,7 @@ class _TaskAgent:
             )
             read_ids: list[str] = []
             for outcome in result.outcomes:
-                if outcome.status is FetchStatus.FAILED:
+                if outcome.status in (FetchStatus.FAILED, FetchStatus.PARTIAL):
                     run_state.retrieval_failed = True
                 if outcome.status is not FetchStatus.OK:
                     continue
