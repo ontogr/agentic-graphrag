@@ -7,7 +7,7 @@
 1. Install the extras and the `examples` group:
 
    ```bash
-   uv sync --extra extract --extra agents --group examples
+   uv sync --extra extract --extra agents --extra docling --group examples
    ```
 
 2. Set the agent model in `.env`. The agent reads these values:

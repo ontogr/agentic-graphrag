@@ -4,6 +4,7 @@ useDefault = true
 [allowlist]
 description = "Exclude generated output, local tooling data, and result-record hashes."
 paths = [
+    # The folder is gone, but a scan of the whole history still meets its records.
     '''benchmarks/results/.*/record\.json''',
     '''(^|/)(\.venv|\.wheelenv|venv)/''',
     '''^(\./)?(build|dist)/''',

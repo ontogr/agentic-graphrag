@@ -1490,10 +1490,6 @@
           "seconds": 1.061,
           "tests": 2
         },
-        "tests.integration.llm.test_llm_span_contract.TestJudge": {
-          "seconds": 2.584,
-          "tests": 1
-        },
         "tests.integration.llm.test_llm_span_contract.TestNoSecretsInSpans": {
           "seconds": 1.137,
           "tests": 3
@@ -1505,10 +1501,6 @@
         "tests.integration.llm.test_llm_span_nesting.TestGather": {
           "seconds": 0.576,
           "tests": 1
-        },
-        "tests.integration.llm.test_llm_span_nesting.TestJudgeUnderDeepEvalScheduler": {
-          "seconds": 5.358,
-          "tests": 2
         },
         "tests.integration.llm.test_llm_span_nesting.TestRetries": {
           "seconds": 2.225,
