@@ -19,6 +19,7 @@ from agrag.common.data_models.vector_record import (
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion._relation_vectors import (
+    PartialRelationWriteError,
     delete_unlisted_relation_texts,
     mark_relation_texts_outdated,
     refresh_relation_vectors,
@@ -136,7 +137,7 @@ async def finish_job(
             llm_enabled=llm_enabled,
         )
     )
-    refreshed = await refresh_relation_vectors(
+    refresh_error = await refresh_relation_vectors(
         graph_store,
         embedder,
         schema,
@@ -148,6 +149,16 @@ async def finish_job(
             *pruned.seed_ids,
         ],
     )
+    if isinstance(refresh_error, PartialRelationWriteError):
+        failures.append(
+            _vector_failure(
+                refresh_error,
+                [
+                    VectorTarget(kind=VectorKind.RELATION, id=text_id)
+                    for text_id in refresh_error.text_ids
+                ],
+            )
+        )
     relation_texts = [
         target.id
         for target in vector_work.deletes
@@ -155,7 +166,7 @@ async def finish_job(
     ]
     if vector_store is not None and relation_texts:
         try:
-            if not refreshed:
+            if refresh_error is not None:
                 await mark_relation_texts_outdated(graph_store, relation_texts)
             await delete_unlisted_relation_texts(
                 graph_store, vector_store, relation_texts

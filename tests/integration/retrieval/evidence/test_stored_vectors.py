@@ -11,7 +11,8 @@ relation texts, the search embeds them until a later write stores them.
 
 import asyncio
 from array import array
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -22,6 +23,8 @@ from agrag.common.data_models.discovery import (
     DiscoveryStatus,
 )
 from agrag.common.data_models.vector_record import VectorKind, VectorRecord
+from agrag.cypher.relations import set_relation_texts_query
+from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence import discover
 from agrag.graphdb.base import GraphStore
 from tests.integration._backend import isolated_test_store
@@ -35,13 +38,16 @@ from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 from tests.integration.retrieval.evidence._scripted import (
     DOCUMENTS,
     FULL_SCOPE,
+    HARBOUR,
     IRA_TRUSTS,
     LATER,
     NEIGHBOURS,
     NOTES,
     OPEN_SCOPE,
+    PUPILS,
     SHORT_NAME,
     Facts,
+    make_document,
     open_mill,
 )
 
@@ -73,6 +79,13 @@ async def _stored_texts(vector_store: FakeVectorStore) -> list[str]:
         records = await vector_store.fetch(kind, ids)
         texts.extend(record.text for record in records.values())
     return texts
+
+
+async def _relation_record_texts(vector_store: FakeVectorStore) -> set[str]:
+    """Return the text of every relation record that the external store holds."""
+    ids = await vector_store.list_ids(VectorKind.RELATION)
+    records = await vector_store.fetch(VectorKind.RELATION, ids)
+    return {record.text for record in records.values()}
 
 
 class _RecordingEmbedder(BagOfWordsEmbedder):
@@ -182,7 +195,7 @@ class TestStoredVectors:
         ("down", "failed", "answering"),
         [
             (VectorKind.ENTITY, {"name and description"}, {"claim text"}),
-            (VectorKind.CLAIM, {"claim text"}, {"name and description"}),
+            (VectorKind.CLAIM, {"claim text"}, {"name and description", "quote"}),
             (
                 VectorKind.RELATION,
                 {"endpoints", "typed endpoints", "ontology meaning", "quote"},
@@ -197,14 +210,21 @@ class TestStoredVectors:
         failed: set[str],
         answering: set[str],
     ) -> None:
-        """Only the lists by meaning that could not read fail; the others answer."""
+        """Only the lists by meaning that could not read fail; the others answer.
+
+        The harbour document has a claim with the same words as a relation quote,
+        so two lists ask for one text at the same time.
+        """
         store, vector_store = stored_mill
+        await open_mill(
+            store, vector_store=vector_store, documents={HARBOUR: LATER[HARBOUR]}
+        )
         vector_store.down = down
         result = await discover(
             store,
-            _RecordingEmbedder(),
+            CachedEmbedder(_RecordingEmbedder()),
             _QUESTION,
-            scope=OPEN_SCOPE,
+            scope=OPEN_SCOPE | {HARBOUR},
             routes=[
                 DiscoveryRoute.ENTITIES,
                 DiscoveryRoute.CLAIMS,
@@ -229,6 +249,162 @@ class TestStoredVectors:
         assert lists["name and description", "lexical"].hits
         assert lists["claim text", "lexical"].hits
         assert lists["endpoints", "lexical"].hits
+
+
+class _DeletingStore(FakeVectorStore):
+    """A fake store that runs a step around one write of relation records."""
+
+    after_upsert: Callable[[list[UUID]], Awaitable[None]] | None = None
+    before_delete: Callable[[], Awaitable[None]] | None = None
+
+    async def upsert(
+        self,
+        kind: VectorKind,
+        records: Sequence[VectorRecord],
+        *,
+        batch_size: int = 256,
+    ) -> None:
+        """Write the records, then run ``after_upsert`` once for relation records."""
+        await super().upsert(kind, records, batch_size=batch_size)
+        step = self.after_upsert
+        if kind is VectorKind.RELATION and step is not None:
+            self.after_upsert = None
+            await step([record.id for record in records])
+
+    async def delete(self, kind: VectorKind, ids: Sequence[UUID]) -> None:
+        """Run ``before_delete`` once for relation records, then delete."""
+        step = self.before_delete
+        if kind is VectorKind.RELATION and step is not None:
+            self.before_delete = None
+            await step()
+        await super().delete(kind, ids)
+
+
+class TestRelationRecordsInAnExternalStore:
+    """The external store follows the graph when a write is interrupted."""
+
+    async def test_failed_listing_is_reported_and_purge_leaves_no_record(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Records that the graph could not list are reported and can be purged."""
+        monkeypatch.setenv("CUTOVER_JOB_LEASE_TTL_SECONDS", "1")
+        async with isolated_test_store() as (store, _):
+            vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+            graph = await open_mill(store, vector_store=vector_store, documents={})
+            write = store.execute_write
+
+            async def fail_current_listing(query: str, parameters: Any = None) -> Any:
+                """Fail the write that lists relation texts as current."""
+                if query == set_relation_texts_query() and not any(
+                    entry.startswith("-")
+                    for row in parameters["relation_texts"]
+                    for entry in row["texts"]
+                ):
+                    raise ConnectionError("the graph is unreachable")
+                return await write(query, parameters)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(store, "execute_write", fail_current_listing)
+                added = await graph.add(
+                    documents=[make_document(NOTES, DOCUMENTS[NOTES].text)]
+                )
+            written = await _stored_texts(vector_store)
+            # The job of a document with a cleanup failure is finished by the next
+            # open, once its lease ends.
+            await graph.close()
+            await asyncio.sleep(1.5)
+            graph = await open_mill(store, vector_store=vector_store, documents={})
+            await graph.purge_document(NOTES)
+            left = await _stored_texts(vector_store)
+
+        assert added.storage.failures
+        assert NEIGHBOURS in written
+        assert NEIGHBOURS not in left
+
+    async def test_records_deleted_before_they_are_listed_are_written_again(
+        self,
+    ) -> None:
+        """A record that another cleanup deletes during a write comes back."""
+        async with isolated_test_store() as (store, _):
+            vector_store = _DeletingStore(collection_prefix=uuid4().hex[:8])
+
+            async def delete_written(ids: list[UUID]) -> None:
+                await vector_store.delete(VectorKind.RELATION, ids)
+
+            vector_store.after_upsert = delete_written
+            graph = await open_mill(store, vector_store=vector_store)
+            await graph.consolidate(apply=True)
+            texts = await _stored_texts(vector_store)
+
+        assert vector_store.after_upsert is None
+        assert NEIGHBOURS in texts
+
+    async def test_records_listed_again_during_a_deletion_are_written_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A text that returns while its record is deleted keeps a record.
+
+        A match changes the names in the relation texts, and undoing it while the
+        old records are deleted brings the old texts back.
+        """
+        async with isolated_test_store() as (store, _):
+            vector_store = _DeletingStore(collection_prefix=uuid4().hex[:8])
+            graph = await open_mill(
+                store, vector_store=vector_store, documents=DOCUMENTS | SHORT_NAME
+            )
+            before = await _relation_record_texts(vector_store)
+            configure_server_model(monkeypatch, join_marked("Brook"))
+
+            async def undo_matches() -> None:
+                for match in await graph.list_matches():
+                    await graph.deactivate_match(match.match_id)
+
+            vector_store.before_delete = undo_matches
+            await graph.consolidate(apply=True)
+            await graph.add(
+                documents=[make_document(PUPILS, LATER[PUPILS].text)],
+            )
+            after = await _relation_record_texts(vector_store)
+
+        assert vector_store.before_delete is None
+        assert before <= after
+
+    @pytest.mark.parametrize("never_listed", [False, True])
+    async def test_repair_counts_every_record_that_it_restores(
+        self, never_listed: bool
+    ) -> None:
+        """The counts include texts that are marked or that no add listed."""
+        async with isolated_test_store() as (store, _):
+            vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+            graph = await open_mill(
+                store,
+                vector_store=vector_store,
+                embedder=_RelationTextsFail() if never_listed else None,
+            )
+            if not never_listed:
+                ids = await vector_store.list_ids(VectorKind.RELATION)
+                await vector_store.delete(VectorKind.RELATION, ids)
+                await graph.close()
+                graph = await open_mill(
+                    store,
+                    vector_store=vector_store,
+                    embedder=_RelationTextsFail(),
+                    documents={},
+                )
+                interrupted = await graph.repair_vectors([VectorKind.RELATION])
+                assert interrupted.kinds[VectorKind.RELATION].failures
+            await graph.close()
+            graph = await open_mill(store, vector_store=vector_store, documents={})
+            result = await graph.repair_vectors([VectorKind.RELATION])
+            restored = len(await vector_store.list_ids(VectorKind.RELATION))
+
+        counts = result.kinds[VectorKind.RELATION]
+        assert restored > 0
+        assert (counts.checked, counts.missing, counts.upserted) == (
+            restored,
+            restored,
+            restored,
+        )
 
 
 class _ExactRecordingEmbedder(_RecordingEmbedder):

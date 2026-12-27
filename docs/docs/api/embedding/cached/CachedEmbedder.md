@@ -74,7 +74,9 @@ Embed a batch of texts, using the cache and in-flight sharing.
   receives the texts that are neither cached nor in flight and
   returns a dictionary from text to vector for those it has. Only
   the other texts go to the wrapped embedder. A failure of
-  `load` fails the call like a failure of the embedder.
+  `load` fails the call like a failure of the embedder. A call
+  that waits for a text of a call with another `load` does not
+  take that failure, and tries the text with its own.
 
 **Returns:**
 

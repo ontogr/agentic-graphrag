@@ -214,11 +214,11 @@ LATER = {
 class ScriptedExtractor(Extractor):
     """Extractor that returns the written facts of a document, chunk by chunk."""
 
-    def __init__(self) -> None:
-        """Keep the facts of each document by its node id."""
+    def __init__(self, extra: Mapping[str, Facts] | None = None) -> None:
+        """Keep the facts of each document by its node id, with ``extra`` ones."""
         self._facts = {
             Document.node_id_for(document_key=key): facts
-            for key, facts in (DOCUMENTS | LATER | SHORT_NAME).items()
+            for key, facts in (DOCUMENTS | LATER | SHORT_NAME | dict(extra or {})).items()
         }
 
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
@@ -292,7 +292,7 @@ async def open_mill(
         schema=SCHEMA,
         graph_store=store,
         embedder=embedder or BagOfWordsEmbedder(),
-        extractor=ScriptedExtractor(),
+        extractor=ScriptedExtractor(documents),
         extraction_settings=ExtractionSettings(mode="gliner"),
         chunker=Chunker(size=400),
         vector_store=vector_store,

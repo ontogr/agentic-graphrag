@@ -34,7 +34,9 @@ class CachedEmbedder(Embedder):
         self._inner = inner
         self._maxsize = maxsize
         self._cache: OrderedDict[str, list[float]] = OrderedDict()
-        self._in_flight: dict[str, asyncio.Future[list[float]]] = {}
+        # The future of each text being embedded, with the loader of the call that
+        # embeds it.
+        self._in_flight: dict[str, tuple[asyncio.Future[list[float]], object]] = {}
         self._dimensions: int | None = None
 
     @property
@@ -57,7 +59,7 @@ class CachedEmbedder(Embedder):
             self._dimensions = await self._inner.dimensions()
         return self._dimensions
 
-    async def embed(
+    async def embed(  # noqa: PLR0912
         self,
         texts: Sequence[str],
         load: Callable[[list[str]], Awaitable[dict[str, list[float]]]] | None = None,
@@ -71,7 +73,9 @@ class CachedEmbedder(Embedder):
                 receives the texts that are neither cached nor in flight and
                 returns a dictionary from text to vector for those it has. Only
                 the other texts go to the wrapped embedder. A failure of
-                ``load`` fails the call like a failure of the embedder.
+                ``load`` fails the call like a failure of the embedder. A call
+                that waits for a text of a call with another ``load`` does not
+                take that failure, and tries the text with its own.
 
         Returns:
             One vector per input text, in the same order. Vector values are
@@ -82,16 +86,21 @@ class CachedEmbedder(Embedder):
         known: dict[str, list[float]] = {}
         futures: dict[str, asyncio.Future[list[float]]] = {}
         started: list[str] = []
+        borrowed: set[str] = set()
         for text in unique_texts:
             cached = self._cache_get(text)
             if cached is not None:
                 known[text] = cached
                 continue
-            future = self._in_flight.get(text)
-            if future is None:
+            entry = self._in_flight.get(text)
+            if entry is None:
                 future = asyncio.get_running_loop().create_future()
-                self._in_flight[text] = future
+                self._in_flight[text] = (future, load)
                 started.append(text)
+            else:
+                future, owner = entry
+                if owner is not load:
+                    borrowed.add(text)
             futures[text] = future
 
         if started:
@@ -107,13 +116,14 @@ class CachedEmbedder(Embedder):
                 for text in started:
                     vector = vectors[text]
                     self._cache_put(text, list(vector))
-                    future = self._in_flight.pop(text, None)
-                    if future is not None and not future.done():
-                        future.set_result(list(vector))
+                    self._in_flight.pop(text, None)
+                    if not futures[text].done():
+                        futures[text].set_result(list(vector))
             except BaseException as exc:
                 for text in started:
-                    future = self._in_flight.pop(text, None)
-                    if future is not None and not future.done():
+                    self._in_flight.pop(text, None)
+                    future = futures[text]
+                    if not future.done():
                         future.set_exception(exc)
                         # The initiating caller raises directly instead of
                         # awaiting its future; read the exception once so
@@ -121,11 +131,19 @@ class CachedEmbedder(Embedder):
                         future.exception()
                 raise
 
-        results: list[list[float]] = []
-        for text in texts:
-            vector = known[text] if text in known else await futures[text]
-            results.append(list(vector))
-        return results
+        retried: list[str] = []
+        for text, future in futures.items():
+            try:
+                known[text] = await future
+            except Exception:
+                if text not in borrowed:
+                    raise
+                retried.append(text)
+        if retried:
+            known.update(
+                zip(retried, await self.embed(retried, load=load), strict=True)
+            )
+        return [list(known[text]) for text in texts]
 
     def _cache_get(self, text: str) -> list[float] | None:
         """Return the cached vector for ``text``, refreshing its recency."""
