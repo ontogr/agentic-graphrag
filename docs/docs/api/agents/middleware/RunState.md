@@ -6,7 +6,7 @@ sidebar_label: RunState
 # `agrag.agents.middleware.RunState` \{#agrag-agents-middleware-RunState}
 
 ```python
-RunState(max_tool_calls:int, tool_calls:int = 0, budget_exhausted:bool = False, recording_failed:bool = False, recording_failures:list[str] = list(), retrieval_failed:bool = False, fetches:dict[str, Any] = dict(), consulted:dict[tuple[str, int | None], FetchOutcome] = dict(), read_document_keys:set[str] = set(), decisions_read:list[str] = list(), open_steps:dict[str, StepKind] = dict()) -> None
+RunState(max_tool_calls:int, tool_calls:int = 0, budget_exhausted:bool = False, recording_failed:bool = False, recording_failures:list[str] = list(), retrieval_failed:bool = False, fetches:dict[str, Any] = dict(), consulted:dict[tuple[str, int | None], FetchOutcome] = dict(), shown_ids:set[str] = set(), read_document_keys:set[str] = set(), decisions_read:list[str] = list(), open_steps:dict[str, StepKind] = dict()) -> None
 ```
 
 Mutable facts accumulated by tools and middleware during one run.
@@ -22,6 +22,8 @@ Mutable facts accumulated by tools and middleware during one run.
 - [**fetches**](#agrag-agents-middleware-RunState-fetches) (<code>dict\[str, Any\]</code>) – Outcomes of the original text delivered whole, by evidence id.
 - [**consulted**](#agrag-agents-middleware-RunState-consulted) (<code>dict\[tuple\[str, int | None\], [FetchOutcome](../../common/data_models/evidence/FetchOutcome.md)\]</code>) – Outcomes of all original text delivered, by evidence id and
   activation sequence.
+- [**shown_ids**](#agrag-agents-middleware-RunState-shown_ids) (<code>set\[str\]</code>) – ev1 ids that a reply showed without the whole text being
+  opened. An answer may cite them.
 - [**read_document_keys**](#agrag-agents-middleware-RunState-read_document_keys) (<code>set\[str\]</code>) – Keys of documents whose text this run delivered.
   They are recorded on the task with every event.
 - [**decisions_read**](#agrag-agents-middleware-RunState-decisions_read) (<code>list\[str\]</code>) – Ids of decisions whose content this run received.
@@ -98,6 +100,12 @@ recording_failures: list[str] = field(default_factory=list)
 
 ```python
 retrieval_failed: bool = False
+```
+
+## `shown_ids` \{#agrag-agents-middleware-RunState-shown_ids}
+
+```python
+shown_ids: set[str] = field(default_factory=set)
 ```
 
 ## `tool_calls` \{#agrag-agents-middleware-RunState-tool_calls}

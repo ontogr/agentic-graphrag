@@ -22,7 +22,7 @@ The agent can also resume a task. Each task has a name. A run with the same task
 
 1. With a task name, the run creates or resumes the task and builds its task view. The view is data, and the agent reads it before it acts.
 2. The agent calls evidence tools. `search_evidence` returns evidence ids for passages in scope. `entity_search` and `explore_relationships` search the graph. `navigate_document_tree` moves from one passage to related text. See [The agent's tools](#the-agents-tools).
-3. The agent cites the source ids that the replies show, such as `S6` or `P3`, or an `ev1:` id from an opened source. The run reads the text of a source id itself. An `ev1:` id that the agent gives directly is citable only when an earlier call in the run fetched its complete text.
+3. The agent cites the source ids that the replies show, such as `S6` or `P3`, or an `ev1:` id that a reply shows. The run reads the text of these ids itself. An `ev1:` id that no reply showed is citable only when an earlier call in the run opened its complete text.
 4. The agent writes the answer and cites ids in square brackets.
 5. The run checks every cited id against the ids that were fetched in scope. If some are invalid and the tool budget has room, one repair pass asks the agent to remove or fetch them.
 6. The run returns the answer, a status, the valid citations, and any invalid ids.
