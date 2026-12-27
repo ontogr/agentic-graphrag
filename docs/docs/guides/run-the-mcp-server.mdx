@@ -120,7 +120,7 @@ The server registers the tools of one profile. Set the profile with `MCP_PROFILE
 | Profile | For | Tools |
 | --- | --- | --- |
 | `full` (default) | Every workflow in one connection. | Every tool in this guide. |
-| `retrieval-memory` | Answering questions, and keeping tasks and decisions. | `agrag_guide`, `agrag_list_documents`, the read tools, `agrag_search_themes`, and the task and decision tools, with `agrag_delete_task` and `agrag_redact_event`. |
+| `retrieval-memory` | Answering questions, and keeping tasks and decisions. | `agrag_guide`, `agrag_list_documents`, the read tools, `agrag_search_themes`, and the task and decision tools, with `agrag_delete_task`, `agrag_redact_event`, and `agrag_reject_decision`. |
 | `ingestion` | Importing and maintaining documents, the schema, and the graph. | `agrag_guide`, `agrag_list_documents`, the add, update, delete, job, and pending work tools, and the schema, identity, community, and vector tools. |
 
 A call to a tool outside the profile fails. A profile chooses the tools and does not make the server read-only: `retrieval-memory` and `ingestion` accept writes. Set `MCP_READ_ONLY=true` to refuse every write.

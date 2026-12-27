@@ -195,12 +195,12 @@ def _store_lifespan(
                 yield _ServerState(jobs=jobs, task_group=jobs.task_group)
                 return
             await jobs.mark_expired()
-            async with anyio.create_task_group() as group:
-                jobs.task_group = group
-                try:
+            try:
+                async with anyio.create_task_group() as group:
+                    jobs.task_group = group
                     yield _ServerState(jobs=jobs, task_group=group)
-                finally:
-                    jobs.task_group = None
+            finally:
+                jobs.task_group = None
         except Exception:
             _LOGGER.exception("Could not prepare MCP jobs")
             raise

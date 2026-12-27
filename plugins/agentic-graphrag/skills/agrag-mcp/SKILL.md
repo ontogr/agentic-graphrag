@@ -9,11 +9,11 @@ The server reads evidence from the configured documents and works with tasks, ev
 
 ## Profiles
 
-The server registers the tools of one profile. Call only the tools that it lists. `full` registers every tool below. `retrieval-memory` registers `agrag_guide`, `agrag_list_documents`, the retrieval tools except `agrag_get_schema`, the tasks and decisions tools, `agrag_delete_task` and `agrag_redact_event`. `ingestion` registers the other tools, with `agrag_guide` and `agrag_list_documents`.
+The server registers the tools of one profile. Call only the tools that it lists. `full` registers every tool below. `retrieval-memory` registers `agrag_guide`, `agrag_list_documents`, the retrieval tools except `agrag_get_schema`, the tasks and decisions tools, `agrag_delete_task`, `agrag_redact_event` and `agrag_reject_decision`. `ingestion` registers the other tools, with `agrag_guide` and `agrag_list_documents`.
 
 ## Start here
 
-A question about the documents starts with `agrag_get_started`, not with a topic. Call `agrag_guide` with no topic for this index. Call `agrag_guide` with a topic to load one workflow guide. The topics are `agrag-schema`, `agrag-ingestion-jobs`, `agrag-client-work`, `agrag-decisions-history`, `agrag-review` and `agrag-destructive`.
+In the `full` and `retrieval-memory` profiles, a question about the documents starts with `agrag_get_started`, not with a topic. Call `agrag_guide` with no topic for this index. Call `agrag_guide` with a topic to load one workflow guide. The topics are `agrag-schema`, `agrag-ingestion-jobs`, `agrag-client-work`, `agrag-decisions-history`, `agrag-review` and `agrag-destructive`.
 
 ## Tool groups
 
