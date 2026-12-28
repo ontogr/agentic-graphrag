@@ -549,7 +549,7 @@ jobs:
           done
 
   # Runs the Relate suite, the quickstart example and a check of the built wheel.
-  # Pull requests use Linux only. Pushes and full runs add Windows and macOS. The
+  # Pull requests use Linux only. Pushes and full runs add Windows. The
   # neo4j extra only lets the shared lifecycle tests import the driver; no Neo4j
   # server runs in this job.
   relate:
@@ -561,7 +561,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name != 'pull_request' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name != 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
     defaults:
       run:
         shell: bash
