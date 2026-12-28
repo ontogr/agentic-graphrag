@@ -1,17 +1,14 @@
 """Integration tests for discovering graph records without a passage hit."""
 
-from collections.abc import AsyncGenerator
 from typing import Any
-
-import pytest
 
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.discovery import DiscoveryRoute, DiscoveryStatus
 from agrag.evidence import discover
 from agrag.graphdb.base import GraphStore
-from tests.integration._backend import isolated_test_store
+from agrag.ingestion.graph import Graph
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
-from tests.integration.retrieval.evidence._scripted import OPEN_SCOPE, open_mill
+from tests.integration.retrieval.evidence._scripted import OPEN_SCOPE
 
 
 _QUESTION = "Does Ada Brook trust Ren Hale about the cracked mill wheel?"
@@ -40,21 +37,14 @@ class _NoPassageIndex:
         return await self._store.vector_search_call(label=label, **kwargs)
 
 
-@pytest.fixture
-async def store() -> AsyncGenerator[GraphStore, None]:
-    """Give a store that holds the mill documents."""
-    async with isolated_test_store() as (real, _):
-        await open_mill(real)
-        yield real
-
-
 class TestDiscover:
     """The graph routes stand on their own and page like any other list."""
 
     async def test_graph_results_stay_when_the_passages_fail(
-        self, store: GraphStore
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """The passages are reported as failed, and the graph lists keep to scope."""
+        store, _ = mill
         result = await discover(
             _NoPassageIndex(store),
             BagOfWordsEmbedder(),
@@ -74,9 +64,10 @@ class TestDiscover:
         assert result.claims.eligible == 1
 
     async def test_pages_of_changing_size_give_each_ranked_list_once(
-        self, store: GraphStore
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """A cursor continues its own list and no other."""
+        store, _ = mill
 
         async def search(**kwargs: Any) -> Any:
             result = await discover(

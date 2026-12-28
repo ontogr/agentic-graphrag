@@ -1,35 +1,26 @@
 """Integration tests for looking up stated relations under a document scope."""
 
-from collections.abc import AsyncGenerator
 from typing import Any
 
 import pytest
 
 from agrag.evidence import SearchCursorError, fetch_evidence, find_relations
 from agrag.graphdb.base import GraphStore
-from tests.integration._backend import isolated_test_store
+from agrag.ingestion.graph import Graph
 from tests.integration.retrieval.evidence._scripted import (
     NEIGHBOURS,
     OPEN_SCOPE,
-    open_mill,
 )
-
-
-@pytest.fixture
-async def store() -> AsyncGenerator[GraphStore, None]:
-    """Give a store that holds the mill documents."""
-    async with isolated_test_store() as (real, _):
-        await open_mill(real)
-        yield real
 
 
 class TestFindRelations:
     """Stated relations are listed with their quotes, and nothing hidden shows."""
 
     async def test_a_mirrored_relation_is_one_record_under_both_ids(
-        self, store: GraphStore
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """One statement is listed once, and the other stored id still finds it."""
+        store, _ = mill
         found = await find_relations(
             store, scope=OPEN_SCOPE, relation_types=["NEIGHBOUR_OF"]
         )
@@ -53,9 +44,10 @@ class TestFindRelations:
         assert [item.text for item in fetched.outcomes] == [NEIGHBOURS]
 
     async def test_a_relation_outside_the_scope_is_not_listed_or_counted(
-        self, store: GraphStore
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """Only the statements of documents in scope are counted."""
+        store, _ = mill
         found = await find_relations(store, scope=OPEN_SCOPE, relation_types=["TRUSTS"])
 
         assert found.total == 2
@@ -65,9 +57,10 @@ class TestFindRelations:
         }
 
     async def test_a_cursor_continues_until_the_records_change(
-        self, store: GraphStore
+        self, mill: tuple[GraphStore, Graph]
     ) -> None:
         """Relations of the old state are not followed by those of the new one."""
+        store, _ = mill
         ask: dict[str, Any] = {"scope": OPEN_SCOPE, "relation_types": ["TRUSTS"]}
         every = await find_relations(store, **ask)
         first = await find_relations(store, limit=1, **ask)
