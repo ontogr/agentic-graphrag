@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from agrag.common.data_models.evidence import EvidenceCoverage
+from agrag.common.data_models.evidence import EvidenceCoverage, EvidenceSearchMode
 from agrag.common.data_models.record_view import HandleKind, SourceScope
 from agrag.evidence import (
     EvidenceView,
@@ -324,3 +324,32 @@ class TestListConnections:
         assert "The read of its claims failed. This is not a zero." in reply.text
         assert "Passage of notes" in reply.text
         assert reply.coverage is EvidenceCoverage.INTERRUPTED
+
+    async def test_an_earlier_passage_opened_by_id_says_why_its_links_are_unread(
+        self, mill: tuple[GraphStore, Graph]
+    ) -> None:
+        """An evidence id of an earlier version lists its reason, not zero links."""
+        store, graph = mill
+        found = await search_evidence(
+            store,
+            BagOfWordsEmbedder(),
+            "cracked",
+            mode=EvidenceSearchMode.LEXICAL,
+            scope=OPEN_SCOPE,
+        )
+        [hit, *_] = found.hits
+        await graph.add(
+            documents=[make_document(NOTES, "Ada Brook repaired the mill wheel.")]
+        )
+        view = await open_view(store, scope=OPEN_SCOPE)
+        here = {"view_id": view.view_id, "scope": OPEN_SCOPE}
+        opened = await open_records(view, [hit.evidence_id], **here)
+        [item] = opened.items
+
+        reply = await list_connections(view, [item.handle], **here)
+
+        assert reply.coverage is EvidenceCoverage.INTERRUPTED
+        assert (
+            "Its entities, relationships and claims are not read: "
+            "the passage is not current. This is not a zero." in reply.text
+        )

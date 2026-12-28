@@ -26,13 +26,20 @@ from agrag.common.data_models.record_view import (
     RecordAddress,
     RecordReply,
 )
+from agrag.cypher.discovery import asserted_relation_ends_query
+from agrag.evidence.cursors import digest
 from agrag.evidence.delivery import Block, deliver
 from agrag.evidence.discovery import read_relations, without_mirrors
 from agrag.evidence.entities import visible_groups
 from agrag.evidence.links import load_rows, row_block
 from agrag.evidence.record_text import counted
 from agrag.evidence.records import refusal
-from agrag.evidence.view import Continuation, EvidenceView, check_view
+from agrag.evidence.view import (
+    Continuation,
+    EvidenceView,
+    ViewChangedError,
+    check_view,
+)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +56,8 @@ class _Search:
     Attributes:
         start: The id that shows the entity at the start.
         end: The id that shows the entity at the end.
+        revision: The digest of the relationships in scope before the first read. A
+            change to any of them ends the search.
         looked_at: The number of entities whose relations were read.
         steps: The number of steps from the start, for each entity that was reached.
         before: For each reached entity, the entities one step nearer to the start,
@@ -61,6 +70,7 @@ class _Search:
 
     start: str
     end: str
+    revision: str
     looked_at: int = 0
     steps: dict[str, int] = field(default_factory=dict, repr=False)
     before: dict[str, dict[str, list[str]]] = field(default_factory=dict, repr=False)
@@ -118,7 +128,8 @@ async def find_paths(
     Raises:
         ValueError: Not exactly two handles or one cursor were given, a handle does not
             name an entity that is open here, or ``max_bytes`` is too small.
-        ViewChangedError: The view is another one, or what it shows changed.
+        ViewChangedError: The view is another one, what it shows changed, or a
+            relationship in scope changed since the search began.
         SearchCursorError: The cursor is not of this view and operation.
     """
     view.require(view_id, scope)
@@ -151,10 +162,10 @@ async def find_paths(
         _LOGGER.exception("Reading the relations of a path search failed")
         failed = True
     if not search.done:
-        await check_view(view, view_id=view_id, scope=scope)
+        await _check(view, search, view_id=view_id, scope=scope)
         return _unfinished(view, place, search, failed=failed)
     if not search.found:
-        await check_view(view, view_id=view_id, scope=scope)
+        await _check(view, search, view_id=view_id, scope=scope)
         text = (
             f"No chain of stored relationships joins {start} and {end} in what is open "
             f"to you. The search is finished. It read the relationships of every "
@@ -191,6 +202,7 @@ def _entity(view: EvidenceView, handle: str) -> RecordAddress:
 
 async def _begin(view: EvidenceView, start: str, end: str) -> _Search | None:
     """Return a new search, or None when an entity is not visible."""
+    revision = await _relations_revision(view)
     groups = await visible_groups(
         view.store,
         [start, end],
@@ -207,10 +219,55 @@ async def _begin(view: EvidenceView, start: str, end: str) -> _Search | None:
     return _Search(
         first.entity_id,
         groups[end].entity_id,
+        revision=revision,
         steps={first.entity_id: 0},
         members={first.entity_id: first.member_ids},
         waiting=[first.entity_id],
     )
+
+
+async def _relations_revision(view: EvidenceView) -> str:
+    """Return a digest of the stated relationships that the caller may see now.
+
+    Only the ids, types and ends are digested, so a change to a hidden passage or to
+    the text of a relationship does not show here.
+    """
+    rows = await view.store.execute_read(
+        asserted_relation_ends_query(),
+        {
+            "relation_types": sorted(
+                relation.label for relation in view.schema.relations
+            ),
+            "scope_ids": sorted(view.resolved.node_ids),
+            "all_documents": view.resolved.all_documents,
+        },
+        timeout=view.timeout,
+    )
+    return digest(
+        sorted(
+            (
+                row["relation_id"],
+                row["relation_type"],
+                row["source_id"],
+                row["target_id"],
+            )
+            for row in rows
+        )
+    )
+
+
+async def _check(
+    view: EvidenceView, search: _Search, *, view_id: str, scope: frozenset[str]
+) -> None:
+    """Check the view, then that no relationship that the search read has changed.
+
+    Raises:
+        ViewChangedError: The view or a relationship in scope changed since the search
+            began.
+    """
+    await check_view(view, view_id=view_id, scope=scope)
+    if await _relations_revision(view) != search.revision:
+        raise ViewChangedError
 
 
 async def _advance(view: EvidenceView, search: _Search, seconds: float | None) -> None:
@@ -334,7 +391,7 @@ async def _show(
         for relation_id in search.before[far][near]
     }
     loaded = await load_rows(view, sorted(wanted))
-    await check_view(view, view_id=view_id, scope=scope)
+    await _check(view, search, view_id=view_id, scope=scope)
     known = {
         end.entity_id: end.name
         for relation in loaded.values()

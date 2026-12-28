@@ -40,5 +40,6 @@ on the number of steps is applied.
 
 - <code>ValueError</code> – Not exactly two handles or one cursor were given, a handle does not
   name an entity that is open here, or `max_bytes` is too small.
-- <code>[ViewChangedError](../view/ViewChangedError.md)</code> – The view is another one, or what it shows changed.
+- <code>[ViewChangedError](../view/ViewChangedError.md)</code> – The view is another one, what it shows changed, or a
+  relationship in scope changed since the search began.
 - <code>[SearchCursorError](../cursors/SearchCursorError.md)</code> – The cursor is not of this view and operation.
