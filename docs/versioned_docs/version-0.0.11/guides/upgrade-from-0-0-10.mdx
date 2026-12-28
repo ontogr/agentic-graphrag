@@ -23,6 +23,15 @@ An upgrade from agentic-graphrag 0.0.10 needs a new graph. A graph that 0.0.10 w
 | Direct dependencies | Include `rapidfuzz`, `scipy` and `jsonschema` | No longer include them |
 | Python names | As in 0.0.10 | Removed or no longer exported. See [Update Python code](#update-python-code). |
 
+## Upgrade the package and the server
+
+Upgrade each place that installs 0.0.10, and keep your extras:
+
+- **Python environment:** install the new version, for example `uv pip install "agentic-graphrag==0.0.11"`.
+- **Server installed by the setup command:** run setup again from the new version, with `uvx agentic-graphrag@0.0.11 setup claude` or `uvx agentic-graphrag@0.0.11 setup codex`. It replaces the installed tool. See [Set up Codex or Claude Code](./run-the-mcp-server.mdx#set-up-codex-or-claude-code).
+- **Codex or Claude Code plugin:** update the plugin in your client. The plugin pins the package version.
+- **MCP entry written by hand:** change any version that the entry pins.
+
 ## Add documents to a new graph
 
 `Graph.open` runs a check after it connects. The check looks for an entity mention whose entity has no extraction id. Version 0.0.10 writes no extraction ids, so a 0.0.10 graph with a mention fails the check. `Graph.open` then raises `agrag.ingestion.errors.GraphNeedsRebuildError`. The MCP server refuses writes to that graph with the same text:
