@@ -456,6 +456,21 @@ async def mcp() -> dict[str, Any]:
     from mcp import ClientSession, StdioServerParameters  # noqa: PLC0415
     from mcp.client.stdio import stdio_client  # noqa: PLC0415
 
+    store = build_graph_store("neo4j")
+    embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
+    await store.connect()
+    try:
+        search = await search_evidence(
+            store,
+            embedder,
+            "Keep personal information advertising partners",
+            mode=EvidenceSearchMode.HYBRID,
+            limit=5,
+            scope=SCOPE,
+        )
+    finally:
+        await store.close()
+    _require(bool(search.hits), "Evidence search returned no hits")
     environment = os.environ.copy()
     environment.update(
         {
@@ -479,7 +494,6 @@ async def mcp() -> dict[str, Any]:
         available = {tool.name for tool in (await session.list_tools()).tools}
         needed = {
             "agrag_create_task",
-            "agrag_search_evidence",
             "agrag_fetch_evidence",
             "agrag_list_decisions_for_review",
             "agrag_record_decision",
@@ -489,18 +503,8 @@ async def mcp() -> dict[str, Any]:
             needed.issubset(available),
             f"MCP tools missing: {sorted(needed - available)}",
         )
-        search_result = await session.call_tool(
-            "agrag_search_evidence",
-            {
-                "query": "Keep personal information advertising partners",
-                "mode": "hybrid",
-                "limit": 5,
-            },
-        )
-        hits = search_result.structured_content["hits"]
-        _require(bool(hits), "MCP evidence search returned no hits")
         fetched = await session.call_tool(
-            "agrag_fetch_evidence", {"evidence_ids": [hits[0]["evidence_id"]]}
+            "agrag_fetch_evidence", {"evidence_ids": [search.hits[0].evidence_id]}
         )
         _require(not fetched.is_error, "MCP evidence fetch failed")
         hit_fetch = fetched.structured_content["outcomes"][0]
@@ -555,7 +559,7 @@ async def mcp() -> dict[str, Any]:
         return {
             "stage": "mcp",
             "tool_names": sorted(available),
-            "search": search_result.structured_content,
+            "search": search.model_dump(mode="json"),
             "fetch": fetched.structured_content,
             "decision": created.structured_content,
             "reaffirmation": reaffirmed.structured_content,

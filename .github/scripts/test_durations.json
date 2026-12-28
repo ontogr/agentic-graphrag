@@ -113,10 +113,6 @@
           "seconds": 0.001,
           "tests": 1
         },
-        "tests.integration.agents.mcp_server.test_server.TestEmbeddingModelMismatch": {
-          "seconds": 0.01,
-          "tests": 8
-        },
         "tests.integration.agents.mcp_server.test_server.TestEquivalenceWithDirectCalls": {
           "seconds": 35.42,
           "tests": 7
@@ -128,10 +124,6 @@
         "tests.integration.agents.mcp_server.test_server.TestScopeDiagnostics": {
           "seconds": 9.516,
           "tests": 2
-        },
-        "tests.integration.agents.mcp_server.test_server.TestSharedEvidenceTools": {
-          "seconds": 4.778,
-          "tests": 1
         },
         "tests.integration.agents.mcp_server.test_server.TestStoreFailures": {
           "seconds": 0.002,
@@ -865,10 +857,6 @@
           "seconds": 44.396,
           "tests": 1
         },
-        "tests.integration.agents.mcp_server.test_server.TestEmbeddingModelMismatch": {
-          "seconds": 536.043,
-          "tests": 8
-        },
         "tests.integration.agents.mcp_server.test_server.TestEquivalenceWithDirectCalls": {
           "seconds": 496.019,
           "tests": 7
@@ -880,10 +868,6 @@
         "tests.integration.agents.mcp_server.test_server.TestScopeDiagnostics": {
           "seconds": 129.165,
           "tests": 2
-        },
-        "tests.integration.agents.mcp_server.test_server.TestSharedEvidenceTools": {
-          "seconds": 56.823,
-          "tests": 1
         },
         "tests.integration.agents.mcp_server.test_server.TestStoreFailures": {
           "seconds": 135.703,

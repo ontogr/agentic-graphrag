@@ -93,7 +93,7 @@ These `agrag` names changed with no alias. The [API reference](../api/index.md) 
 
 ## Update MCP clients
 
-Update MCP client calls, tool allowlists and workflow prompts to use the `agrag_` prefix. For example, call `agrag_search_evidence` to find passages and `agrag_guide` to open a workflow guide.
+Update MCP client calls, tool allowlists and workflow prompts to use the `agrag_` prefix. For example, call `agrag_fetch_evidence` to read the text of an evidence id and `agrag_guide` to open a workflow guide.
 
 ### Use the renamed tools and arguments
 
@@ -132,4 +132,3 @@ A document lease now records the process ID and host of its holder. When that pr
 1. Start the MCP server with the store and extraction settings you chose.
 2. Add one of your documents with `agrag_add_document` or `agrag_add_file`, and run `agrag_get_job` until the job reports `done`.
 3. Call `agrag_list_documents`. The listing holds the document, in the store you chose. If you set `MCP_GRAPH_STORE=neo4j` but the document is in a new `.agrag/` folder, the server did not read the setting. See [Keep a Neo4j or FalkorDB graph](#keep-a-neo4j-or-falkordb-graph).
-4. Call `agrag_search_evidence` with a term from the document. The results cite passages from it.

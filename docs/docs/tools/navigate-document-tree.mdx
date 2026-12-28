@@ -13,7 +13,6 @@ import Diagram from '@site/src/components/Diagram';
 |---|---|
 | Python function | `navigate_document_tree` |
 | Built-in agent tool | `navigate_document_tree` |
-| MCP tool | `agrag_navigate_document_tree` |
 | Required inputs | `evidence_id` and `relation`. Python also needs `store` and `scope`. |
 | Optional inputs | `limit` (default 10) and `max_chars` (default 12000) |
 | Returns | A `NavigationResult` with `items` |
@@ -135,16 +134,6 @@ Call `navigate_document_tree` as in the example above. Python needs the connecte
 ### In the built-in agent
 
 The agent calls `navigate_document_tree` on its own when a passage is cut off. The agent version caps `limit` at 50 and `max_chars` at 20000.
-
-### On the MCP server
-
-An MCP client calls `agrag_navigate_document_tree` with the relation spelled in lowercase.
-
-```json
-{"evidence_id": "ev1:c:f24b301d-f73a-5291-9d80-7ea3cbd5291c:c174f9d9eba7d79c:440441fc-6865-5391-8e02-a44c3e66aa77", "relation": "next", "limit": 3, "max_chars": 4000}
-```
-
-The parameter ranges and the MCP caps are in the [navigation parameters](../reference/tools.mdx#document-tree-navigation).
 
 ## Result
 

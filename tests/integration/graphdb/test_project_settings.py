@@ -5,7 +5,6 @@ from pathlib import Path
 
 import fastembed
 import pytest
-from mcp import Client
 
 from agrag.common.project_settings import (
     ProjectSettingsConflictError,
@@ -16,15 +15,11 @@ from agrag.common.project_settings import (
 )
 from agrag.embedding import FastEmbedEmbedder
 from agrag.embedding.settings import EmbeddingSettings
-from agrag.graphdb import build_graph_store
 from agrag.ingestion import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.vectordb.errors import VectorPlacementError
-from tests.integration.agents.mcp_server._graph_client import graph_server, text_of
 from tests.integration.retrieval.evidence._corpus import (
-    BagOfWordsEmbedder,
     NoEntityExtractor,
-    make_document,
 )
 
 
@@ -134,47 +129,6 @@ class TestProjectSettingsFile:
                 extraction_settings=ExtractionSettings(mode="gliner"),
             )
 
-    async def test_mcp_search_reranks_with_the_project_cross_encoder(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """A hybrid MCP search ranks the passage preferred by the pinned model."""
-        graph_dir = _write_config(tmp_path / "graph")
-        (graph_dir / "config.toml").write_text(
-            "[retrieval]\nrerank_enabled = true\n"
-            'cross_encoder_model = "test/project-reranker"\n',
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("RELATE_GRAPH_DIR", str(graph_dir))
-        monkeypatch.setattr(
-            "fastembed.rerank.cross_encoder.TextCrossEncoder",
-            _ProjectRerankerCrossEncoder,
-        )
-        store = build_graph_store("relate")
-        graph = await Graph.open(
-            schema="default",
-            graph_store=store,
-            embedder=BagOfWordsEmbedder(),
-            extractor=NoEntityExtractor(),
-            extraction_settings=ExtractionSettings(mode="gliner"),
-        )
-        try:
-            await graph.add(
-                documents=[
-                    make_document("first.txt", "The lighthouse has a red lamp."),
-                    make_document("second.txt", "The lighthouse has a gold lamp."),
-                ]
-            )
-            async with Client(graph_server(store)) as client:
-                result = await client.call_tool(
-                    "agrag_search_evidence", {"query": "lighthouse lamp"}
-                )
-        finally:
-            await graph.close()
-
-        assert result.is_error is False, text_of(result)
-        assert result.structured_content["reranked"] is True
-        assert result.structured_content["hits"][0]["document_key"] == "second.txt"
-
 
 class _ProjectModelTextEmbedding:
     """Provide deterministic vectors for the project's model without downloads."""
@@ -188,15 +142,3 @@ class _ProjectModelTextEmbedding:
     def embed(self, texts: Sequence[str], *, batch_size: int) -> list[list[float]]:
         """Return a fixed nonzero vector for each text."""
         return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
-
-
-class _ProjectRerankerCrossEncoder:
-    """Score passages with the project's cross-encoder without downloads."""
-
-    def __init__(self, model_name: str) -> None:
-        if model_name != "test/project-reranker":
-            raise ValueError(f"Unknown test reranker {model_name}")
-
-    def rerank(self, query: str, passages: Sequence[str]) -> list[float]:
-        """Rank the gold lamp higher than the other lamps."""
-        return [float("gold lamp" in passage) for passage in passages]

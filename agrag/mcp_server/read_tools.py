@@ -22,13 +22,7 @@ from agrag.common.data_models.decision import (
     SupportHistoryPage,
 )
 from agrag.common.data_models.document import DocumentSummary
-from agrag.common.data_models.entity_search import EntityResult, ExplorationResult
-from agrag.common.data_models.evidence import (
-    EvidenceSearchMode,
-    SourceState,
-    SourceStatus,
-)
-from agrag.common.data_models.navigation import NavigationRelation, NavigationResult
+from agrag.common.data_models.evidence import SourceState, SourceStatus
 from agrag.common.data_models.owner_readiness import OwnerReadinessState
 from agrag.common.data_models.resolved_entity import MatchBlock, MatchRecord
 from agrag.common.data_models.task import (
@@ -43,35 +37,13 @@ from agrag.cypher.documents import document_list_query
 from agrag.cypher.evidence import entity_mentions_query
 from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.evidence import (
-    entity_search as entity_search_evidence,
-)
-from agrag.evidence import (
-    explore_relationships as explore_relationships_evidence,
-)
-from agrag.evidence import (
-    navigate_document_tree as navigate_document_tree_evidence,
-)
-from agrag.evidence import (
     search_themes as search_themes_evidence,
 )
 from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.contract import (
-    DEFAULT_MAX_EDGES,
-    DEFAULT_MAX_NODES,
-    DEFAULT_NAV_LIMIT,
-    DEFAULT_NAV_MAX_CHARS,
-    DEFAULT_SEARCH_LIMIT,
     DEFAULT_SUPPORT_LIMIT,
     DEFAULT_THEME_LIMIT,
-    EntityId,
-    EvidenceId,
-    ExploreBound,
-    ExploreDepth,
-    Labels,
-    NavMaxChars,
     Query,
-    RelationTypes,
-    SearchLimit,
     SupportLimit,
     ThemeLimit,
 )
@@ -97,10 +69,7 @@ from agrag.mcp_server.attribution import (
     delivered_document_keys,
 )
 from agrag.mcp_server.descriptions import (
-    ENTITY_SEARCH,
-    EXPLORE_RELATIONSHIPS,
     GET_SCHEMA,
-    NAVIGATE_DOCUMENT_TREE,
     SEARCH_THEMES,
 )
 from agrag.mcp_server.jobs import JobManager
@@ -183,126 +152,16 @@ def register_evidence_read_tools(
     *,
     retrieval_settings: RetrievalSettings,
 ) -> None:
-    """Register scoped evidence search, exploration and navigation tools.
+    """Register scoped theme search and schema read tools.
 
     Args:
         server: MCP server that receives the read tools.
         store: Graph store used by the evidence services.
         sessions: Per-session scope, output limits and attribution history.
-        embedder: Query embedder for entity and theme search.
+        embedder: Query embedder for theme search.
         vector_store: Optional external vector store for semantic legs.
-        retrieval_settings: Fusion and rerank configuration for the searches.
+        retrieval_settings: Retrieval configuration for theme search.
     """
-
-    @server.tool(
-        name="agrag_entity_search",
-        annotations=_READ_ONLY,
-        description=ENTITY_SEARCH,
-    )
-    async def entity_search(  # noqa: PLR0917
-        ctx: Context[Any, Any],
-        query: Query,
-        labels: Labels = None,
-        mode: EvidenceSearchMode = EvidenceSearchMode.HYBRID,
-        limit: SearchLimit = DEFAULT_SEARCH_LIMIT,
-        support_limit: SupportLimit = DEFAULT_SUPPORT_LIMIT,
-        attribute_to_task: str | None = None,
-        *,
-        include_derived: bool = True,
-    ) -> Annotated[CallToolResult, EntityResult]:
-        """Find entities using only the configured document scope."""
-        state = sessions.state(ctx)
-        settings = state.settings
-        return await _bounded_attributed(
-            settings,
-            _schema_aware(
-                entity_search_evidence(
-                    store,
-                    embedder,
-                    query,
-                    scope=settings.scope,
-                    labels=labels,
-                    mode=mode,
-                    limit=min(limit, settings.max_hits),
-                    support_limit=support_limit,
-                    include_derived=include_derived,
-                    vector_store=vector_store,
-                    settings=retrieval_settings,
-                    timeout=settings.request_deadline_seconds,
-                )
-            ),
-            task_name=attribute_to_task,
-            history=state.attribution_history,
-        )
-
-    @server.tool(
-        name="agrag_explore_relationships",
-        annotations=_READ_ONLY,
-        description=EXPLORE_RELATIONSHIPS,
-    )
-    async def explore_relationships(  # noqa: PLR0917
-        ctx: Context[Any, Any],
-        entity_id: EntityId,
-        depth: ExploreDepth = 1,
-        relation_types: RelationTypes = None,
-        max_nodes: ExploreBound = DEFAULT_MAX_NODES,
-        max_edges: ExploreBound = DEFAULT_MAX_EDGES,
-        attribute_to_task: str | None = None,
-        *,
-        include_derived: bool = True,
-    ) -> Annotated[CallToolResult, ExplorationResult]:
-        """Explore relations without allowing the caller to widen source scope."""
-        state = sessions.state(ctx)
-        settings = state.settings
-        return await _bounded_attributed(
-            settings,
-            _schema_aware(
-                explore_relationships_evidence(
-                    store,
-                    entity_id,
-                    scope=settings.scope,
-                    depth=depth,
-                    relation_types=relation_types,
-                    max_nodes=max_nodes,
-                    max_edges=max_edges,
-                    include_derived=include_derived,
-                    timeout=settings.request_deadline_seconds,
-                )
-            ),
-            task_name=attribute_to_task,
-            history=state.attribution_history,
-        )
-
-    @server.tool(
-        name="agrag_navigate_document_tree",
-        annotations=_READ_ONLY,
-        description=NAVIGATE_DOCUMENT_TREE,
-    )
-    async def navigate_document_tree(  # noqa: PLR0917
-        ctx: Context[Any, Any],
-        evidence_id: EvidenceId,
-        relation: NavigationRelation,
-        limit: SearchLimit = DEFAULT_NAV_LIMIT,
-        max_chars: NavMaxChars = DEFAULT_NAV_MAX_CHARS,
-        attribute_to_task: str | None = None,
-    ) -> Annotated[CallToolResult, NavigationResult]:
-        """Read neighboring passages within the trusted document scope."""
-        state = sessions.state(ctx)
-        settings = state.settings
-        return await _bounded_attributed(
-            settings,
-            navigate_document_tree_evidence(
-                store,
-                evidence_id,
-                relation,
-                scope=settings.scope,
-                limit=limit,
-                max_chars=max_chars,
-                timeout=settings.request_deadline_seconds,
-            ),
-            task_name=attribute_to_task,
-            history=state.attribution_history,
-        )
 
     @server.tool(
         name="agrag_search_themes",

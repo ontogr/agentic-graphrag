@@ -38,9 +38,9 @@ class McpServerSettings(BaseSettings):
             ``MCP_MAX_FETCH_IDS``.
         max_response_chars: The size limit of one result. A result arrives as
             structured content and as text, so it can take about twice this.
-            Most tools limit the UTF-8 bytes of one JSON copy. Search, fetch,
-            and citation-check tools limit the characters of both copies
-            together. Env: ``MCP_MAX_RESPONSE_CHARS``.
+            Most tools limit the UTF-8 bytes of one JSON copy. Fetch and
+            citation-check tools limit the characters of both copies together.
+            Env: ``MCP_MAX_RESPONSE_CHARS``.
         request_deadline_seconds: The server-side timeout for each tool
             operation. Env: ``MCP_REQUEST_DEADLINE_SECONDS``.
         project_id: Trusted project scope for task and decision operations. Env:

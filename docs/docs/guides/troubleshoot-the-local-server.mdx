@@ -18,7 +18,7 @@ You see:
 the embedding model is still preparing; retry when it is ready
 ```
 
-Lexical searches, document listings and job reads still work during the download. Schema additions and document adds run as waiting jobs and start when the model is ready.
+Document listings, fetch, and job reads still work during the download. Schema additions and document adds run as waiting jobs and start when the model is ready.
 
 1. Wait for the download to finish, then retry the operation. The download runs once for each model revision, and later starts use the cached copy.
 2. If the download keeps failing, check the network access to Hugging Face and the disk space in the model cache. The cache folder is set by `EMBEDDING_CACHE_FOLDER`. When it is unset, the cache is `$XDG_CACHE_HOME/agrag/models`, or `~/.cache/agrag/models` when `XDG_CACHE_HOME` is unset.

@@ -24,7 +24,6 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.document import Document, DocumentFamily, SourceFormat
 from agrag.common.data_models.evidence import (
     EvidenceSearchMode,
-    EvidenceSearchResult,
     EvidenceSearchStatus,
 )
 from agrag.common.data_models.extraction import ExtractionResult
@@ -264,8 +263,8 @@ class TestExternalPlacementE2E:
                 deadline = time.monotonic() + _MODEL_PREPARATION_TIMEOUT_SECONDS
                 while True:
                     result = await client.call_tool(
-                        "agrag_search_evidence",
-                        {"query": "spacecraft trajectories", "mode": "hybrid"},
+                        "agrag_search_themes",
+                        {"query": "spacecraft trajectories"},
                     )
                     if not result.is_error:
                         break
@@ -274,18 +273,23 @@ class TestExternalPlacementE2E:
                     if time.monotonic() >= deadline:
                         raise AssertionError(result.content)
                     await anyio.sleep(_MODEL_PREPARATION_POLL_SECONDS)
-                evidence = EvidenceSearchResult.model_validate(
-                    result.structured_content
-                )
-                lexical = await client.call_tool(
-                    "agrag_search_evidence",
-                    {"query": "spacecraft trajectories", "mode": "lexical"},
-                )
-                lexical_evidence = EvidenceSearchResult.model_validate(
-                    lexical.structured_content
-                )
+                assert "agrag_search_themes" in [tool.name for tool in listing.tools]
+            evidence = await search_evidence(
+                store,
+                FastEmbedEmbedder(),
+                "spacecraft trajectories",
+                mode=EvidenceSearchMode.HYBRID,
+                scope=frozenset({key}),
+                vector_store=vectors,
+            )
+            lexical_evidence = await search_evidence(
+                store,
+                FastEmbedEmbedder(),
+                "spacecraft trajectories",
+                mode=EvidenceSearchMode.LEXICAL,
+                scope=frozenset({key}),
+            )
             assert lexical_evidence.hits == []
-            assert "agrag_search_evidence" in [tool.name for tool in listing.tools]
             assert evidence.status == EvidenceSearchStatus.OK
             assert [hit.document_key for hit in evidence.hits] == [key]
             assert "Orbit mechanics" in evidence.hits[0].text

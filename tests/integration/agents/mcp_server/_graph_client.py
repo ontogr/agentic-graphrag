@@ -4,11 +4,14 @@ Writes run as background jobs. These helpers start a job and read it with
 get_job until it reaches a terminal state.
 """
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from mcp import Client
 from mcp.types import CallToolResult
 
+from agrag.common.data_models.evidence import EvidenceSearchMode
+from agrag.evidence import search_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.mcp_server.server import build_server
@@ -58,3 +61,30 @@ async def run_job(
     started = await client.call_tool(tool, arguments)
     assert started.is_error is False, text_of(started)
     return await finish_job(client, started.structured_content["job_id"])
+
+
+async def lexical_hits(
+    store: GraphStore,
+    query: str,
+    *keys: str,
+    search: Callable[..., Awaitable[Any]] = search_evidence,
+) -> list[Any]:
+    """Run a lexical search over the named documents and return the hits.
+
+    Args:
+        store: The store the search reads.
+        query: The words to match.
+        *keys: Document keys in the search scope.
+        search: ``search_evidence`` for passages, or ``entity_search`` for entities.
+
+    Returns:
+        The hits of the search result, best first.
+    """
+    result = await search(
+        store,
+        BagOfWordsEmbedder(),
+        query,
+        mode=EvidenceSearchMode.LEXICAL,
+        scope=frozenset(keys),
+    )
+    return result.hits

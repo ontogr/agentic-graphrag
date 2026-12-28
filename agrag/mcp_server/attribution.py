@@ -10,9 +10,7 @@ from agrag.common.data_models.decision import (
     DecisionReviewList,
     DecisionSearchResult,
 )
-from agrag.common.data_models.entity_search import EntityResult, ExplorationResult
-from agrag.common.data_models.evidence import EvidenceSearchResult, FetchResult
-from agrag.common.data_models.navigation import NavigationResult
+from agrag.common.data_models.evidence import FetchResult
 from agrag.common.data_models.task import TaskLookup
 from agrag.common.data_models.theme_search import ThemeResult
 from agrag.history import ConversationHistory
@@ -32,26 +30,8 @@ def delivered_document_keys(result: object) -> list[str]:
         Distinct document keys in a stable order.
     """
     keys: set[str] = set()
-    if isinstance(result, EvidenceSearchResult):
-        keys.update(hit.document_key for hit in result.hits)
-    elif isinstance(result, FetchResult):
+    if isinstance(result, FetchResult):
         keys.update(key for outcome in result.outcomes if (key := outcome.document_key))
-    elif isinstance(result, NavigationResult):
-        keys.update(item.document_key for item in result.items)
-    elif isinstance(result, EntityResult):
-        keys.update(
-            passage.document_key for hit in result.hits for passage in hit.support
-        )
-        keys.update(
-            passage.document_key
-            for hit in result.hits
-            for edge in hit.derived_relationships
-            for passage in edge.evidence
-        )
-    elif isinstance(result, ExplorationResult):
-        keys.update(
-            passage.document_key for edge in result.edges for passage in edge.evidence
-        )
     elif isinstance(result, ThemeResult):
         keys.update(
             passage.document_key

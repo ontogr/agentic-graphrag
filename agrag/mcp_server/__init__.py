@@ -1,7 +1,7 @@
 """Local MCP server for the evidence and history operations, served over stdio.
 
 The server registers its tools for every client. It exposes bounded evidence
-search, navigation and citation tools, project-scoped task and decision tools,
+fetch, theme search and citation tools, project-scoped task and decision tools,
 and destructive operations that ask for confirmation. ``MCP_READ_ONLY`` and
 the document scope restrict what a tool may do; no setting unlocks a tool.
 Destructive tools preview the change and require a confirmation token when the
@@ -33,9 +33,9 @@ A client starts the server with a configuration entry such as this one:
 keys. The server refuses to start when the list is empty. Logs go to stderr,
 and stdout carries only protocol messages.
 
-Semantic and hybrid search need the same ``EMBEDDING_*`` settings that ingestion
-used. Each such call compares the query embedder's dimension with the vector
-index. When dimensions differ, semantic search fails and hybrid search returns
-lexical hits only. Equal dimensions do not verify model identity. The command
-uses FastEmbed. To use another backend, pass its embedder to ``build_server``.
+Theme search needs the same ``EMBEDDING_*`` settings that ingestion used. Each
+such call compares the query embedder's dimension with the vector index. When
+dimensions differ, the semantic leg of theme search fails. Equal dimensions do
+not verify model identity. The command uses FastEmbed. To use another backend,
+pass its embedder to ``build_server``.
 """
