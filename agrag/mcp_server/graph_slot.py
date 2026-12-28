@@ -9,8 +9,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion.errors import GraphNeedsRebuildError
 from agrag.ingestion.extract import Extractor
-from agrag.ingestion.graph import Graph
+from agrag.ingestion.graph import Graph, check_graph_is_current
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.schema.errors import StaleSchemaError
 from agrag.schema.stored import (
@@ -61,11 +62,38 @@ class GraphSlot:
         self._before_write = before_write
         self._graph: Graph | None = None
         self._fingerprint: str | None = None
+        self._checked_current = False
         self._lock = asyncio.Lock()
 
     async def has_schema(self) -> bool:
         """Report whether the store holds a schema for writes to use."""
         return await read_stored_schema(self._store) is not None
+
+    async def require_current(self) -> None:
+        """Refuse a write to a graph that an older version built.
+
+        A graph that passed the check stays current, so later calls skip it.
+
+        Raises:
+            ToolError: The graph must be built again. The message says so.
+        """
+        if self._checked_current:
+            return
+        try:
+            await check_graph_is_current(self._store)
+        except GraphNeedsRebuildError as error:
+            raise ToolError(str(error)) from None
+        self._checked_current = True
+
+    async def require_writable(self) -> None:
+        """Refuse a write to a graph that must be built again or has no schema.
+
+        Raises:
+            ToolError: The graph must be built again, or it has no stored schema.
+        """
+        await self.require_current()
+        if not await self.has_schema():
+            raise ToolError(NO_SCHEMA_MESSAGE)
 
     async def install(
         self,
@@ -204,9 +232,9 @@ class GraphSlot:
         """Open the graph, which provisions and publishes the schema.
 
         The read tools share the stores the slot was given, so a failed open
-        leaves them connected.
+        leaves them connected. A successful open has passed the currency check.
         """
-        return await Graph.open(
+        graph = await Graph.open(
             schema=schema,
             graph_store=self._store,
             embedder=self._embedder,
@@ -218,3 +246,5 @@ class GraphSlot:
             require_no_stored_schema=require_no_stored_schema,
             close_stores_on_error=False,
         )
+        self._checked_current = True
+        return graph

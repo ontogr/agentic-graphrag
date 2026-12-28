@@ -24,6 +24,8 @@ from mcp import Client, StdioServerParameters
 from mcp.client.session import ClientRequestContext
 from mcp.types import ElicitRequestFormParams, ElicitRequestParams, ElicitResult
 
+from agrag.common.data_models.mcp_job import MCP_JOB_LABEL
+from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.mcp_server.owner.layout import file_lock, owner_layout
@@ -38,6 +40,10 @@ from tests.integration.agents.mcp_server._graph_client import (
     finish_job,
     run_job,
     text_of,
+)
+from tests.integration.ingestion._name_answers import (
+    REBUILD_MESSAGE,
+    seed_raw_mention,
 )
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
@@ -128,6 +134,21 @@ async def owned_graph(tmp_path: Path) -> AsyncIterator[tuple[dict[str, str], Pat
         pid = json.loads(path.read_text(encoding="utf-8"))["pid"]
         if _pid_is_alive(pid):
             os.kill(pid, signal.SIGKILL)
+
+
+async def _counts_without_recovery(store: GraphStore) -> tuple[int, int]:
+    """Return the nodes and relationships, leaving out the recovery job record.
+
+    An owner records its startup document recovery as a job node. Every other
+    node counts, so a job that a write started would change the total.
+    """
+    rows = await store.execute_read(
+        f"MATCH (n) WHERE NOT (n:{MCP_JOB_LABEL} AND n.kind = $kind) "
+        "RETURN count(n) AS count",
+        {"kind": "resume_document_runs"},
+    )
+    edges = await store.execute_read("MATCH ()-[r]->() RETURN count(r) AS count", {})
+    return int(str(rows[0]["count"])), int(str(edges[0]["count"]))
 
 
 class TestOwnerReadiness:
@@ -290,6 +311,67 @@ class TestOwnerReadiness:
 
         assert result.is_error
         assert "embedding_model" in text_of(result)
+
+    async def test_old_graph_answers_searches_and_refuses_every_write(
+        self, seeded_graph: tuple[dict[str, str], Path, str]
+    ) -> None:
+        """An old graph answers searches and refuses each write with a rebuild."""
+        environment, runtime, _ = seeded_graph
+        async with isolated_test_store() as (store, _environment):
+            await store.connect()
+            await seed_raw_mention(store, "Person")
+            before = await _counts_without_recovery(store)
+
+        parameters = _proxy_parameters(
+            environment, runtime, MCP_OWNER_IDLE_SECONDS="0.5"
+        )
+        async with Client(parameters) as client:
+            pid = _read_discovery(runtime)["pid"]
+            with anyio.fail_after(_DEADLINE_SECONDS):
+                while True:
+                    search = await client.call_tool(
+                        "agrag_search_themes", {"query": "lighthouse"}
+                    )
+                    if "still preparing" not in text_of(search):
+                        break
+                    await anyio.sleep(0.02)
+            refusals = [
+                await client.call_tool(
+                    "agrag_add_document",
+                    {"document_key": "notes/harbor.txt", "text": "Harbor log."},
+                ),
+                await client.call_tool(
+                    "agrag_update_document",
+                    {"document_key": _DOCUMENT_KEY, "text": "Revised log."},
+                ),
+                await client.call_tool(
+                    "agrag_delete_document", {"document_key": _DOCUMENT_KEY}
+                ),
+                await client.call_tool(
+                    "agrag_submit_work_results",
+                    {
+                        "kind": "extraction",
+                        "results": [
+                            {
+                                "item_id": "missing",
+                                "content_version": "0",
+                                "output": {"entities": [], "relations": []},
+                            }
+                        ],
+                    },
+                ),
+            ]
+
+        assert search.is_error is False, text_of(search)
+        for refusal in refusals:
+            assert refusal.is_error is True
+            assert REBUILD_MESSAGE in text_of(refusal)
+        with anyio.fail_after(5):
+            while _pid_is_alive(pid):
+                await anyio.sleep(0.05)
+        async with isolated_test_store() as (store, _environment):
+            await store.connect()
+            assert await _counts_without_recovery(store) == before
 
 
 class TestWaitingJobs:

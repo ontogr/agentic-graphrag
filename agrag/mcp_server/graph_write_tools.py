@@ -32,7 +32,7 @@ from agrag.loaders.errors import MissingExtraError
 from agrag.loaders.types import ReadOptions, SourceRef
 from agrag.loaders.walk import normalize_inline_text
 from agrag.mcp_server.conversion import check_unpacked_size, convert_document
-from agrag.mcp_server.graph_slot import NO_SCHEMA_MESSAGE, GraphSlot
+from agrag.mcp_server.graph_slot import GraphSlot
 from agrag.mcp_server.ingest_paths import read_ingest_file
 from agrag.mcp_server.jobs import JobHandle, JobManager
 from agrag.mcp_server.results import bounded_value
@@ -168,6 +168,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         operation: McpAddSnapshot | McpFileSnapshot | McpSchemaAddition,
     ) -> CallToolResult:
         """Start a write now or save its inputs while the model is preparing."""
+        await slot.require_current()
         settings = sessions.state(ctx).settings
         scope = sorted(settings.scope)
         if isinstance(operation, McpSchemaAddition):
@@ -284,8 +285,7 @@ def register_graph_write_tools(  # noqa: PLR0915
         settings = state.settings
         check_document_write(ctx, document_key)
         await jobs.reject_waiting_document(document_key)
-        if not await slot.has_schema():
-            raise ToolError(NO_SCHEMA_MESSAGE)
+        await slot.require_writable()
 
         async def update(handle: JobHandle) -> dict[str, Any]:
             await handle.progress("updating document")
@@ -346,8 +346,7 @@ def register_graph_write_tools(  # noqa: PLR0915
             raise ToolError("the server is read-only")
         if "*" not in settings.scope:
             raise ToolError("the server scope must be '*' to repair vectors")
-        if not await slot.has_schema():
-            raise ToolError(NO_SCHEMA_MESSAGE)
+        await slot.require_writable()
 
         async def repair(handle: JobHandle) -> dict[str, Any]:
             await handle.progress("repairing vectors")
