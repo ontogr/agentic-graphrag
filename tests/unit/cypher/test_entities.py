@@ -24,10 +24,19 @@ class TestValidateIdentifier:
 
     @pytest.mark.parametrize(
         "bad",
-        ["", " ", "Person Node", "Person`x", "Person;DROP", "1Node", "Person.Node"],
+        [
+            "",
+            " ",
+            "Person Node",
+            "Person`x",
+            "Person;DROP",
+            "1Node",
+            "Person.Node",
+            "Person\n",
+        ],
     )
     def test_rejects_injection(self, bad: str) -> None:
-        """A space, backtick, semicolon, leading digit, or dot is rejected."""
+        """Spaces, punctuation, leading digits, and trailing newlines fail."""
         with pytest.raises(ValueError):
             validate_identifier(bad)
 
@@ -77,10 +86,23 @@ class TestFetchAllByLabelQuery:
 class TestFilterClause:
     """filter_clause turns a flat-dict filter into a WHERE clause."""
 
-    def test_rejects_bad_field(self) -> None:
+    @pytest.mark.parametrize("bad_field", ["bad field", "status\n"])
+    def test_rejects_bad_field(self, bad_field: str) -> None:
         """A non-identifier field name raises."""
         with pytest.raises(ValueError):
-            filter_clause({"bad field": 1})
+            filter_clause({bad_field: 1})
+
+    def test_builds_node_where_clause(self) -> None:
+        """Non-empty filters emit parameterized predicates on ``node``."""
+        where, params = filter_clause({"status": "active", "tag": ["a", "b"]})
+        assert where == "WHERE node.status = $filter_status AND node.tag IN $filter_tag"
+        assert params == {"filter_status": "active", "filter_tag": ["a", "b"]}
+
+    def test_empty_filters_return_empty_clause(self) -> None:
+        """Empty filters return an empty WHERE clause and parameter dict."""
+        where, params = filter_clause({})
+        assert where == ""
+        assert params == {}
 
 
 @pytest.mark.parametrize("bad", ["Bad Type", "TREATS]-() MATCH (x) DETACH DELETE x //"])

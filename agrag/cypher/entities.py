@@ -13,7 +13,7 @@ from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
 
 
-_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_IDENTIFIER = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 
 # Every node this store writes carries this label, used only to MERGE onto a
 # node by id independently of its other, mutable labels. MERGE-ing on the
@@ -569,20 +569,21 @@ def load_chunks_by_id_query() -> str:
     )
 
 
-def filter_clause(
-    filters: dict[str, Any], node_var: str = "node"
-) -> tuple[str, dict[str, Any]]:
+def filter_clause(filters: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """Build a Cypher WHERE clause and parameters from a flat-dict filter.
 
     Args:
         filters: A flat-dict filter: a scalar value means exact match, a list
             value means any of, and all keys are AND-ed together.
-        node_var: The Cypher variable bound to the node in the surrounding query.
 
     Returns:
         The ``WHERE`` clause text (beginning with ``WHERE`` when ``filters`` is
         non-empty, otherwise an empty string) and the parameter dict to pass
         with it.
+
+    Raises:
+        ValueError: Any filter key is not a valid Cypher identifier when
+            ``filters`` is non-empty.
     """
     if not filters:
         return "", {}
@@ -592,8 +593,8 @@ def filter_clause(
         field = validate_identifier(key)
         param = f"filter_{field}"
         if isinstance(value, list):
-            clauses.append(f"{node_var}.{field} IN ${param}")
+            clauses.append(f"node.{field} IN ${param}")
         else:
-            clauses.append(f"{node_var}.{field} = ${param}")
+            clauses.append(f"node.{field} = ${param}")
         params[param] = value
     return "WHERE " + " AND ".join(clauses), params
