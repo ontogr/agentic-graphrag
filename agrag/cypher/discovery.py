@@ -73,9 +73,9 @@ _QUOTE_START = (
 def _asserted_relations_match(choice: RelationChoice | None) -> str:
     """Return the MATCH and WHERE clauses that select the asserted relations.
 
-    A relation counts when it is committed, is not derived by a rule, joins two
-    committed entities, has a type in ``$relation_types``, and names a visible
-    passage in scope as its source. A passage is visible under the rules of
+    A relation counts when it is committed, joins two committed entities, has a
+    type in ``$relation_types``, and names a visible passage in scope as its
+    source. A passage is visible under the rules of
     passage search. The clauses bind ``relation``, ``source``, ``target``,
     ``document``, ``part``, ``chunk`` and ``chunk_id``.
 
@@ -90,7 +90,6 @@ def _asserted_relations_match(choice: RelationChoice | None) -> str:
         f"(target:{NODE_IDENTITY_LABEL}) "
         "WHERE type(relation) IN $relation_types "
         "AND source.merge_key IS NOT NULL AND target.merge_key IS NOT NULL "
-        "AND coalesce(relation.derived, false) = false "
         f"{_CHOSEN_RELATIONS[choice]}"
         f"AND {pending_filter_clause('relation')} "
         f"AND {pending_filter_clause('source')} "

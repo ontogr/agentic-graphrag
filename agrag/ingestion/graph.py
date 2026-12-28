@@ -33,7 +33,6 @@ from agrag.common.data_models.client_work import (
     WorkResultError,
 )
 from agrag.common.data_models.community import COMMUNITY_LABEL
-from agrag.common.data_models.derived_facts import DerivedRuleCount
 from agrag.common.data_models.document import (
     DOCUMENT_LABEL,
     Document,
@@ -93,11 +92,7 @@ from agrag.graphdb.base import GraphStore
 from agrag.graphdb.relate import RelateGraphStore
 from agrag.ingestion._cutover import (
     InPlaceRefresh,
-    activation_id_for_job,
     run_cutover_job,
-)
-from agrag.ingestion._derived_facts import (
-    recompute_derived_facts,
 )
 from agrag.ingestion._document_run_resume import resume_document_runs as resume_runs
 from agrag.ingestion._document_runs import (
@@ -929,13 +924,6 @@ class Graph:
                 # leftover job could not be finished, and the pending filters
                 # keep any tagged writes invisible to retrieval until a later
                 # open succeeds.
-                async def rebuild_derived_facts(job_id: str) -> None:
-                    await recompute_derived_facts(
-                        graph_store,
-                        graph._cutover_settings.derived_facts,
-                        activation_id=activation_id_for_job(job_id),
-                    )
-
                 with contextlib.suppress(Exception):
                     await resume_incomplete_jobs(
                         graph_store,
@@ -943,7 +931,6 @@ class Graph:
                         roll_forward=graph._cleanup(),
                         lease_ttl_seconds=graph._cutover_settings.lease_ttl_seconds,
                         tracer=resolved_tracer,
-                        after_cleanup=rebuild_derived_facts,
                     )
                 await graph.resume_document_runs()
                 if not graph._llm_enabled:
@@ -1402,34 +1389,6 @@ class Graph:
             tracer=self._tracer,
         )
 
-    async def recompute_derived_facts(self) -> list[DerivedRuleCount]:
-        """Reload the rules file and rebuild derived relationships.
-
-        The run uses current asserted relationship evidence and records its
-        counts on the latest activation. With no rules file configured or no
-        recorded activation, it returns an empty list.
-
-        Returns:
-            Per-rule edge and skipped cycle counts.
-
-        Raises:
-            StaleSchemaError: Another handle stored a schema that does not
-                match this graph's schema.
-            ValueError: A rules file is configured but no schema is stored,
-                the file is invalid, or a rule names a relation type absent
-                from the stored schema.
-            FileNotFoundError: A configured rules file does not exist.
-            GraphStoreWriteConflictError: Source evidence changed while the
-                rebuild was running.
-        """
-        with self._tracer.start_as_current_span(
-            "agrag.ingestion.recompute_derived_facts"
-        ):
-            await self._require_current_schema()
-            return await recompute_derived_facts(
-                self._graph_store, self._cutover_settings.derived_facts
-            )
-
     async def source_status(self, document_key: str) -> SourceStatus:
         """Read a source's version, job lease and search index state."""
         return await read_source_status(
@@ -1562,22 +1521,18 @@ class Graph:
         """Deactivate a match, keep its pair apart, and rebuild resolved entities.
 
         The pair stays apart until :meth:`lift_keep_apart` lifts its block.
-        A failure while rebuilding derived facts can occur after the match
-        change commits. Retry with :meth:`recompute_derived_facts`.
 
         Raises:
             ValueError: The match does not exist or an in-flight job has not
                 committed it.
         """
         await self._require_current_schema()
-        resolved_entities = await deactivate_match(
+        return await deactivate_match(
             match_id,
             schema=self._schema,
             graph_store=self._graph_store,
             tracer=self._tracer,
         )
-        await self.recompute_derived_facts()
-        return resolved_entities
 
     async def lift_keep_apart(self, entity_a_id: UUID, entity_b_id: UUID) -> None:
         """Lift the keep apart block on a pair.
@@ -1641,8 +1596,6 @@ class Graph:
         Dry-run by default: writes no matches and no questions, and calls no
         model. Pass apply=True
         to write MATCHES edges, derived ResolvedEntity nodes, and the answers.
-        If an applied write commits before derived-fact refresh fails, retry
-        with :meth:`recompute_derived_facts`.
 
         A failed read of an entity's candidates does not stop the pass. That
         entity is not compared in this call and the report lists the failure.
@@ -1657,7 +1610,7 @@ class Graph:
                 failure.
         """
         await self._require_current_schema()
-        report = await consolidate(
+        return await consolidate(
             apply=apply,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1667,9 +1620,6 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
-        if apply:
-            await self.recompute_derived_facts()
-        return report
 
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
         """Ask again about the given entities and update their matches.
@@ -1684,9 +1634,7 @@ class Graph:
         pair still has a pending question or one of its entities failed to
         search. Such an edge stays active and its id appears in
         ``matches_unverified``. Nothing outside the input set is compared, and
-        nothing calls this automatically. Derived relationships are then rebuilt
-        for the whole graph. If a write commits before
-        derived-fact refresh fails, retry with :meth:`recompute_derived_facts`.
+        nothing calls this automatically.
 
         Args:
             entity_ids: The persisted entities to reevaluate, deduped with
@@ -1702,7 +1650,7 @@ class Graph:
             ValueError: An id has no live persisted entity.
         """
         await self._require_current_schema()
-        report = await reevaluate(
+        return await reevaluate(
             entity_ids,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1711,8 +1659,6 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
-        await self.recompute_derived_facts()
-        return report
 
     async def detect_communities(
         self,
@@ -1853,12 +1799,9 @@ class Graph:
         reason. Conflicting results for one item id refuse that item only. A
         result that becomes stale can be refused after earlier results are saved.
         An identical repeat changes nothing. Enrichment items are applied one at
-        a time; earlier results may be committed if a later item raises. Match
-        verdict changes refresh derived facts once after the batch, including
-        when a later item raises. If that refresh fails, the match changes remain
-        committed; retry with :meth:`recompute_derived_facts`. An extraction
-        result stays accepted when a failure follows its commit, such as a match
-        question that could not be stored. That failure is listed in
+        a time; earlier results may be committed if a later item raises. An
+        extraction result stays accepted when a failure follows its commit, such
+        as a match question that could not be stored. That failure is listed in
         ``post_commit_failures``. Check ``accepted``, ``errors`` and
         ``post_commit_failures``, and resubmit refused items.
 
@@ -2071,7 +2014,6 @@ class Graph:
                     PostCommitFailure(item_id=results[-1].item_id, failure=failure)
                     for failure in failures
                 )
-                await self.recompute_derived_facts()
         return SubmitOutcome(
             accepted=accepted,
             errors=errors,

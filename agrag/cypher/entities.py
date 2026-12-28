@@ -445,7 +445,7 @@ def fetch_relations_between_query(rel_type: str, *, job_id: str | None = None) -
         f"UNWIND $pairs AS pair "
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: pair.source_id}})"
         f"-[r:{safe_type}]->(b:{NODE_IDENTITY_LABEL} {{id: pair.target_id}}) "
-        f"WHERE {pending} AND NOT coalesce(r.derived, false) "
+        f"WHERE {pending} "
         f"RETURN pair.source_id AS source_id, pair.target_id AS target_id, "
         f"r.id AS id, r.source_chunk_ids AS source_chunk_ids"
     )

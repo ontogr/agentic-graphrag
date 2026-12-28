@@ -10,7 +10,7 @@ from tests.integration._backend import isolated_test_store
 class TestFetchAllRelationsQueryIntegration:
     """Domain queries exclude document structure and bookkeeping edges."""
 
-    async def test_excludes_mentions_chunks_and_derived_edges(self) -> None:
+    async def test_excludes_structure_edges_and_chunk_endpoints(self) -> None:
         """Only an asserted domain edge appears in the relation listing."""
         async with isolated_test_store() as (store, _):
             await store.connect()
@@ -44,13 +44,6 @@ class TestFetchAllRelationsQueryIntegration:
             ]
             edges.extend(
                 [
-                    RelationRecord(
-                        id=uuid4(),
-                        type="KNOWS",
-                        start_id=source,
-                        end_id=target,
-                        properties={"derived": True},
-                    ),
                     RelationRecord(
                         id=uuid4(),
                         type="KNOWS",

@@ -39,10 +39,6 @@ Search and exploration show the same name, and list the other member names in `o
 
 For the description, Agentic GraphRAG asks an LLM to write one summary of all different descriptions. If no LLM is available, or the call fails, Agentic GraphRAG joins the descriptions with " | ". No description is dropped.
 
-## Derived relationships across matches
-
-Derived relationships read a group as one entity, so a chain can continue through a match. Suppose A supersedes B, and B under another name supersedes C. If the two B entities match, C gets a derived `SUPERSEDED_BY` to A. The derived relationship joins one member of each group. Its premises list the two source relations and a `RESOLVED_AS` step between the two B entities. Deactivating the match removes the derived relationship. See [Configure derived relationships](../guides/ingest-documents.mdx#configure-derived-relationships).
-
 ## Example
 
 Three entities come from three documents: two "Charles Babbage" entities and one "C. Babbage".
