@@ -224,6 +224,26 @@ def delete_chunk_claims_query() -> str:
     )
 
 
+def delete_committed_document_claims_query() -> str:
+    """Build the query that deletes the committed claims of a document.
+
+    Claims tagged by an in-flight job are kept. Detach deletion also removes
+    their edges. Safe to run again.
+
+    Returns:
+        Parameterized Cypher expecting $document_node_id. Returns
+        ``removed_ids``, the ids of the claims deleted, or an empty list when
+        none matched.
+    """
+    return (
+        f"MATCH (claim:{NODE_IDENTITY_LABEL}:{_CLAIM}) "
+        "WHERE claim.document_node_id = $document_node_id "
+        f"AND {pending_filter_clause('claim')} "
+        "WITH claim, claim.id AS claim_id "
+        "DETACH DELETE claim RETURN collect(claim_id) AS removed_ids"
+    )
+
+
 def purge_document_claims_query() -> str:
     """Build the query that deletes every claim of a document.
 

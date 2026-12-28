@@ -32,6 +32,7 @@ from agrag.common.data_models.vector_record import (
 from agrag.cypher.claims import (
     committed_chunk_claim_ids_query,
     delete_chunk_claims_query,
+    delete_committed_document_claims_query,
     purge_document_claims_query,
 )
 from agrag.cypher.client_work import set_chunk_llm_work_query
@@ -548,7 +549,8 @@ class CommitPlan:
 
     Attributes:
         close_document_node_id: The document whose open edges the commit closes.
-        keep_node_ids: The nodes whose edges the close leaves open.
+        keep_node_ids: The nodes whose edges the close leaves open when the
+            edge carries the version the commit writes.
         in_place: The in-place refresh, when the commit keeps its chunks.
         change: The document change recorded as an activation, if any.
         deferred: The deferred writes of the commit as ``(query, parameters)``
@@ -579,11 +581,19 @@ def parse_commit_plan(raw: str) -> CommitPlan:
 async def apply_plan_before_replay(
     txn: GraphStoreTransaction, plan: CommitPlan
 ) -> None:
-    """Retract the committed evidence and claims an in-place refresh replaces.
+    """Retract the claims a commit replaces, and an in-place refresh's evidence.
 
-    The committed claims of the refreshed chunks are deleted with their edges.
-    Claims tagged by this job are kept. Every statement is safe to repeat.
+    A commit that writes a document change deletes the document's committed
+    claims, because the replay extracts every chunk of the new version again.
+    Claims tagged by this job are kept. An in-place refresh also deletes the
+    committed claims of its chunks, and the committed evidence they cite. Every
+    statement is safe to repeat.
     """
+    if plan.change is not None:
+        await txn.execute_write(
+            delete_committed_document_claims_query(),
+            {"document_node_id": str(plan.change.document_node_id)},
+        )
     if plan.in_place is None:
         return
     refresh_params = {
@@ -639,14 +649,15 @@ async def apply_plan_after_fold(
                 set_chunk_llm_work_query(), {"items": llm_work_items}
             )
     parts_closed = 0
+    change = plan.change
     if plan.close_document_node_id is not None:
         parts_closed = await close_open_has_part_edges(
             txn,
             document_node_id=plan.close_document_node_id,
             job_id=job_id,
             keep_node_ids=plan.keep_node_ids,
+            version_id=change.version_id if change is not None else None,
         )
-    change = plan.change
     if change is not None and change.verb == "purge":
         await _purge_document_content(txn, document_node_id=change.document_node_id)
     if change is not None:
@@ -890,22 +901,33 @@ async def _build_vector_work(
 ) -> VectorWork:
     """Capture vector writes before the commit starts.
 
-    A purge deletes the vectors of every chunk and claim of the document. An
-    in-place refresh deletes the vectors of the committed claims of its chunks,
-    except the claims that the job writes again and re-embeds.
+    A change deletes the vectors of every claim of the document, and a purge also
+    deletes the vectors of its chunks. An in-place refresh deletes the vectors of
+    the committed claims of its chunks. Both leave out the claims that the job
+    writes again and re-embeds.
     """
     deletes: list[VectorTarget] = []
+    rewritten = {
+        target.id
+        for target in deferred.vector_targets
+        if target.kind is VectorKind.CLAIM
+    }
+    if change is not None:
+        rows = await graph_store.execute_read(
+            document_claim_ids_query(),
+            {"document_node_id": str(change.document_node_id)},
+        )
+        deletes.extend(
+            target
+            for target in _uuid_targets(rows, VectorKind.CLAIM)
+            if target.id not in rewritten
+        )
     if change is not None and change.verb == "purge":
         rows = await graph_store.execute_read(
             document_chunk_ids_query(),
             {"document_node_id": str(change.document_node_id)},
         )
         deletes.extend(_uuid_targets(rows, VectorKind.CHUNK))
-        rows = await graph_store.execute_read(
-            document_claim_ids_query(),
-            {"document_node_id": str(change.document_node_id)},
-        )
-        deletes.extend(_uuid_targets(rows, VectorKind.CLAIM))
     if in_place is not None:
         rows = await graph_store.execute_read(
             committed_chunk_claim_ids_query(),
@@ -914,11 +936,6 @@ async def _build_vector_work(
                 "chunk_ids": [str(chunk_id) for chunk_id in in_place.chunk_ids],
             },
         )
-        rewritten = {
-            target.id
-            for target in deferred.vector_targets
-            if target.kind is VectorKind.CLAIM
-        }
         deletes.extend(
             target
             for target in _uuid_targets(rows, VectorKind.CLAIM)
@@ -977,8 +994,8 @@ async def run_cutover_job(
         in_place: The refresh of a document that keeps its chunks, if any. Its
             entity and relation evidence is replaced and its chunks are
             re-stamped in the commit transaction.
-        keep_node_ids: Structure nodes that stay open when the old version is
-            closed.
+        keep_node_ids: Structure nodes whose edges stay open when the old version
+            is closed, if the edge carries the version the job writes.
         created_entity_ids: The entities the job created. The pending write
             fills this list, so it is read after that write, like
             ``keep_node_ids``.
