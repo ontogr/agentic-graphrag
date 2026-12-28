@@ -240,8 +240,6 @@ async def apply_enrichment_item(
     if parsed is EnrichmentKind.MATCH_VERIFICATION:
         if schema is None:
             raise ValueError("match verification needs the active schema")
-        if embedder is None:
-            raise ValueError("match verification needs a local embedder")
         if item_id.startswith(GROUP_ITEM_PREFIXES):
             return await apply_group_answer(
                 graph_store,
@@ -249,8 +247,6 @@ async def apply_enrichment_item(
                 content_version_seen=version,
                 output=output,
                 schema=schema,
-                embedder=embedder,
-                vector_sync=vector_sync,
             )
         return await apply_match_answer(
             graph_store,
@@ -258,8 +254,6 @@ async def apply_enrichment_item(
             content_version_seen=version,
             output=output,
             schema=schema,
-            embedder=embedder,
-            vector_sync=vector_sync,
         )
     if embedder is None:
         raise ValueError(f"{parsed.value} needs a local embedder")

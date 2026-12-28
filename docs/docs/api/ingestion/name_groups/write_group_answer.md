@@ -6,7 +6,7 @@ sidebar_label: write_group_answer
 # `agrag.ingestion.name_groups.write_group_answer` \{#agrag-ingestion-name_groups-write_group_answer}
 
 ```python
-write_group_answer(graph_store:GraphStore, question:GroupQuestion, answer:GroupAnswer, *, version:str, comparator:str, schema:GraphSchema, embedder:Embedder, vector_sync:VectorSync | None = None) -> bool
+write_group_answer(graph_store:GraphStore, question:GroupQuestion, answer:GroupAnswer, *, version:str, comparator:str, schema:GraphSchema) -> bool
 ```
 
 Join the groups of an answer, completely or not at all.
@@ -23,8 +23,6 @@ are not, because the entities can share a name that nobody could place.
 - **version** (<code>str</code>) – The content version the answer was given for.
 - **comparator** (<code>str</code>) – Stored on each match as what decided it.
 - **schema** (<code>[GraphSchema](../../common/data_models/graph_schema/GraphSchema.md)</code>) – Active schema, used to rebuild the joined entities.
-- **embedder** (<code>[Embedder](../../embedding/base/Embedder.md)</code>) – Embeds the rebuilt entities.
-- **vector_sync** (<code>[VectorSync](../vector_sync/VectorSync.md) | None</code>) – Synchronizes external vectors when set.
 
 **Returns:**
 

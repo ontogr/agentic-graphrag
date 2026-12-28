@@ -4,7 +4,6 @@ from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.common.data_models.claim import CLAIM_LABEL
 from agrag.common.data_models.community import COMMUNITY_LABEL
 from agrag.common.data_models.graph_schema import RESERVED_ENTITY_LABELS
-from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
 
 
@@ -36,11 +35,9 @@ def pending_vector_ids_query() -> str:
         f"WHEN node:{CHUNK_LABEL} THEN 'chunks' "
         f"WHEN node:{CLAIM_LABEL} THEN 'claims' "
         f"WHEN node:{COMMUNITY_LABEL} THEN 'communities' "
-        f"WHEN node:{RESOLVED_ENTITY_LABEL} THEN 'resolved_entities' "
         "ELSE 'entities' END AS kind "
         f"WHERE node:{CHUNK_LABEL} OR node:{CLAIM_LABEL} "
-        f"OR node:{COMMUNITY_LABEL} "
-        f"OR node:{RESOLVED_ENTITY_LABEL} OR any(label IN labels(node) "
+        f"OR node:{COMMUNITY_LABEL} OR any(label IN labels(node) "
         f"WHERE NOT label IN [{excluded}]) "
         "RETURN node.id AS id, kind"
     )

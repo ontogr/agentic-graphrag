@@ -222,8 +222,6 @@ server LLM answers them when LLM settings exist. Questions without an
 answer stay pending for client work. Pairs with a pending question are
 asked again, and answered pairs are not. Pairs blocked by a keep apart
 block are never applied.
-With apply=True, resolved entities whose embedding failed earlier are
-embedded again.
 
 Dry-run by default: writes no matches and no questions, and calls no
 model. Pass apply=True

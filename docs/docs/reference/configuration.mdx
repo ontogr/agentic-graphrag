@@ -327,7 +327,7 @@ Class: `WeaviateSettings` in `agrag.vectordb.weaviate`. Prefix: `WEAVIATE_`.
 | `WEAVIATE_REQUIRE_TLS` | `false` | Reject plaintext connections to non-loopback hosts even without credentials. Remote credentials always require TLS. |
 | `WEAVIATE_COLLECTION_PREFIX` | required | Graph-specific prefix matching `[A-Za-z][A-Za-z0-9_]{0,40}`, with an additional lowercase-first-letter requirement. |
 
-The adapter capitalizes the first letter of each collection name. For example, `my_graph` produces `My_graph_chunks`, `My_graph_entities`, `My_graph_resolved_entities`, and `My_graph_communities`. An uppercase initial prefix is rejected because it would alias the lowercase prefix. Do not reuse a prefix across graphs.
+The adapter capitalizes the first letter of each collection name. For example, `my_graph` produces `My_graph_chunks`, `My_graph_claims`, `My_graph_entities`, and `My_graph_communities`. An uppercase initial prefix is rejected because it would alias the lowercase prefix. Do not reuse a prefix across graphs.
 
 The collection description stores adapter-owned dimensions and prefix metadata. Do not edit it. Existing collections must match both the persisted dimensions and the actual vector-index distance. An empty collection still has dimension metadata and a count of zero.
 

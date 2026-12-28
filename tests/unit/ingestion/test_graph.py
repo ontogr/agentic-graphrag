@@ -57,9 +57,6 @@ from agrag.common.data_models.graph_schema import (
 )
 from agrag.common.data_models.normalization import Normalization
 from agrag.common.data_models.presets import OPERATIONS
-from agrag.common.data_models.resolved_entity import (
-    RESOLVED_ENTITY_LABEL,
-)
 from agrag.common.data_models.structure import version_id
 from agrag.common.data_models.vector_record import Distance, VectorHit
 from agrag.common.schema_fingerprint import RunRecord, run_record
@@ -388,7 +385,6 @@ class TestGraphOpenRegistration:
         assert {
             "Organization",
             "Vendor",
-            RESOLVED_ENTITY_LABEL,
             COMMUNITY_LABEL,
         } <= store.vector_index_labels
 
@@ -1052,7 +1048,6 @@ class TestGraphFailurePolicies:
         async def _prune(*args: object, **kwargs: object) -> PruningResult:
             return PruningResult(
                 removed_entity_ids=[],
-                removed_resolved_entity_ids=[],
                 seed_ids=next(seeds, []),
             )
 

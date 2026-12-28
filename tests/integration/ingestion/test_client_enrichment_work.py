@@ -208,7 +208,6 @@ async def _question_surface(
         "questions": questions,
         "edges": edges,
         "entity_vectors": await vector_store.list_ids(VectorKind.ENTITY),
-        "resolved_vectors": await vector_store.list_ids(VectorKind.RESOLVED_ENTITY),
     }
 
 
@@ -438,7 +437,6 @@ class TestClientEnrichmentWork:
                             content_version_seen=item["content_version"],
                             output={"groups": groups, "uncertain": []},
                             schema=_schema(label),
-                            embedder=_FixedEmbedder(),
                         )
                     )
                     await reached.wait()
@@ -489,7 +487,6 @@ class TestClientEnrichmentWork:
                             content_version_seen=item["content_version"],
                             output={"groups": [[1], [2]], "uncertain": []},
                             schema=schema,
-                            embedder=_FixedEmbedder(),
                         )
                     )
                     await reached.wait()
@@ -555,7 +552,6 @@ class TestClientEnrichmentWork:
                     content_version_seen=item["content_version"],
                     output={"groups": groups, "uncertain": []},
                     schema=schema,
-                    embedder=_FixedEmbedder(),
                 )
 
             try:
@@ -603,7 +599,6 @@ class TestClientEnrichmentWork:
                 content_version_seen=item["content_version"],
                 output={"groups": [[1, 2]], "uncertain": []},
                 schema=schema,
-                embedder=_FixedEmbedder(),
             )
 
             assert outcome["status"] == "unchanged"
@@ -899,11 +894,6 @@ class TestClientEnrichmentWork:
         """A submitted answer is applied through the graph and counted once."""
         vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
         await vector_store.initialize()
-        await vector_store.ensure_collection(
-            VectorKind.RESOLVED_ENTITY,
-            dimensions=FAKE_EMBEDDING_DIMENSIONS,
-            distance=Distance.COSINE,
-        )
         try:
             async with isolated_test_store() as (store, _):
                 label = validate_identifier(f"Person_{uuid4().hex[:8]}")
@@ -933,10 +923,7 @@ class TestClientEnrichmentWork:
                     "MATCH (n:ResolvedEntity) RETURN n.id AS id"
                 )
                 assert len(rows) == 1
-                vector_ids = await vector_store.list_ids(VectorKind.RESOLVED_ENTITY)
-                assert {str(vector_id) for vector_id in vector_ids} == {rows[0]["id"]}
         finally:
-            await vector_store.delete_collection(VectorKind.RESOLVED_ENTITY)
             await vector_store.close()
 
     async def test_retried_community_report_syncs_the_external_vector(self) -> None:
