@@ -17,13 +17,8 @@ import pytest
 from mcp import Client, StdioServerParameters
 from mcp.types import TextContent
 
-from agrag.common.data_models.evidence import (
-    CheckedAnswer,
-    CitationVerdict,
-    FetchResult,
-    FetchStatus,
-)
 from tests.integration._backend import isolated_test_store, selected_backend
+from tests.integration.agents.mcp_server._graph_client import text_of
 from tests.integration.retrieval.evidence._corpus import (
     GOLD_SENTENCE,
     KEEP_TEXT,
@@ -116,14 +111,10 @@ class TestStdioSession:
             )
             async with Client(parameters, raise_exceptions=False) as client:
                 listing = await client.list_tools()
-                assert "agrag_fetch_evidence" in {tool.name for tool in listing.tools}
+                assert "agrag_open" in {tool.name for tool in listing.tools}
                 result = await client.call_tool(
-                    "agrag_fetch_evidence",
-                    {
-                        "evidence_ids": [
-                            span_evidence_id("notes/keep.txt", KEEP_TEXT, 0, 40)
-                        ]
-                    },
+                    "agrag_open",
+                    {"ids": [span_evidence_id("notes/keep.txt", KEEP_TEXT, 0, 40)]},
                 )
 
         assert result.is_error
@@ -153,17 +144,7 @@ class TestStdioSession:
             evidence_id = span_evidence_id(
                 env.keep, KEEP_TEXT, *locate(KEEP_TEXT, GOLD_SENTENCE)
             )
-            fetched = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
-            )
-            outcome = FetchResult.model_validate(fetched.structured_content).outcomes[0]
-            checked = await client.call_tool(
-                "agrag_check_citations",
-                {
-                    "question": "What did the document say?",
-                    "draft": f"Answer [{evidence_id}].",
-                },
-            )
+            opened = await client.call_tool("agrag_open", {"ids": [evidence_id]})
 
         assert sorted(tool.name for tool in listing.tools) == [
             "agrag_add_document",
@@ -171,7 +152,6 @@ class TestStdioSession:
             "agrag_apply_communities",
             "agrag_apply_schema_additions",
             "agrag_cancel_job",
-            "agrag_check_citations",
             "agrag_consolidate_entities",
             "agrag_continue_decision_review",
             "agrag_create_task",
@@ -179,10 +159,11 @@ class TestStdioSession:
             "agrag_delete_document",
             "agrag_delete_task",
             "agrag_fetch_event",
-            "agrag_fetch_evidence",
+            "agrag_find_path",
             "agrag_get_decision",
             "agrag_get_job",
             "agrag_get_schema",
+            "agrag_get_started",
             "agrag_get_task",
             "agrag_guide",
             "agrag_lift_keep_apart",
@@ -192,9 +173,11 @@ class TestStdioSession:
             "agrag_list_documents",
             "agrag_list_events",
             "agrag_list_matches",
+            "agrag_list_neighbors",
             "agrag_list_pending_work",
             "agrag_list_steps",
             "agrag_list_support_history",
+            "agrag_open",
             "agrag_preview_communities",
             "agrag_preview_schema_source",
             "agrag_prune_vectors",
@@ -206,6 +189,7 @@ class TestStdioSession:
             "agrag_reject_decision",
             "agrag_repair_vectors",
             "agrag_replace_schema",
+            "agrag_search",
             "agrag_search_decisions",
             "agrag_search_themes",
             "agrag_set_step",
@@ -213,12 +197,7 @@ class TestStdioSession:
             "agrag_supersede_decision",
             "agrag_update_document",
         ]
-        assert outcome.status is FetchStatus.OK
-        assert outcome.text is not None
-        assert outcome.text in KEEP_TEXT
-        verdicts = CheckedAnswer.model_validate(checked.structured_content).checks
-        assert verdicts[0].verdict is CitationVerdict.VALID
-
+        assert GOLD_SENTENCE in text_of(opened)
         lines = stdout_log.read_bytes().splitlines()
         assert lines
         for line in lines:

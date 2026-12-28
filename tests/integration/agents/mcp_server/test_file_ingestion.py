@@ -81,9 +81,7 @@ class TestMcpFileIngestion:
                 empty_store, "lighthouse", os.path.realpath(notes)
             )
             hit = hits[0]
-            fetched = await client.call_tool(
-                "agrag_fetch_evidence", {"evidence_ids": [hit.evidence_id]}
-            )
+            fetched = await client.call_tool("agrag_open", {"ids": [hit.evidence_id]})
             tables = await empty_store.execute_read(
                 "MATCH (t:Table) RETURN t.columns AS columns", {}
             )
@@ -128,8 +126,8 @@ class TestMcpFileIngestion:
                 empty_store, "lighthouse", os.path.realpath(outline)
             )
             fetched = await client.call_tool(
-                "agrag_fetch_evidence",
-                {"evidence_ids": [hit.evidence_id for hit in hits]},
+                "agrag_open",
+                {"ids": [hit.evidence_id for hit in hits]},
             )
 
         assert job["state"] == "done", job

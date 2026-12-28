@@ -13,14 +13,21 @@ from agrag.common.data_models.scope import parse_document_scope
 from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName
 
 
+McpProfile = Literal["full", "retrieval"]
+
+
 class McpServerSettings(BaseSettings):
     """Scope, limits and safety gates of the MCP server.
 
-    Every tool is registered for every client. The document scope and
+    The profile decides which tools a client gets. The document scope and
     ``read_only`` can only restrict what a registered tool does. The server
-    starts with all documents in scope and writes enabled.
+    starts with every tool of its profile, all documents in scope and writes
+    enabled.
 
     Attributes:
+        profile: ``full`` serves every tool. ``retrieval`` serves the five
+            read-only tools for answering questions and nothing else. Env:
+            ``MCP_PROFILE``.
         graph_store: The graph store the server reads and writes. Choose
             ``neo4j``, ``falkordb``, or ``relate``. Env: ``MCP_GRAPH_STORE``.
         vector_store: Optional exclusive vector index. None keeps graph-native
@@ -30,19 +37,17 @@ class McpServerSettings(BaseSettings):
             for every document. Env: ``MCP_SCOPE_DOCUMENT_KEYS``.
         ingest_roots: Comma-separated directories outside the working directory
             that file tools may read. Env: ``MCP_INGEST_ROOTS``.
-        source_link_roots: Local directory prefixes mapped to HTTP(S) URL prefixes.
-            Env: ``MCP_SOURCE_LINK_ROOTS`` as a JSON object.
         max_hits: The most hits one search returns. Env: ``MCP_MAX_HITS``.
-        max_fetch_ids: The most evidence ids one fetch or citation check takes.
-            It can only lower the shared cap of 20. Env:
-            ``MCP_MAX_FETCH_IDS``.
+        max_reply_bytes: The most bytes of one text reply of the retrieval
+            tools, as JSON sends it. A longer answer comes in several replies.
+            Env: ``MCP_MAX_REPLY_BYTES``.
         max_response_chars: The size limit of one result. A result arrives as
             structured content and as text, so it can take about twice this.
-            Most tools limit the UTF-8 bytes of one JSON copy. Fetch and
-            citation-check tools limit the characters of both copies together.
-            Env: ``MCP_MAX_RESPONSE_CHARS``.
-        request_deadline_seconds: The server-side timeout for each tool
-            operation. Env: ``MCP_REQUEST_DEADLINE_SECONDS``.
+            Most tools limit the UTF-8 bytes of one JSON copy. Env:
+            ``MCP_MAX_RESPONSE_CHARS``.
+        request_deadline_seconds: The server-side timeout. For the five read
+            tools it applies to each store read. For other tools it applies to
+            the whole operation. Env: ``MCP_REQUEST_DEADLINE_SECONDS``.
         project_id: Trusted project scope for task and decision operations. Env:
             ``MCP_PROJECT_ID``.
         agent_id: Trusted author for task and decision writes. Env:
@@ -62,14 +67,16 @@ class McpServerSettings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    profile: McpProfile = "full"
     graph_store: GraphStoreName = DEFAULT_GRAPH_STORE
     vector_store: Literal["qdrant", "milvus", "weaviate"] | None = None
     scope_document_keys: str = "*"
     ingest_roots: str = ""
-    source_link_roots: dict[str, str] = Field(default_factory=dict)
     max_hits: int = Field(default=10, ge=1)
-    max_fetch_ids: int = Field(default=20, ge=1, le=20)
     max_response_chars: int = Field(default=1000000, ge=1)
+    # Some clients keep only the ends of a printout above 40,000 bytes, and the
+    # printout can hold two replies. The lower bound leaves room for four groups.
+    max_reply_bytes: int = Field(default=20000, ge=4000)
     request_deadline_seconds: float = Field(default=30.0, gt=0)
     project_id: str = "default"
     agent_id: str = "default"

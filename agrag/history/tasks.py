@@ -20,6 +20,7 @@ from agrag.common.data_models.decision import (
     ConflictGroup,
     Decision,
     DecisionSupport,
+    DecisionSupportInput,
     DocumentSupport,
     EventSupport,
     Support,
@@ -301,15 +302,31 @@ class ConversationHistory:
         self._schema_lock = asyncio.Lock()
 
     async def create_task(
-        self, task_name: str, goal: str, *, request_id: str | None = None
+        self,
+        task_name: str,
+        goal: str,
+        *,
+        request_id: str | None = None,
+        read_document_keys: Sequence[str] = (),
+        read_decision_ids: Sequence[str] = (),
+        read_task_names: Sequence[str] = (),
     ) -> CreateTaskResult:
         """Create a task, or return the existing task of that name.
+
+        The reads are kept only when the task is created. An existing task keeps
+        the reads it has.
 
         Args:
             task_name: The task name, unique within the project.
             goal: The goal. An existing task of the same name must have the
                 same goal.
             request_id: Optional id of at most 64 characters for a safe retry.
+            read_document_keys: Keys of the documents the caller read before the
+                task existed. They are stored with the new task.
+            read_decision_ids: Ids of the decisions the caller read before the
+                task existed. They are stored with the new task.
+            read_task_names: Names of the tasks the caller read before the task
+                existed. The documents behind them are stored with the new task.
 
         Returns:
             The task when recorded. Otherwise ``task_exists`` when the name is
@@ -321,7 +338,14 @@ class ConversationHistory:
             arguments=arguments,
             request_id=request_id,
             result_type=CreateTaskResult,
-            effect=lambda tx: self._create_task_effect(tx, task_name, goal),
+            effect=lambda tx: self._create_task_effect(
+                tx,
+                task_name,
+                goal,
+                read_document_keys=read_document_keys,
+                read_decision_ids=read_decision_ids,
+                read_task_names=read_task_names,
+            ),
         )
 
     async def record_event(
@@ -456,23 +480,28 @@ class ConversationHistory:
         return bool(await self._store.run_in_transaction(work))
 
     async def record_source_reads(
-        self, task_name: str, supports: Sequence[SupportInput]
+        self,
+        task_name: str,
+        supports: Sequence[SupportInput],
+        *,
+        read_task_names: Sequence[str] = (),
     ) -> bool:
         """Persist the documents behind history content delivered to a task.
 
-        The task inherits the documents that the source events and decisions
-        rest on, so copied text stays within their scope. A source without a
-        document list makes this task's list unknown.
+        The task inherits the documents that the source events, decisions and
+        tasks rest on, so copied text stays within their scope. A source without
+        a document list makes this task's list unknown.
 
         Args:
             task_name: The task that received the content.
             supports: The events or decisions whose content was delivered.
+            read_task_names: Names of the tasks whose content was delivered.
 
         Returns:
             True when the documents were recorded, False for a missing or
             hidden task.
         """
-        if not supports:
+        if not supports and not read_task_names:
             return False
         task = await _find_task(
             self._store, self._project_id, task_name, scope=self._scope
@@ -487,6 +516,7 @@ class ConversationHistory:
                 project_id=self._project_id,
                 task_name=task_name,
                 supports=supports,
+                task_names=read_task_names,
                 read_keys=set(),
             )
             return True
@@ -969,7 +999,14 @@ class ConversationHistory:
         return result
 
     async def _create_task_effect(
-        self, tx: GraphStoreTransaction, task_name: str, goal: str
+        self,
+        tx: GraphStoreTransaction,
+        task_name: str,
+        goal: str,
+        *,
+        read_document_keys: Sequence[str],
+        read_decision_ids: Sequence[str],
+        read_task_names: Sequence[str],
     ) -> CreateTaskResult:
         """Create the task, or return an existing visible one with the same goal."""
         existing = await _find_task_row(
@@ -991,7 +1028,20 @@ class ConversationHistory:
                 "state": TaskState.OPEN.value,
                 "author": self._agent_id,
                 "created_at": created_at.isoformat(),
+                "read_document_keys": sorted(set(read_document_keys)),
+                "read_decision_ids": sorted(set(read_decision_ids)),
             },
+        )
+        await _add_source_provenance(
+            tx,
+            project_id=self._project_id,
+            task_name=task_name,
+            supports=[
+                DecisionSupportInput(decision_id=decision_id)
+                for decision_id in read_decision_ids
+            ],
+            task_names=read_task_names,
+            read_keys=set(),
         )
         task = Task(
             id=task_id,

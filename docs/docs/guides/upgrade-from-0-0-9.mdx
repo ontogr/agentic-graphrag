@@ -93,7 +93,7 @@ These `agrag` names changed with no alias. The [API reference](../api/index.md) 
 
 ## Update MCP clients
 
-Update MCP client calls, tool allowlists and workflow prompts to use the `agrag_` prefix. For example, call `agrag_fetch_evidence` to read the text of an evidence id and `agrag_guide` to open a workflow guide.
+Update MCP client calls, tool allowlists and workflow prompts to use the `agrag_` prefix. For example, call `agrag_open` to read the text of an id and `agrag_guide` to open a workflow guide.
 
 ### Use the renamed tools and arguments
 
@@ -101,9 +101,23 @@ Update MCP client calls, tool allowlists and workflow prompts to use the `agrag_
 - The `agrag_get_schema` argument `format` is now `schema_format`, and its `agrag` value is now `canonical`.
 - The `explanation` argument of the decision tools is now `reason`.
 - `agrag_list_decisions_for_review` takes `offset` and returns `next_offset`.
-- `agrag_check_citations` takes the original `question` and the full `draft`. It returns a rendered answer with numbered sources when the citations are valid.
 
 The [tools reference](../reference/tools.mdx) lists every tool and argument.
+
+### Replace the removed tools
+
+These 0.0.9 tools are gone. Call the replacement in the second column.
+
+| 0.0.9 tool | Now |
+| --- | --- |
+| `search_evidence`, `entity_search` | `agrag_search`, with `target` set to the kind of record you want. |
+| `fetch_evidence` | `agrag_open` with the ids of the records or original text. |
+| `navigate_document_tree` | `agrag_open` with `scope` set to `previous` or `next` for a passage, or `agrag_list_neighbors` for its links. |
+| `explore_relationships` | `agrag_list_neighbors` with `kind` set to `relationships`, or `agrag_find_path` for the chains between two entities. |
+| `check_citations` | No tool. The server checks the cited sources when a decision is recorded. |
+| `allow_match` | `agrag_lift_keep_apart`. |
+| `apply_schema_patch` | `agrag_apply_schema_additions` for additions, or `agrag_replace_schema` for changes that remove or tighten. |
+| `list_candidates`, `get_candidate_patch`, `review_candidates`, `convert_candidates`, `prune_candidates` | No tool in this version. Resolution candidates are not exposed through MCP. |
 
 ### Expect the default schema on the first add
 
@@ -132,3 +146,4 @@ A document lease now records the process ID and host of its holder. When that pr
 1. Start the MCP server with the store and extraction settings you chose.
 2. Add one of your documents with `agrag_add_document` or `agrag_add_file`, and run `agrag_get_job` until the job reports `done`.
 3. Call `agrag_list_documents`. The listing holds the document, in the store you chose. If you set `MCP_GRAPH_STORE=neo4j` but the document is in a new `.agrag/` folder, the server did not read the setting. See [Keep a Neo4j or FalkorDB graph](#keep-a-neo4j-or-falkordb-graph).
+4. Call `agrag_search` with `query` set to a distinctive word from the document and `target` set to `passages`. The reply includes the passage that holds the word, which confirms that the server reads the graph you wrote.

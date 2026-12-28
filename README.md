@@ -80,7 +80,7 @@ For Codex, run `uvx agentic-graphrag setup codex`. The command installs the serv
 Open your project in the client and ask:
 
 ```text
-Add README.md to the graph, then tell me how to install this project and cite your sources.
+Add README.md to the graph, then tell me how to install this project and quote the passages you used.
 ```
 
 To use the plugin instead, run `/plugin marketplace add ontogr/agentic-graphrag` in Claude Code and install `agentic-graphrag`. Codex reads the same marketplace from `.agents/plugins/marketplace.json`. Install the plugin only in a client that you did not set up with the command.
@@ -89,7 +89,7 @@ To use the plugin instead, run `/plugin marketplace add ontogr/agentic-graphrag`
 
 1. Your agent adds a file. The server stores it as a graph in your project's `.agrag` folder, which holds an embedded [Relate](https://github.com/relatedb/relate) database.
 2. Your agent reads each new chunk and returns its entities and relations. The server checks each result against your schema before it saves it.
-3. Your agent searches the graph, reads the passages behind the results, and cites them. `agrag_check_citations` checks the draft against fetched passages and returns the answer with numbered sources.
+3. Your agent searches the graph with `agrag_search`, follows links with `agrag_list_neighbors`, and reads the exact wording of a passage with `agrag_open` before it cites the passage.
 
 ### Use it from Python
 
@@ -277,7 +277,7 @@ Resolution decides which extracted entities name the same real-world thing.
 - **Citation check:** Flags every cited id that was never fetched, is out of scope, or is malformed.
 - **Incomplete results:** A cut-off result or a failed part of a search is reported as such. An empty list means that the search ran and found nothing. A scope entry that matches no document is listed in `unmatched_scope`, so an empty list can also mean a wrong key.
 
-The built-in agent uses the [evidence tools](https://ontogr.github.io/agentic-graphrag/stable/reference/tools) for search, fetch, navigation, and the citation check. The MCP server offers fetch, theme search, and the citation check.
+The built-in agent uses the [evidence tools](https://ontogr.github.io/agentic-graphrag/stable/reference/tools) for search, fetch, navigation, and the citation check. The MCP server offers five read tools, `agrag_get_started`, `agrag_search`, `agrag_open`, `agrag_list_neighbors`, and `agrag_find_path`, plus theme search.
 
 ### History and decision traces
 
@@ -336,9 +336,8 @@ The same records are available from Python without the built-in agent. The [deci
 
 | Tools | What they do |
 | --- | --- |
-| `agrag_fetch_evidence` | Return the stored text of evidence ids. |
+| `agrag_get_started`, `agrag_search`, `agrag_open`, `agrag_list_neighbors`, `agrag_find_path` | Read the retrieval guide and schema, search the graph, open records by id, follow links, and find paths between entities. |
 | `agrag_search_themes` | Match broad questions to community themes and the passages that mention their entities. |
-| `agrag_check_citations` | Checks citations in a draft and renders the answer with numbered sources. |
 | `agrag_add_file`, `agrag_add_document`, `agrag_update_document`, `agrag_get_job` | Add or change documents. Each write runs as a job that `agrag_get_job` follows. |
 | `agrag_list_pending_work`, `agrag_submit_work_results` | Hand extraction and other model work to your agent, then check and save its results. |
 | `agrag_create_task`, `agrag_record_event`, `agrag_record_decision`, `agrag_search_decisions` | Record conversation history and decisions, and search earlier decisions. |
@@ -371,7 +370,7 @@ Set `RELATE_GRAPH_DIR` when the client starts the server outside your project fo
 
 ### Access
 
-The server reads all documents and allows writes by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to exact document keys or folder prefixes ending in `/`, and set `MCP_READ_ONLY=true` to refuse writes. Destructive tools ask for confirmation.
+The server reads all documents and allows writes by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to exact document keys or folder prefixes ending in `/`, and set `MCP_READ_ONLY=true` to refuse writes. Set `MCP_PROFILE=retrieval` to offer only the five read tools. Destructive tools ask for confirmation.
 
 A Python script cannot open a project's `.agrag` folder while the MCP owner process holds it, because Relate allows one writer per graph.
 

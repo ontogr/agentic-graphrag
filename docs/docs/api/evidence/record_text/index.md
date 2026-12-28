@@ -20,6 +20,7 @@ out is named at its end. Extracted records and original text have different labe
 - [**place**](place.md) – Return the document and headings of a passage, and where its text stands.
 - [**record_rows**](record_rows.md) – Return one row for each record, and give each of them a handle.
 - [**relation_text**](relation_text.md) – Return everything stored about a relation, with every quote.
+- [**row_documents**](row_documents.md) – Return the documents that the row of a record shows.
 
 **Attributes:**
 

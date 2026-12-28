@@ -148,8 +148,6 @@ Render `result["answer"]` with your application's Markdown renderer to show clic
 
 For a document copied from a remote source, set `Document.uri` to its actual user-openable HTTP(S) URL and `Document.title` to a readable name before passing it to `graph.add(documents=[...])`. Supply the document text yourself. `graph.add(sources=...)` reads local paths, directories, and globs. Returned source URIs contain valid HTTP(S) URLs, and local documents are cited by title. An application that serves local documents can provide its own authorized document-viewer links.
 
-See [Citations in MCP clients](../concepts/agent-loop.mdx#citations-in-mcp-clients) for using readable source references in client answers.
-
 ### Set the document scope
 
 Pass the exact document keys the agent may read as a set of strings. The scope is fixed when the agent is built and applies to search, fetch, and citation checks.

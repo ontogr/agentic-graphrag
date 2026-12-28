@@ -35,12 +35,12 @@ from agrag.common.data_models.record_view import (
     RecordReply,
 )
 from agrag.common.data_models.scope import DocumentScope, parse_document_scope
-from agrag.embedding.base import Embedder
+from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.evidence.cursors import SearchCursorError, digest
 from agrag.evidence.delivery import Block, deliver, sent_size
 from agrag.evidence.discovery import discover
 from agrag.evidence.entities import visible_groups
-from agrag.evidence.record_text import Record, record_rows
+from agrag.evidence.record_text import Record, record_rows, row_documents
 from agrag.evidence.records import refusal
 from agrag.evidence.rerank import Reranker
 from agrag.evidence.search import search_evidence
@@ -105,6 +105,7 @@ class _Found:
         whole: Whether every part of the route ran.
         searched: Whether the route ran at all.
         following: For passages, the cursor of the next page.
+        unavailable: Why the embedder could not answer, when it said so.
     """
 
     records: Sequence[Record]
@@ -112,6 +113,7 @@ class _Found:
     whole: bool = True
     searched: bool = True
     following: str | None = None
+    unavailable: str | None = None
 
 
 async def search_records(
@@ -275,11 +277,15 @@ async def _graph_groups(
 
 def _joined(route: RouteResult[Any]) -> _Found:
     """Return the hits of all lists of a route, rank by rank, each record once."""
+    unavailable = next(
+        (item.unavailable for item in route.lists if item.unavailable is not None),
+        None,
+    )
     if route.status is DiscoveryStatus.EMPTY_SCOPE:
         note = _STOPPED[EvidenceSearchStatus.EMPTY_SCOPE]
         return _Found([], note, searched=False)
     if route.status in (DiscoveryStatus.FAILED, DiscoveryStatus.UNAVAILABLE):
-        return _Found([], _FAILED, whole=False, searched=False)
+        return _Found([], _FAILED, whole=False, searched=False, unavailable=unavailable)
     records: dict[str, Record] = {}
     for rank in zip_longest(*(item.hits for item in route.lists)):
         for hit in rank:
@@ -293,7 +299,9 @@ def _joined(route: RouteResult[Any]) -> _Found:
             f"A comparison by {' and by '.join(methods)} failed, so good matches "
             "can be missing or low."
         )
-    return _Found(list(records.values()), note, whole=not failed)
+    return _Found(
+        list(records.values()), note, whole=not failed, unavailable=unavailable
+    )
 
 
 def _record_id(record: Record) -> str:
@@ -333,6 +341,12 @@ async def _passages(
         )
     except SearchCursorError:
         raise
+    except EmbeddingUnavailableError as error:
+        return {
+            DiscoveryRoute.PASSAGES: _Found(
+                [], _FAILED, whole=False, searched=False, unavailable=str(error)
+            )
+        }
     except Exception:
         _LOGGER.exception("The passage search raised")
         result = EvidenceSearchResult(status=EvidenceSearchStatus.FAILED)
@@ -408,7 +422,15 @@ def _group(
         name += f" in {view.handle(HandleKind.DOCUMENT, request.document)} only"
     note = f" {found.note}" if found.note else ""
     lines = record_rows(view, page, query=request.query)
-    blocks = [Block(line.split()[0], ItemStatus.OK, line) for line in lines]
+    blocks = [
+        Block(
+            line.split()[0],
+            ItemStatus.OK,
+            line,
+            documents=row_documents(view, record),
+        )
+        for line, record in zip(lines, page, strict=True)
+    ]
     total = len(found.records)
 
     def head(last: int) -> str:
@@ -447,6 +469,7 @@ def _group(
     return RecordGroup(
         route=request.route,
         searched=found.searched,
+        unavailable=found.unavailable,
         **reply.model_dump(exclude={"next_cursor"}),
         next_cursor=following,
     )

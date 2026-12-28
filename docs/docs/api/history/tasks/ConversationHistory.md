@@ -41,10 +41,13 @@ returns `request_id_reused`.
 ## `create_task` \{#agrag-history-tasks-ConversationHistory-create_task}
 
 ```python
-create_task(task_name:str, goal:str, *, request_id:str | None = None) -> CreateTaskResult
+create_task(task_name:str, goal:str, *, request_id:str | None = None, read_document_keys:Sequence[str] = (), read_decision_ids:Sequence[str] = (), read_task_names:Sequence[str] = ()) -> CreateTaskResult
 ```
 
 Create a task, or return the existing task of that name.
+
+The reads are kept only when the task is created. An existing task keeps
+the reads it has.
 
 **Parameters:**
 
@@ -52,6 +55,12 @@ Create a task, or return the existing task of that name.
 - **goal** (<code>str</code>) – The goal. An existing task of the same name must have the
   same goal.
 - **request_id** (<code>str | None</code>) – Optional id of at most 64 characters for a safe retry.
+- **read_document_keys** (<code>Sequence\[str\]</code>) – Keys of the documents the caller read before the
+  task existed. They are stored with the new task.
+- **read_decision_ids** (<code>Sequence\[str\]</code>) – Ids of the decisions the caller read before the
+  task existed. They are stored with the new task.
+- **read_task_names** (<code>Sequence\[str\]</code>) – Names of the tasks the caller read before the task
+  existed. The documents behind them are stored with the new task.
 
 **Returns:**
 
@@ -187,19 +196,20 @@ event records the hash of the full text. No model is called.
 ## `record_source_reads` \{#agrag-history-tasks-ConversationHistory-record_source_reads}
 
 ```python
-record_source_reads(task_name:str, supports:Sequence[SupportInput]) -> bool
+record_source_reads(task_name:str, supports:Sequence[SupportInput], *, read_task_names:Sequence[str] = ()) -> bool
 ```
 
 Persist the documents behind history content delivered to a task.
 
-The task inherits the documents that the source events and decisions
-rest on, so copied text stays within their scope. A source without a
-document list makes this task's list unknown.
+The task inherits the documents that the source events, decisions and
+tasks rest on, so copied text stays within their scope. A source without
+a document list makes this task's list unknown.
 
 **Parameters:**
 
 - **task_name** (<code>str</code>) – The task that received the content.
 - **supports** (<code>Sequence\[[SupportInput](../../common/data_models/decision/SupportInput.md)\]</code>) – The events or decisions whose content was delivered.
+- **read_task_names** (<code>Sequence\[str\]</code>) – Names of the tasks whose content was delivered.
 
 **Returns:**
 

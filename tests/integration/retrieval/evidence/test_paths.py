@@ -13,7 +13,10 @@ from agrag.common.data_models.evidence import EvidenceCoverage
 from agrag.common.data_models.record_view import HandleKind
 from agrag.evidence import EvidenceView, find_paths, open_view
 from tests.integration._backend import isolated_test_store
-from tests.integration.retrieval.evidence._corpus import make_document
+from tests.integration.retrieval.evidence._corpus import (
+    make_document,
+    named_documents,
+)
 from tests.integration.retrieval.evidence._join import join_equal_names
 from tests.integration.retrieval.evidence._scripted import (
     LATER,
@@ -120,3 +123,6 @@ class TestPaths:
         assert page.text == whole.text
         assert len(pages) > 1
         assert [item for part in pages for item in part.items] == whole.items
+        for part in [whole, *pages]:
+            listed = {key for item in part.items for key in item.documents}
+            assert named_documents(view, part.text) <= listed

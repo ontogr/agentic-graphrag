@@ -55,7 +55,7 @@ from agrag.cypher.discovery import (
     asserted_relations_query,
     scoped_entities_query,
 )
-from agrag.embedding.base import Embedder
+from agrag.embedding.base import Embedder, EmbeddingUnavailableError
 from agrag.evidence._shared import (
     ResolvedScope,
     chunk_from_row,
@@ -1057,6 +1057,15 @@ async def _ranked(
             scores = _bm25_scores(call.query, searched)
         else:
             scores = await _cosine_scores(call.embedder, call.query, searched)
+    except EmbeddingUnavailableError as error:
+        return RankedList(
+            view=view,
+            method=method,
+            status=DiscoveryStatus.FAILED,
+            searched=listed,
+            detail=type(error).__name__,
+            unavailable=str(error),
+        )
     except Exception as error:
         _LOGGER.exception("Discovery list %s, %s failed", view, method)
         return RankedList(

@@ -38,7 +38,7 @@ Pick the relation that matches what you need.
 | `table_context` | The table passage, with the row passages before and after it when the table spans several chunks. Every table passage repeats the header rows. A table that fits in one chunk returns itself, and a passage that is not a table gives `no_match`. | A hit is part of a table and you need the rows around it. |
 
 :::note[Navigation results are not citable until you fetch them]
-Navigation returns text, and returned text does not count as fetched. The built-in agent and MCP server accept citations for complete fetches through `fetch_evidence` and `agrag_fetch_evidence`, respectively. Call [fetch evidence](./fetch-evidence.mdx) on the ids you plan to cite.
+Navigation returns text, and returned text does not count as fetched. The built-in agent accepts citations for complete fetches through `fetch_evidence`. Call [fetch evidence](./fetch-evidence.mdx) on the ids you plan to cite.
 :::
 
 <Diagram folder="docs" name="document-navigation" alt="A document tree has sections that hold passages. From one starting passage, parent returns the sections that hold it, siblings returns the other sections under the same parent section, children returns the other passages under the same parent, previous and next return the adjacent passage in reading order, and table_context returns the table rows around a table passage." />

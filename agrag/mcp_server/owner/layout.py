@@ -16,7 +16,7 @@ from typing import IO
 from pydantic import BaseModel
 
 
-OWNER_PROTOCOL_VERSION = 4
+OWNER_PROTOCOL_VERSION = 5
 _WINDOWS_LOCK_RETRY_SECONDS = 0.05
 
 

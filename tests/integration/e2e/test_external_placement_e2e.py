@@ -39,6 +39,7 @@ from agrag.loaders.common import text_sections
 from agrag.vectordb.qdrant import QdrantSettings, QdrantVectorStore
 from tests.integration._backend import build_test_store
 from tests.integration._vector_backend import build_vector_store, selected_vector_stores
+from tests.integration.agents.mcp_server._graph_client import text_of
 from tests.integration.e2e._artifact import write_artifact
 
 
@@ -46,6 +47,14 @@ _BACKENDS = [name for name in selected_vector_stores() if name != "fake"]
 _MODEL_PREPARATION_TIMEOUT_SECONDS = 120.0
 _MODEL_PREPARATION_POLL_SECONDS = 0.25
 _PREPARING_MESSAGE = "still preparing"
+
+
+def _owner_logs(runtime: Path) -> str:
+    """Return the path and text of every owner log under a runtime folder."""
+    return "\n".join(
+        f"{path}:\n{path.read_text(encoding='utf-8')}"
+        for path in sorted(runtime.rglob("owner.log"))
+    )
 
 
 class _TopicEmbedder(Embedder):
@@ -206,7 +215,7 @@ class TestExternalPlacementE2E:
 
     @pytest.mark.parametrize("backend", _BACKENDS)
     async def test_mcp_subprocess_searches_external_placement(
-        self, backend: str
+        self, backend: str, tmp_path: Path
     ) -> None:
         """The configured CLI opens, searches and closes a real external index."""
         store = build_test_store()
@@ -234,6 +243,9 @@ class TestExternalPlacementE2E:
             )
             args = ["-m", "agrag.mcp_server"]
             repo_root = Path(__file__).resolve().parents[3]
+            runtime = tmp_path / "runtime"
+            runtime.mkdir()
+            runtime.chmod(0o700)
             if os.environ.get("COVERAGE_FILE"):
                 args = [
                     "-m",
@@ -249,6 +261,7 @@ class TestExternalPlacementE2E:
                 env={
                     **os.environ,
                     "PYTHONPATH": str(repo_root),
+                    "XDG_RUNTIME_DIR": str(runtime),
                     "MCP_GRAPH_STORE": "neo4j",
                     "MCP_VECTOR_STORE": backend,
                     "MCP_SCOPE_DOCUMENT_KEYS": key,
@@ -263,17 +276,20 @@ class TestExternalPlacementE2E:
                 deadline = time.monotonic() + _MODEL_PREPARATION_TIMEOUT_SECONDS
                 while True:
                     result = await client.call_tool(
-                        "agrag_search_themes",
-                        {"query": "spacecraft trajectories"},
+                        "agrag_search",
+                        {"query": "spacecraft trajectories", "target": "passages"},
                     )
-                    if not result.is_error:
+                    reply = text_of(result)
+                    if _PREPARING_MESSAGE not in reply:
+                        assert result.is_error is False, (
+                            f"{reply}\n{_owner_logs(runtime)}"
+                        )
                         break
-                    if _PREPARING_MESSAGE not in str(result.content):
-                        raise AssertionError(result.content)
                     if time.monotonic() >= deadline:
-                        raise AssertionError(result.content)
+                        raise AssertionError(f"{reply}\n{_owner_logs(runtime)}")
                     await anyio.sleep(_MODEL_PREPARATION_POLL_SECONDS)
-                assert "agrag_search_themes" in [tool.name for tool in listing.tools]
+                assert "agrag_search" in [tool.name for tool in listing.tools]
+                assert "Orbit mechanics" in reply
             evidence = await search_evidence(
                 store,
                 FastEmbedEmbedder(),

@@ -45,6 +45,7 @@ from agrag.evidence.record_text import (
     Record,
     counted,
     record_rows,
+    row_documents,
 )
 from agrag.evidence.records import FAILED_TEXT, NOT_OPEN_TEXT, passages_of, refusal
 from agrag.evidence.view import Continuation, EvidenceView, check_view
@@ -197,8 +198,16 @@ async def list_connections(
             continue
         kind, record_id = origin.rows[row]
         if kind is HandleKind.SPAN:
-            [text] = record_rows(view, [origin.sources[record_id]])
-            blocks.append(Block(text.split(",")[0], ItemStatus.OK, text))
+            source = origin.sources[record_id]
+            [text] = record_rows(view, [source])
+            blocks.append(
+                Block(
+                    text.split(",")[0],
+                    ItemStatus.OK,
+                    text,
+                    documents=row_documents(view, source),
+                )
+            )
         else:
             note = origin.notes.get((kind, record_id), "")
             blocks.append(
@@ -533,4 +542,9 @@ def row_block(
     handle = view.handle(kind, record_id)
     if record is None:
         return Block(handle, ItemStatus.FAILED, f"{handle}  {FAILED_TEXT}")
-    return Block(handle, ItemStatus.OK, f"{record_rows(view, [record])[0]}{note}")
+    return Block(
+        handle,
+        ItemStatus.OK,
+        f"{record_rows(view, [record])[0]}{note}",
+        documents=row_documents(view, record),
+    )

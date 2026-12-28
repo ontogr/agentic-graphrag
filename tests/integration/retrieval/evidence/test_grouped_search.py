@@ -10,7 +10,10 @@ from agrag.common.data_models.record_view import HandleKind, RecordGroup
 from agrag.evidence import EvidenceView, open_view, search_records
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
-from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
+from tests.integration.retrieval.evidence._corpus import (
+    BagOfWordsEmbedder,
+    named_documents,
+)
 from tests.integration.retrieval.evidence._join import join_equal_names
 from tests.integration.retrieval.evidence._scripted import (
     FULL_SCOPE,
@@ -57,6 +60,10 @@ class TestGroupedSearch:
                 cursor = more.next_cursor
             assert len(read) > 1
             assert read == every.items
+
+        for group in await _search(view, _QUESTION, rows=100, max_bytes=1200):
+            listed = {key for item in group.items for key in item.documents}
+            assert named_documents(view, group.text) <= listed
 
     async def test_one_document_is_searched_alone_under_the_same_ids(
         self, mill: tuple[GraphStore, Graph]

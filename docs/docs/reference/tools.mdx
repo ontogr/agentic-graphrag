@@ -10,20 +10,20 @@ The evidence tools search, read, and cite your documents. The task and decision 
 
 ## Tool names
 
-The MCP server prefixes each tool name with `agrag_`. The Python and built-in agent names omit the prefix. `ConversationHistory` provides the task methods, and `DecisionTraces` provides the decision methods. The MCP citation tool takes the original question and a draft. Python and the built-in agent check a list of evidence ids.
+The MCP server prefixes each tool name with `agrag_`. The Python and built-in agent names omit the prefix. `ConversationHistory` provides the task methods, and `DecisionTraces` provides the decision methods. Python and the built-in agent check citations against a list of evidence ids.
 
 ### Evidence tools
 
 | Operation | Python function and agent tool | MCP tool |
 |---|---|---|
-| Passage search | `search_evidence` | none |
-| Fetch exact text | `fetch_evidence` | `agrag_fetch_evidence` |
+| Passage search | `search_evidence` | `agrag_search` with `target` set to `passages` |
+| Fetch exact text | `fetch_evidence` | `agrag_open` |
 | Document tree navigation | `navigate_document_tree` | none |
-| Entity search | `entity_search` | none |
-| Relationship exploration | `explore_relationships` | none |
+| Entity search | `entity_search` | `agrag_search` with `target` set to `entities` |
+| Relationship exploration | `explore_relationships` | `agrag_list_neighbors` and `agrag_find_path` |
 | Theme search | `search_themes` | `agrag_search_themes` |
-| Citation check | `check_citations` | `agrag_check_citations` |
-| Numbered references | `render_citations` | `agrag_check_citations` returns the rendered answer and sources. |
+| Citation check | `check_citations` | none |
+| Numbered references | `render_citations` | none |
 | Source status | `source_status` | none |
 
 ### Task and decision tools
@@ -53,7 +53,7 @@ The MCP column shows the exact names for MCP clients. For rows that also list th
 
 The agent works on one task in one project, and the caller fixes both. Its task tools therefore take no `task_name`, except `fetch_event` and `list_events`, and its write tools take no `request_id`. On the MCP server, `agrag_set_step` takes `result_event_sequence`, the sequence number of an event that the client recorded. The agent passes `result`, the text of the result, to `set_step` and the run records the event.
 
-MCP evidence tools accept `attribute_to_task` to record which documents a read delivered to an existing task. The agent records reads against the task it was started with.
+The agent records reads against the task it was started with.
 
 ### Graph tool names and library methods
 
@@ -78,16 +78,96 @@ Four MCP graph tools have a different name from the Python method they call. The
 | Graph write tools | Unavailable. | Refused when `MCP_READ_ONLY` is `true`. Schema and whole-graph writes need scope `*`. Each runs as a job. |
 | Graph destructive tools | Unavailable. | Require confirmation. Some run as jobs. The tools table marks them. |
 
-The MCP server registers every tool. A tool call cannot widen the document scope or change the project. [Run the MCP server](../guides/run-the-mcp-server.mdx#confirm-destructive-actions) explains confirmation and job status.
+The profile sets which MCP tools the server registers. A tool call cannot widen the document scope or change the project. [Run the MCP server](../guides/run-the-mcp-server.mdx#confirm-destructive-actions) explains confirmation and job status.
+
+## MCP retrieval tools
+
+The five retrieval tools answer questions from the graph. The `retrieval` profile registers only these tools, and the `full` profile registers them with the rest. Each tool reads only the documents in `MCP_SCOPE_DOCUMENT_KEYS`. [Run the MCP server](../guides/run-the-mcp-server.mdx#choose-a-tool-profile) explains the profiles.
+
+### Reply statuses
+
+Every reply starts with a line that gives the graph revision and the number of documents open to you. The status line that follows is one of these.
+
+| Status line | Meaning | Next call |
+|---|---|---|
+| `Status: Complete.` | The reply holds every item of the call. | None. |
+| `Status: Every search ran.` | Each group of a search ran. Each group has its own cursor when more follows. | Read each group. |
+| `Status: Incomplete, because ...` | A part of the call failed. The reply names the missing group or item. | Retry the missing part, or narrow the call. |
+| `Status: NOT FINISHED.` | `agrag_get_started` returned part of the guide and schema. | Call `agrag_get_started` with the cursor alone until the status says `Complete.`. |
+| `More follows: ... with {"cursor": "..."}` | The reply stops before the end of the result. | Call the same tool with the cursor alone. |
+| `This changed since your last call, so earlier ids are refused.` | The graph changed after the session's previous call. | Use the ids from this reply. |
+
+A call fails with a tool error in these cases.
+
+| Error | Cause | Fix |
+|---|---|---|
+| `Give the cursor alone.` | A call gives a cursor together with other arguments. | Send the cursor by itself. |
+| `Give query, or the cursor of an earlier reply.` | A call gives no query, ids, or endpoints, and no cursor. | Give the argument, or the cursor. |
+| `This cursor belongs to another tool.` | A cursor was sent to a different tool. | Use the cursor with the tool that returned it. |
+| `This cursor cannot be continued.` | The cursor is not from this session, or the documents open to you changed. | Repeat the first call without a cursor. |
+| `The graph has no schema yet` | The graph has no stored schema, so it holds no records. | Add a document. The first add publishes the default schema. |
+
+### agrag_get_started
+
+Returns the retrieval guide, then the entity types, the relationship types, and the schema of the active graph. A long guide spans several replies, so pass the cursor to read the next part.
+
+| Parameter | Type | Default | Range and notes |
+|---|---|---|---|
+| `cursor` | string | none | The cursor of an earlier reply. Give it alone. |
+
+### agrag_search
+
+Searches the chosen kinds of record. Each group has its own status and cursor.
+
+| Parameter | Type | Default | Range and notes |
+|---|---|---|---|
+| `query` | string | none | Words, a name, or an id. At most 1000 characters. Required unless `cursor` is given. |
+| `target` | `graph`, `entities`, `relationships`, `claims`, or `passages` | `graph` | `graph` searches entities, relationships, and claims in separate groups of up to 10 rows each. Any other value searches that kind alone, with up to 40 rows. |
+| `within` | string | none | A D id. Searches only that document. |
+| `cursor` | string | none | The cursor of an earlier reply. Give it alone. |
+
+### agrag_open
+
+Opens records and original text by id. Entities, relationships, and claims return full records. A document lists its passages. A source returns the cited words, and a passage returns its text. The reply states which items it could not read, so check that each id you need is in it.
+
+| Parameter | Type | Default | Range and notes |
+|---|---|---|---|
+| `ids` | list of strings | none | Ids from any reply, or `ev1:` ids. Required unless `cursor` is given. |
+| `scope` | `exact`, `window`, `passage`, `previous`, or `next` | none | For S and P ids only. `window` adds one sentence on each side of an S. `passage` gives the whole passage. `previous` and `next` give the passage beside it. Without a value, or with `exact`, an S gives its cited words. |
+| `cursor` | string | none | The cursor of an earlier reply. Give it alone. |
+
+### agrag_list_neighbors
+
+Lists the stored links of known records, one step away. A reply lists up to 100 links, and each relationship keeps its stored arrow, such as `A ──TYPE──→ B`.
+
+| Parameter | Type | Default | Range and notes |
+|---|---|---|---|
+| `ids` | list of strings | none | Ids from any reply. Required unless `cursor` is given. |
+| `kind` | `entities`, `relationships`, `claims`, `passages`, or `sources` | none | Lists only linked records of this kind. |
+| `relation` | string | none | A relationship type from the schema, written as `TYPE`. Lists only relationships of this type. |
+| `cursor` | string | none | The cursor of an earlier reply. Give it alone. |
+
+### agrag_find_path
+
+Finds the shortest chains of stored relationships between two entities. Each arrow keeps its stored direction. A chain alone does not establish cause. A missing chain leaves the claims about the two entities and their original sources to check.
+
+| Parameter | Type | Default | Range and notes |
+|---|---|---|---|
+| `start` | string | none | The E id of one entity. Give `start` and `end` together, or the cursor. |
+| `end` | string | none | The E id of the other entity. |
+| `cursor` | string | none | The cursor of an earlier reply. Give it alone. |
 
 ## MCP server tools
 
-The **On the agent** column shows which MCP tools the built-in agent also offers. The server registers every tool for every client, and `tools/list` does not change between connections.
+The **On the agent** column shows which MCP tools the built-in agent also offers. The `full` profile registers every tool in this table, and the `retrieval` profile registers only the retrieval tools. `tools/list` does not change between connections of the same profile.
 
 | Tool | Group | On the agent | Notes |
 | --- | --- | --- | --- |
-| `agrag_fetch_evidence` | Evidence | Yes | Returns the whole text of each id. On MCP, trailing outcomes are dropped to fit `MCP_MAX_RESPONSE_CHARS`. |
-| `agrag_check_citations` | Evidence | Yes | Checks citations in the whole draft and returns the rendered answer, sources and summary. |
+| `agrag_get_started` | Retrieval | No, MCP only | Returns the retrieval guide and the active schema. Takes `cursor`. |
+| `agrag_search` | Retrieval | No, MCP only | Searches entities, relationships, claims, or passages. Takes `query`, `target`, `within`, and `cursor`. |
+| `agrag_open` | Retrieval | No, MCP only | Opens records by id, with an optional `scope`. Takes `ids`, `scope`, and `cursor`. |
+| `agrag_list_neighbors` | Retrieval | No, MCP only | Lists the records one step from known records. Takes `ids`, `kind`, `relation`, and `cursor`. |
+| `agrag_find_path` | Retrieval | No, MCP only | Finds the shortest chains of relationships between two entities. Takes `start`, `end`, and `cursor`. |
 | `agrag_search_themes` | Evidence | Yes | |
 | `agrag_get_schema` | Schema read | No | Returns the stored schema in canonical JSON, JSON Schema, JSON-LD, or SHACL format. |
 | `agrag_preview_schema_source` | Schema read | No | Checks an inline or built-in schema. |
@@ -170,7 +250,7 @@ Returns the exact stored text for evidence ids. Only a complete fetch makes an i
 
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
-| `evidence_ids` | list of strings | required | At most 20 ids per call on the agent. On MCP, at most `MCP_MAX_FETCH_IDS`, default 20. |
+| `evidence_ids` | list of strings | required | At most 20 ids per call on the agent. |
 
 Returns one outcome for each id, in order. An outcome has `status`, `text`, `title`, `uri`, `location`, `content_hash`, `version_id`, `version_status`, `partial`, and `citation_markdown`.
 
@@ -232,14 +312,13 @@ Python takes these as keyword arguments of `search_themes`, and raises `ValueErr
 
 ### Citation check
 
-`agrag_check_citations` checks the evidence ids in a draft against the passages fetched in the session. The built-in agent and Python check a list of evidence ids. [Check citations](../tools/check-citations.mdx) describes both calls.
+The Python function `check_citations` and the built-in agent check a list of evidence ids against the ids that were fetched. Both return a `CitationResult` with one verdict for each cited id, in the order given. [Check citations](../tools/check-citations.mdx) describes both calls.
 
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
-| `question` | string | required | The user's original question. |
-| `draft` | string | required | The full draft with bracketed evidence ids. The server accepts at most `MCP_MAX_FETCH_IDS` citations. |
-
-The MCP reply contains the rendered answer, summary, verdicts and repair steps. Python takes the cited ids, fetched ids and scope. The built-in agent takes the cited ids.
+| `evidence_ids` | list of strings | required | The cited ids. |
+| `fetched_ids` | list of strings | required | Python only. The ids whose fetch returned `ok` in the same run. |
+| `scope` | `frozenset` of strings | required | Python only. The document keys the caller may read. |
 
 ### Source status
 
@@ -396,11 +475,11 @@ The parameters below apply to the MCP server unless a note says otherwise. The a
 
 | Limit | Built-in agent | MCP server |
 |---|---|---|
-| Size of one result | none | `MCP_MAX_RESPONSE_CHARS`, default 1000000 |
+| Size of one result | none | `MCP_MAX_REPLY_BYTES`, default 20000, for the read tools. `MCP_MAX_RESPONSE_CHARS`, default 1000000, for the other tools. |
 | Time for each store read | none | `MCP_REQUEST_DEADLINE_SECONDS`, default 30 |
 | Stored text of one event | 32000 characters. A completed step result must fit. | 32000 characters. The event records the hash of the full text and a `truncated` flag. |
 | Request ID | Not used. | 1 to 64 characters. |
 | Tool calls in one run | `max_tool_calls`, default 20 | none |
 | Steps in one run | `recursion_limit`, default 50 | none |
 
-Fetch and check-citations results count their JSON twice, once for each copy the SDK sends, and set `truncated` when they drop trailing items to fit `MCP_MAX_RESPONSE_CHARS`. If not even the first outcome fits, fetch returns a tool error that names the passage. Raise `MCP_MAX_RESPONSE_CHARS`, or ingest the document with smaller chunks. For fetch, the other ids in the call can still be fetched. The other MCP tools count the UTF-8 bytes of one JSON copy, although the result arrives both as structured content and as text, so it can take about twice the limit. Their results are not cut, so a result over the limit returns an error. [Agent loop](../concepts/agent-loop.mdx#limits) describes the agent settings, and the [configuration reference](./configuration.mdx#mcp-server) lists the MCP variables.
+The read tools keep each reply within `MCP_MAX_REPLY_BYTES` and end a longer result with a cursor. The other MCP tools count the UTF-8 bytes of one JSON copy, although the result arrives both as structured content and as text, so it can take about twice the limit. Their results are not cut, so a result over the limit returns an error. [Agent loop](../concepts/agent-loop.mdx#limits) describes the agent settings, and the [configuration reference](./configuration.mdx#mcp-server) lists the MCP variables.

@@ -272,7 +272,8 @@ def create_task_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$id``, ``$name``,
-        ``$goal``, ``$state``, ``$author`` and ``$created_at``. A duplicate
+        ``$goal``, ``$state``, ``$author``, ``$created_at``,
+        ``$read_document_keys`` and ``$read_decision_ids``. A duplicate
         ``(project_id, name)`` fails the uniqueness constraint.
     """
     return (
@@ -283,8 +284,8 @@ def create_task_query() -> str:
         f"{{{HISTORY_RECORD_PROPERTY}: true, id: $id, "
         "project_id: $project_id, name: $name, "
         "goal: $goal, state: $state, event_sequence: 0, author: $author, "
-        "created_at: $created_at, read_document_keys: [], "
-        "read_decision_ids: []}) "
+        "created_at: $created_at, read_document_keys: $read_document_keys, "
+        "read_decision_ids: $read_decision_ids}) "
         "RETURN t.id AS id"
     )
 
@@ -643,21 +644,18 @@ def union_task_read_decision_ids_query() -> str:
 def support_source_read_keys_query() -> str:
     """Build the read of read keys recorded on the tasks behind cited supports.
 
-    Cited events are named by task name and sequence, and cited decisions by
-    id. Repeating the call with the ids returned by ``cited_decision_ids_query``
-    closes over transitive citations; a caller keeps a visited set to stop
-    cycles.
+    Cited tasks are named by task name, and cited decisions by id. Repeating the
+    call with the ids returned by ``cited_decision_ids_query`` closes over
+    transitive citations; a caller keeps a visited set to stop cycles.
 
     Returns:
-        Parameterized Cypher expecting ``$project_id``, ``$event_refs`` and
+        Parameterized Cypher expecting ``$project_id``, ``$task_names`` and
         ``$decision_ids``. Each row holds ``keys``.
     """
-    event_leg = (
-        "UNWIND $event_refs AS ref "
+    task_leg = (
+        "UNWIND $task_names AS task_name "
         f"MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "project_id: $project_id, name: ref.task_name})"
-        f"-[:{_HAS_EVENT}]->(e:{_EVENT} {{{HISTORY_RECORD_PROPERTY}: true, "
-        "sequence: ref.sequence}) "
+        "project_id: $project_id, name: task_name}) "
         "RETURN DISTINCT owner.read_document_keys AS keys"
     )
     decision_leg = (
@@ -667,7 +665,7 @@ def support_source_read_keys_query() -> str:
         f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, id: decision_id}}) "
         "RETURN DISTINCT owner.read_document_keys AS keys"
     )
-    return f"{event_leg} UNION {decision_leg}"
+    return f"{task_leg} UNION {decision_leg}"
 
 
 def cited_decision_ids_query() -> str:

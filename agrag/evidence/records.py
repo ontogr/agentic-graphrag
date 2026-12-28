@@ -53,6 +53,7 @@ from agrag.evidence.record_text import (
     entity_text,
     place,
     relation_text,
+    row_documents,
 )
 from agrag.evidence.view import Continuation, EvidenceView, check_view, is_handle
 
@@ -138,7 +139,18 @@ async def open_records(
             status, text = refusal(view, handle)
         else:
             status, text = _full_text(view, addresses[handle], loaded[handle], wanted)
-        blocks.append(Block(handle, status, f"{handle}  {text}"))
+        documents, evidence_id = _delivered_extras(
+            view, addresses.get(handle), loaded.get(handle), status
+        )
+        blocks.append(
+            Block(
+                handle,
+                status,
+                f"{handle}  {text}",
+                documents=documents,
+                evidence_id=evidence_id,
+            )
+        )
     return deliver(
         view,
         start,
@@ -363,6 +375,30 @@ async def _fetch(view: EvidenceView, evidence_id: str) -> FetchOutcome | None:
     if outcome.status is FetchStatus.FAILED:
         raise RuntimeError(outcome.detail)
     return outcome if outcome.text is not None else None
+
+
+def _delivered_extras(
+    view: EvidenceView,
+    address: RecordAddress | None,
+    loaded: Any,
+    status: ItemStatus,
+) -> tuple[tuple[str, ...], str | None]:
+    """Return the documents and the printed evidence id of one delivered item.
+
+    Original text prints the evidence id of the passage or span that it shows. A
+    navigation item prints the id of the neighbouring passage instead.
+    """
+    if address is None or status not in (ItemStatus.OK, ItemStatus.PARTIAL):
+        return (), None
+    if address.kind in (HandleKind.ENTITY, HandleKind.CLAIM):
+        return row_documents(view, loaded[0]), None
+    if address.kind is HandleKind.RELATIONSHIP:
+        return row_documents(view, loaded), None
+    if address.kind not in _SOURCES or isinstance(loaded, ItemStatus):
+        return (), None
+    if isinstance(loaded, NavigationItem):
+        return (), loaded.evidence_id
+    return (), address.id
 
 
 def _full_text(

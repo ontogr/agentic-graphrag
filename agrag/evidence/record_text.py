@@ -68,6 +68,36 @@ def record_rows(
     return [_row(view, record, query) for record in records]
 
 
+def row_documents(view: EvidenceView, record: Record) -> tuple[str, ...]:
+    """Return the documents that the row of a record shows.
+
+    A row names a document by a handle that can come after the cut of a piece. The
+    reply lists these keys on the item, so the document is remembered even when its
+    handle is not delivered. An entity with no visible support can still have a row,
+    when its only passages are superseded. Such a row names no document, so every
+    document of the view counts.
+
+    Args:
+        view: The view that holds the documents.
+        record: The record that the row shows.
+
+    Returns:
+        The document keys, in the order of the support or of the row. Empty for a
+        document, whose row starts with its own handle.
+    """
+    match record:
+        case DiscoveredEntity() if not record.support:
+            return tuple(view.documents)
+        case DiscoveredEntity() | DiscoveredRelation():
+            return tuple(dict.fromkeys(item.document_key for item in record.support))
+        case ClaimRecord():
+            return (record.document_key,)
+        case EvidenceSearchHit() | FetchOutcome() | SourceRef():
+            return (record.document_key,) if record.document_key else ()
+        case _:
+            return ()
+
+
 def _row(view: EvidenceView, record: Record, query: str) -> str:
     """Return the row of one record."""
     match record:

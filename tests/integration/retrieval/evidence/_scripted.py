@@ -212,8 +212,15 @@ class ScriptedExtractor(Extractor):
         }
 
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
-        """Return the entities, relations and claims whose words are in the chunk."""
-        facts = self._facts[chunk.document_node_id]
+        """Return the entities, relations and claims whose words are in the chunk.
+
+        A document that the mill does not script has no facts and yields nothing.
+        """
+        facts = self._facts.get(chunk.document_node_id)
+        if facts is None:
+            return ExtractionResult(
+                entities=[], relations=[], claims=[], extractor_name="scripted"
+            )
         names = [name for name in facts.entities if name in chunk.text]
         return ExtractionResult(
             entities=[

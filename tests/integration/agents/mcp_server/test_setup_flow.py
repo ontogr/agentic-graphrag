@@ -19,13 +19,7 @@ import pytest
 from mcp import Client, StdioServerParameters
 
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
-from agrag.common.data_models.evidence import (
-    CheckedAnswer,
-    CitationVerdict,
-    FetchResult,
-    FetchStatus,
-)
-from tests.integration.agents.mcp_server._graph_client import run_job
+from tests.integration.agents.mcp_server._graph_client import run_job, text_of
 from tests.integration.agents.mcp_server._setup_fakes import (
     run_setup,
     write_executable,
@@ -128,8 +122,7 @@ async def test_clean_machine_setup_serves_cited_evidence_over_stdio(
             "agrag_add_document",
             "agrag_list_pending_work",
             "agrag_submit_work_results",
-            "agrag_fetch_evidence",
-            "agrag_check_citations",
+            "agrag_open",
         } <= names
 
         schema = await run_job(
@@ -160,23 +153,8 @@ async def test_clean_machine_setup_serves_cited_evidence_over_stdio(
         assert submitted["result"]["errors"] == []
 
         evidence_id = span_evidence_id(_DOCUMENT_KEY, _TEXT, 0, len(_TEXT))
-        fetched = await session.call_tool(
-            "agrag_fetch_evidence", {"evidence_ids": [evidence_id]}
-        )
-        outcome = FetchResult.model_validate(fetched.structured_content).outcomes[0]
-        checked = await session.call_tool(
-            "agrag_check_citations",
-            {
-                "question": "What did the document say?",
-                "draft": f"Answer [{evidence_id}].",
-            },
-        )
-
-    assert outcome.status is FetchStatus.OK
-    assert outcome.text is not None
-    assert _SENTENCE in outcome.text
-    verdicts = CheckedAnswer.model_validate(checked.structured_content).checks
-    assert verdicts[0].verdict is CitationVerdict.VALID
+        opened = await session.call_tool("agrag_open", {"ids": [evidence_id]})
+        assert _SENTENCE in text_of(opened)
 
     write_artifact(
         f"setup_flow_{client}",
@@ -187,6 +165,5 @@ async def test_clean_machine_setup_serves_cited_evidence_over_stdio(
             "pending_items": len(results),
             "accepted": submitted["result"]["accepted"],
             "cited_sentence": _SENTENCE,
-            "citation_verdict": verdicts[0].verdict.value,
         },
     )
