@@ -4,7 +4,7 @@ A scripted extractor finds them, so no model runs. One document is left out of
 ``OPEN_SCOPE`` to show that nothing of it appears.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from agrag.chunking import Chunker
@@ -22,6 +22,7 @@ from agrag.common.data_models.graph_schema import (
     GraphSchema,
     RelationType,
 )
+from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
@@ -145,6 +146,15 @@ DOCUMENTS = {
 }
 
 
+# A person who is named by the short form of a name in NOTES.
+SHORT_NAME = {
+    "mill://short-name": Facts(
+        text="A. Brook trusts Ira Moss.",
+        entities={"A. Brook": "Person", "Ira Moss": "Person"},
+        relations=(("TRUSTS", "A. Brook", "Ira Moss", "A. Brook trusts Ira Moss."),),
+    )
+}
+
 # A boat that has the name of a person, and a claim
 # that cites the words of a relation.
 LATER = {
@@ -204,11 +214,13 @@ LATER = {
 class ScriptedExtractor(Extractor):
     """Extractor that returns the written facts of a document, chunk by chunk."""
 
-    def __init__(self) -> None:
-        """Keep the facts of each document by its node id."""
+    def __init__(self, extra: Mapping[str, Facts] | None = None) -> None:
+        """Keep the facts of each document by its node id, with ``extra`` ones."""
         self._facts = {
             Document.node_id_for(document_key=key): facts
-            for key, facts in (DOCUMENTS | LATER).items()
+            for key, facts in (
+                DOCUMENTS | LATER | SHORT_NAME | dict(extra or {})
+            ).items()
         }
 
     async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
@@ -267,20 +279,29 @@ class ScriptedExtractor(Extractor):
 
 
 async def open_mill(
-    store: GraphStore, *, vector_store: VectorStore | None = None
+    store: GraphStore,
+    *,
+    vector_store: VectorStore | None = None,
+    embedder: Embedder | None = None,
+    documents: Mapping[str, Facts] = DOCUMENTS,
 ) -> Graph:
-    """Write the documents to an empty store and return the graph that wrote them."""
+    """Open the graph on the store and add the documents, then return the graph.
+
+    The embedder defaults to the bag-of-words embedder. A store that already holds
+    the graph can be opened again with other documents.
+    """
     graph = await Graph.open(
         schema=SCHEMA,
         graph_store=store,
-        embedder=BagOfWordsEmbedder(),
-        extractor=ScriptedExtractor(),
+        embedder=embedder or BagOfWordsEmbedder(),
+        extractor=ScriptedExtractor(documents),
         extraction_settings=ExtractionSettings(mode="gliner"),
         chunker=Chunker(size=400),
         vector_store=vector_store,
     )
     await await_indexes(store)
-    await graph.add(
-        documents=[make_document(key, f.text) for key, f in DOCUMENTS.items()]
-    )
+    if documents:
+        await graph.add(
+            documents=[make_document(key, f.text) for key, f in documents.items()]
+        )
     return graph

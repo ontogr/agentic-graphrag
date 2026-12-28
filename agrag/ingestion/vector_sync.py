@@ -232,14 +232,13 @@ class VectorSync:
 
     async def repair(
         self,
-        kinds: Sequence[VectorKind] | None = None,
+        kinds: Sequence[VectorKind],
         *,
         prune: bool = False,
     ) -> VectorRepairResult:
         """Restore missing vectors and optionally delete store-only ids."""
         result = VectorRepairResult()
-        selected_kinds = tuple(VectorKind) if kinds is None else tuple(kinds)
-        for kind in selected_kinds:
+        for kind in kinds:
             counts = VectorRepairCounts()
             missing: list[UUID] = []
             orphaned: list[UUID] = []

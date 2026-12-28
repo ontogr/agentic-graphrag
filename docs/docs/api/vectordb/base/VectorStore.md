@@ -25,6 +25,7 @@ Client-backed stores bind to the loop that first initializes them.
 - [**delete**](#agrag-vectordb-base-VectorStore-delete) – Delete ids, ignoring ids and collections that do not exist.
 - [**delete_collection**](#agrag-vectordb-base-VectorStore-delete_collection) – Delete the collection, doing nothing when it does not exist.
 - [**ensure_collection**](#agrag-vectordb-base-VectorStore-ensure_collection) – Create a collection or reject dimension or distance mismatches.
+- [**fetch**](#agrag-vectordb-base-VectorStore-fetch) – Return stored records by id, omitting ids that are not stored.
 - [**hybrid_search**](#agrag-vectordb-base-VectorStore-hybrid_search) – Return dense and lexical hits fused by alpha, in descending rank.
 - [**initialize**](#agrag-vectordb-base-VectorStore-initialize) – Connect and authenticate, raising VectorStoreError on failure.
 - [**list_ids**](#agrag-vectordb-base-VectorStore-list_ids) – Return ids in ascending order, strictly after the exclusive cursor.
@@ -95,6 +96,14 @@ ensure_collection(kind:VectorKind, *, dimensions:int, distance:Distance) -> None
 Create a collection or reject dimension or distance mismatches.
 
 DOT distance is unsupported and raises ValueError.
+
+## `fetch` \{#agrag-vectordb-base-VectorStore-fetch}
+
+```python
+fetch(kind:VectorKind, ids:Sequence[UUID]) -> dict[UUID, VectorRecord]
+```
+
+Return stored records by id, omitting ids that are not stored.
 
 ## `hybrid_search` \{#agrag-vectordb-base-VectorStore-hybrid_search}
 

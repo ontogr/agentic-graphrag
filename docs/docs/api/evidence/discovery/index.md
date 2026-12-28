@@ -36,6 +36,7 @@ ends show the matched group of their entities.
 - [**read_endpoints**](read_endpoints.md) – Return the named ends that are in scope, by stored entity id.
 - [**read_members**](read_members.md) – Return the entities in scope by id, or only those with the given ids.
 - [**read_relations**](read_relations.md) – Return every relation that a current passage in scope states, by id.
+- [**relation_view_texts**](relation_view_texts.md) – Return the texts of a relation, by the list that compares them.
 - [**relations_by_id**](relations_by_id.md) – Return the visible relation of each id. Both ids of a mirrored one give it.
 - [**stored_properties**](stored_properties.md) – Return the schema properties of a group besides its description.
 - [**without_mirrors**](without_mirrors.md) – Return the relations with one record for each that is stored once each way.

@@ -18,6 +18,12 @@ from agrag.common.data_models.vector_record import (
 )
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.ingestion._relation_vectors import (
+    PartialRelationWriteError,
+    delete_unlisted_relation_texts,
+    mark_relation_texts_outdated,
+    refresh_relation_vectors,
+)
 from agrag.ingestion._resolution_maintenance import advance_matching
 from agrag.ingestion.match_questions import DEFAULT_LLM_CONCURRENCY
 from agrag.ingestion.resolved_entities import (
@@ -52,12 +58,17 @@ async def finish_job(
     after the commit this prunes the entities that lost their last evidence,
     then rebuilds the resolved entity of each group the pruned entities left
     behind, together with any seeds an earlier attempt recorded. It removes
-    the vectors of what it deleted and then asks the match questions
-    that the created and affected entities make possible (see
-    ``advance_matching``). Pruned entities are gone before the candidate
-    search, so they cannot take candidate slots from live ones. The live
-    calls and crash recovery both run it, with the lists the job recorded.
-    Running it again changes nothing.
+    the vectors of what it deleted, writes the vectors of the committed
+    records, and then asks the match questions that the created and
+    affected entities make possible (see ``advance_matching``). Pruned
+    entities are gone before the candidate search, so they cannot take
+    candidate slots from live ones. Then it stores the texts of the
+    relationships that need them (see ``refresh_relation_vectors``), and
+    deletes the external relation texts that the job captured and no
+    relationship lists now. When the refresh failed, those texts are marked
+    out of date first, so their vectors are removed although the embedder is
+    down. The live calls and crash recovery both run it, with the lists the
+    job recorded. Running it again changes nothing.
 
     Args:
         affected_entity_ids: Entities that may have lost their last
@@ -95,7 +106,8 @@ async def finish_job(
     if vector_sync is not None:
         deletes: dict[VectorKind, list[UUID]] = {}
         for target in vector_work.deletes:
-            deletes.setdefault(target.kind, []).append(target.id)
+            if target.kind is not VectorKind.RELATION:
+                deletes.setdefault(target.kind, []).append(target.id)
         if affected_entity_ids:
             deletes.setdefault(VectorKind.ENTITY, []).extend(affected_entity_ids)
         for kind, ids in deletes.items():
@@ -108,6 +120,11 @@ async def finish_job(
                         [VectorTarget(kind=kind, id=vector_id) for vector_id in ids],
                     )
                 )
+    if vector_sync is not None:
+        try:
+            failures.extend(await vector_sync.sync_committed(vector_work.targets))
+        except Exception as exc:  # noqa: BLE001
+            failures.append(_vector_failure(exc, vector_work.targets))
     failures.extend(
         await advance_matching(
             [*created_entity_ids, *affected_entity_ids],
@@ -120,11 +137,42 @@ async def finish_job(
             llm_enabled=llm_enabled,
         )
     )
-    if vector_sync is not None:
+    refresh_error = await refresh_relation_vectors(
+        graph_store,
+        embedder,
+        schema,
+        vector_store=vector_store,
+        entity_ids=[
+            *created_entity_ids,
+            *affected_entity_ids,
+            *component_seed_ids,
+            *pruned.seed_ids,
+        ],
+    )
+    if isinstance(refresh_error, PartialRelationWriteError):
+        failures.append(refresh_error.stage_failure())
+    relation_texts = [
+        target.id
+        for target in vector_work.deletes
+        if target.kind is VectorKind.RELATION
+    ]
+    if vector_store is not None and relation_texts:
         try:
-            failures.extend(await vector_sync.sync_committed(vector_work.targets))
+            if refresh_error is not None:
+                await mark_relation_texts_outdated(graph_store, relation_texts)
+            await delete_unlisted_relation_texts(
+                graph_store, vector_store, relation_texts
+            )
         except Exception as exc:  # noqa: BLE001
-            failures.append(_vector_failure(exc, vector_work.targets))
+            failures.append(
+                _vector_failure(
+                    exc,
+                    [
+                        VectorTarget(kind=VectorKind.RELATION, id=text_id)
+                        for text_id in relation_texts
+                    ],
+                )
+            )
     return failures
 
 

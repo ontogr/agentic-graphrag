@@ -411,6 +411,43 @@ class QdrantVectorStore(VectorStore):
             ]
         return []
 
+    async def fetch(
+        self, kind: VectorKind, ids: Sequence[UUID]
+    ) -> dict[UUID, VectorRecord]:
+        """Retrieve stored records in batches of 256, omitting missing IDs."""
+        if not ids:
+            return {}
+        client = await self._connected_client()
+        records: dict[UUID, VectorRecord] = {}
+        async with self._errors(
+            "fetch",
+            kind=kind,
+            missing_ok=True,
+            attributes={"agrag.record_count": len(ids)},
+        ):
+            for start in range(0, len(ids), 256):
+                points = await client.retrieve(
+                    self.collection_name(kind),
+                    ids=[str(id_) for id_ in ids[start : start + 256]],
+                    with_payload=["text", "labels"],
+                    with_vectors=["dense"],
+                )
+                for point in points:
+                    if not isinstance(point.vector, dict):
+                        raise VectorStoreError("Qdrant omitted the dense vector")
+                    payload = point.payload or {}
+                    record_id = UUID(str(point.id))
+                    records[record_id] = VectorRecord.model_validate(
+                        {
+                            "id": record_id,
+                            "vector": point.vector["dense"],
+                            "labels": payload["labels"],
+                            "text": payload["text"],
+                        }
+                    )
+            return records
+        return {}
+
     async def delete(self, kind: VectorKind, ids: Sequence[UUID]) -> None:
         """Delete in batches of 256 and wait for the changes to become visible."""
         client = await self._connected_client()

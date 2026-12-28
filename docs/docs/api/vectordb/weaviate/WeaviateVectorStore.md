@@ -28,6 +28,7 @@ each store instance on the event loop that initializes it.
 - [**delete**](#agrag-vectordb-weaviate-WeaviateVectorStore-delete) – Delete in batches of at most 500 IDs, ignoring missing records.
 - [**delete_collection**](#agrag-vectordb-weaviate-WeaviateVectorStore-delete_collection) – Delete a collection, ignoring one that does not exist.
 - [**ensure_collection**](#agrag-vectordb-weaviate-WeaviateVectorStore-ensure_collection) – Create a collection or reject incompatible dimensions and metric.
+- [**fetch**](#agrag-vectordb-weaviate-WeaviateVectorStore-fetch) – Fetch stored objects in batches of 256 IDs, omitting missing ones.
 - [**hybrid_search**](#agrag-vectordb-weaviate-WeaviateVectorStore-hybrid_search) – Fuse dense and BM25 ranks, with exact dense and lexical endpoints.
 - [**initialize**](#agrag-vectordb-weaviate-WeaviateVectorStore-initialize) – Connect and verify readiness, raising VectorStoreError on failure.
 - [**list_ids**](#agrag-vectordb-weaviate-WeaviateVectorStore-list_ids) – Return ascending IDs strictly after the cursor.
@@ -111,6 +112,14 @@ Create a collection or reject incompatible dimensions and metric.
 
 An existing collection without adapter-owned dimension metadata is
 rejected rather than silently adopted. DOT raises ValueError.
+
+## `fetch` \{#agrag-vectordb-weaviate-WeaviateVectorStore-fetch}
+
+```python
+fetch(kind:VectorKind, ids:Sequence[UUID]) -> dict[UUID, VectorRecord]
+```
+
+Fetch stored objects in batches of 256 IDs, omitting missing ones.
 
 ## `hybrid_search` \{#agrag-vectordb-weaviate-WeaviateVectorStore-hybrid_search}
 

@@ -248,7 +248,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         if stored is None:
             raise ToolError(_NO_SCHEMA)
         return (
-            "Prune vectors whose nodes no longer exist.",
+            "Prune vectors that the graph no longer lists.",
             stored_schema_fingerprint(stored),
         )
 
@@ -771,8 +771,9 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         name="agrag_prune_vectors",
         annotations=_DESTRUCTIVE,
         description=(
-            "Delete stored vectors whose graph nodes no longer exist, as a "
-            "background job. The graph must use an external vector store."
+            "Delete stored vectors whose graph node or relationship text no "
+            "longer exists, as a background job. The graph must use an external "
+            "vector store."
             " Pause other graph writers until the job finishes; a change they "
             "make after the preview is not caught by the approval check."
         ),

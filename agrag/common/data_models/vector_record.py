@@ -41,15 +41,18 @@ class VectorHit(BaseModel):
 
 
 class VectorKind(StrEnum):
-    """Collections for chunks, claims, raw entities and communities.
+    """Collections for chunks, claims, raw entities, communities and relations.
 
-    Each member names the external collection that holds one kind of vector.
+    Each member names the external collection that holds one kind of vector. A
+    relation record holds the embedding of one text of a relation, and its id is
+    the text id.
     """
 
     CHUNK = "chunks"
     CLAIM = "claims"
     ENTITY = "entities"
     COMMUNITY = "communities"
+    RELATION = "relations"
 
 
 class VectorRecord(BaseModel):

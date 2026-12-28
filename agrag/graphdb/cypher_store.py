@@ -117,7 +117,7 @@ def _serialize_param_value(value: Any) -> str:
 
 
 # Parameters that carry user search text. They never become span attributes.
-_UNTRACED_PARAMETERS = frozenset({"fulltext_terms"})
+_UNTRACED_PARAMETERS = frozenset({"fulltext_terms", "relation_texts"})
 
 
 def query_parameter_attributes(

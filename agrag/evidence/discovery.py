@@ -49,17 +49,27 @@ from agrag.common.data_models.discovery import (
 )
 from agrag.common.data_models.evidence import EvidenceSearchStatus
 from agrag.common.data_models.graph_schema import GraphSchema
-from agrag.common.data_models.relation import QUOTES_PROPERTY, quotes_by_chunk
+from agrag.common.data_models.relation import (
+    QUOTES_PROPERTY,
+    TEXTS_PROPERTY,
+    quotes_by_chunk,
+    relation_text_id,
+    vectors_of_stored_texts,
+)
+from agrag.common.data_models.vector_record import VectorKind
 from agrag.cypher.discovery import (
     RelationChoice,
     asserted_relations_query,
+    relation_texts_query,
     scoped_entities_query,
 )
 from agrag.embedding.base import Embedder, EmbeddingUnavailableError
+from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence._shared import (
     ResolvedScope,
     chunk_from_row,
     resolve_document_scope,
+    run_with_timeout,
 )
 from agrag.evidence.claims import cosine, passage_source, read_visible_claims
 from agrag.evidence.contract import DEFAULT_SEARCH_LIMIT
@@ -92,7 +102,14 @@ _LOGGER = logging.getLogger(__name__)
 _EVERY_PASSAGE = 2**31 - 1
 # What the graph keeps about a relation for itself. The passages show the rest of it.
 _RELATION_RECORD = frozenset(
-    {"id", "created_at", "extraction_id", "source_chunk_ids", QUOTES_PROPERTY}
+    {
+        "id",
+        "created_at",
+        "extraction_id",
+        "source_chunk_ids",
+        QUOTES_PROPERTY,
+        TEXTS_PROPERTY,
+    }
 )
 _BM25_K1 = 1.2
 _BM25_B = 0.75
@@ -118,6 +135,17 @@ _LISTS: dict[DiscoveryRoute, list[tuple[str, _Method]]] = {
     ],
     DiscoveryRoute.CLAIMS: [("claim text", "lexical"), ("claim text", "semantic")],
 }
+
+# The lists that compare the texts of a relation, in the order of the search.
+_RELATION_VIEWS = ("endpoints", "typed endpoints", "ontology meaning", "quote")
+
+# The external collection of the records whose texts a list compares by meaning.
+_STORED_KIND: dict[DiscoveryRoute, VectorKind] = {
+    DiscoveryRoute.ENTITIES: VectorKind.ENTITY,
+    DiscoveryRoute.RELATIONS: VectorKind.RELATION,
+    DiscoveryRoute.CLAIMS: VectorKind.CLAIM,
+}
+
 _PASSAGE_STATUS = {
     EvidenceSearchStatus.OK: DiscoveryStatus.OK,
     EvidenceSearchStatus.PARTIAL: DiscoveryStatus.PARTIAL,
@@ -171,12 +199,13 @@ class _Call:
     """The arguments that every graph route needs."""
 
     store: GraphStore
-    embedder: Embedder
+    embedder: CachedEmbedder
     query: str
     scope: frozenset[str]
     limit: int | None
     cursor: str | None
     timeout: float | None
+    vector_store: VectorStore | None
 
     def continues(self, request: str) -> bool:
         """Return whether the call reads a list: the one of its cursor, or any."""
@@ -206,13 +235,16 @@ async def discover(
     supporting quote. Claims are ranked by words and by meaning over their text.
     Passages come from ``search_evidence`` as it is.
 
-    Relation texts have no stored vector. The embedder makes them on each call, so
-    pass a caching embedder that holds about four texts for each relation in scope,
-    and more for a symmetric one.
+    A stored vector is used only for the text the search needs. Entity, claim and
+    relation vectors come from ``vector_store`` when one is given, and from the graph
+    otherwise. The embedder makes every other text, so pass a caching embedder that
+    holds the texts of the scope, about four for each relation and more for a
+    symmetric one.
 
     Args:
         store: The graph store to read.
-        embedder: Embeds the question, and the texts without a stored vector.
+        embedder: Embeds the question, and the texts without a stored vector. A
+            plain embedder is wrapped in a ``CachedEmbedder``.
         query: The question.
         scope: Keys of the documents whose passages may be used.
         routes: The routes to run.
@@ -222,7 +254,9 @@ async def discover(
         cursor: The ``next_cursor`` of a graph list of an earlier result for the same
             question and scope. Only that list is read on, with any limit. A cursor
             of the passage result belongs to ``search_evidence``.
-        vector_store: Optional external vector store of the passage search.
+        vector_store: Optional external vector store. It holds the vectors of the
+            entities, claims and relation texts, and the passage search reads its
+            chunks.
         reranker: Optional reranker of the passage search.
         settings: Settings of the passage search.
         timeout: Timeout in seconds for each store read.
@@ -240,7 +274,10 @@ async def discover(
         raise ValueError("query must not be blank")
     if (limit is not None and limit <= 0) or passage_limit <= 0:
         raise ValueError(f"limits must be positive, got {limit} and {passage_limit}")
-    call = _Call(store, embedder, query, scope, limit, cursor, timeout)
+    cached = (
+        embedder if isinstance(embedder, CachedEmbedder) else CachedEmbedder(embedder)
+    )
+    call = _Call(store, cached, query, scope, limit, cursor, timeout, vector_store)
     jobs: dict[DiscoveryRoute, Callable[[], Awaitable[Any]]] = {
         DiscoveryRoute.ENTITIES: lambda: _guarded(
             call, DiscoveryRoute.ENTITIES, _entities
@@ -463,7 +500,14 @@ async def _guarded(
             )
         eligible, entries = await read(call, resolved)
         lists = [
-            await _ranked(call, view, method, entries[view], request)
+            await _ranked(
+                call,
+                view,
+                method,
+                entries[view],
+                request,
+                kind=_STORED_KIND.get(route),
+            )
             for view, method in _LISTS[route]
             if call.continues(request := _list_request(call, route, view, method))
         ]
@@ -693,28 +737,61 @@ async def entities_by_id(
 async def _relations(
     call: _Call, resolved: ResolvedScope
 ) -> tuple[int, dict[str, list[_Entry[DiscoveredRelation]]]]:
-    """Return every stated relation in scope, once for each view."""
+    """Return every stated relation in scope, once for each view.
+
+    A text that already has a vector in the graph or the external store carries that
+    vector, so the lists by meaning do not embed it again.
+    """
     schema = await require_stored_schema(call.store, timeout=call.timeout)
     relations = await read_relations(call.store, resolved, schema, call.timeout)
-    views: dict[str, Callable[[DiscoveredRelation], list[str]]] = {
-        "endpoints": lambda item: _oriented(item, _endpoints_text),
-        "typed endpoints": lambda item: _oriented(item, _typed_text),
-        "ontology meaning": lambda item: _oriented(item, _meaning_text),
-        "quote": lambda item: [s.quote for s in item.support if s.quote],
-    }
+    stored = await _stored_relation_texts(
+        call, {item.relation_id for item in relations}
+    )
+    texts_of = [(item, relation_view_texts(item)) for item in relations]
+    # Relations can have a text in common. Each text has one vector in a search, so
+    # that equal texts score equally.
+    vectors: dict[str, list[float]] = {}
+    for item, views in texts_of:
+        known = stored.get(item.relation_id, {})
+        for texts in views.values():
+            for text in texts:
+                if vector := known.get(relation_text_id(item.relation_id, text)):
+                    vectors.setdefault(text, vector)
     kept = {item.relation_id for item in without_mirrors(relations)}
-    # Both records of a pair stay in the word statistics, and one of them is listed.
-    return len(kept), {
-        view: [
-            _Entry(
-                item.relation_id,
-                item,
-                [_Text(text) for text in texts(item)],
-                repeated=item.relation_id not in kept,
+    entries: dict[str, list[_Entry[DiscoveredRelation]]] = {
+        view: [] for view in _RELATION_VIEWS
+    }
+    for item, views in texts_of:
+        for view, texts in views.items():
+            entries[view].append(
+                _Entry(
+                    item.relation_id,
+                    item,
+                    [_Text(text, vector=vectors.get(text)) for text in texts],
+                    # Both records of a pair stay in the word statistics, and one of
+                    # them is listed.
+                    repeated=item.relation_id not in kept,
+                )
             )
-            for item in relations
-        ]
-        for view, texts in views.items()
+    return len(kept), entries
+
+
+async def _stored_relation_texts(
+    call: _Call, relation_ids: Collection[str]
+) -> dict[str, dict[UUID, list[float]]]:
+    """Return the vectors that the graph stores for the relation texts, by relation id.
+
+    With an external store the vectors are read from it by ``_stored_loader``, so
+    nothing is read from the graph then.
+    """
+    if call.vector_store is not None or not relation_ids:
+        return {}
+    rows = await call.store.execute_read(
+        relation_texts_query(), {"ids": sorted(relation_ids)}, timeout=call.timeout
+    )
+    return {
+        str(row["relation_id"]): vectors_of_stored_texts(row["texts"] or [])
+        for row in rows
     }
 
 
@@ -989,6 +1066,20 @@ def stored_properties(group: VisibleGroup) -> dict[str, object]:
     }
 
 
+def relation_view_texts(item: DiscoveredRelation) -> dict[str, list[str]]:
+    """Return the texts of a relation, by the list that compares them.
+
+    The search and the refresh of the stored relation texts both build the texts
+    here, so a stored text is always the text that the search needs.
+    """
+    return {
+        "endpoints": _oriented(item, _endpoints_text),
+        "typed endpoints": _oriented(item, _typed_text),
+        "ontology meaning": _oriented(item, _meaning_text),
+        "quote": [s.quote for s in item.support if s.quote],
+    }
+
+
 def _oriented(
     item: DiscoveredRelation,
     write: Callable[[DiscoveredRelation, RelationEndpoint, RelationEndpoint], str],
@@ -1046,6 +1137,8 @@ async def _ranked(
     method: _Method,
     entries: Sequence[_Entry[_T]],
     request: str,
+    *,
+    kind: VectorKind | None,
 ) -> RankedList[_T]:
     """Compare the question with every entry that has text, and page the matches."""
     searched = [entry for entry in entries if entry.texts]
@@ -1056,7 +1149,7 @@ async def _ranked(
         elif method == "lexical":
             scores = _bm25_scores(call.query, searched)
         else:
-            scores = await _cosine_scores(call.embedder, call.query, searched)
+            scores = await _cosine_scores(call, kind, searched)
     except EmbeddingUnavailableError as error:
         return RankedList(
             view=view,
@@ -1164,7 +1257,7 @@ def _bm25_scores(query: str, entries: Sequence[_Entry[Any]]) -> list[list[float]
 
 
 async def _cosine_scores(
-    embedder: Embedder, query: str, entries: Sequence[_Entry[Any]]
+    call: _Call, kind: VectorKind | None, entries: Sequence[_Entry[Any]]
 ) -> list[list[float]]:
     """Score every text by its cosine to the question, using stored vectors first."""
     if not entries:
@@ -1174,9 +1267,60 @@ async def _cosine_scores(
             item.text for entry in entries for item in entry.texts if not item.vector
         )
     )
-    question, *made = await embedder.embed([query, *missing])
+    load = None
+    if kind is not None and call.vector_store is not None:
+        owners: dict[str, UUID] = {}
+        for entry in entries:
+            for item in entry.texts:
+                record_id = _stored_record_id(kind, entry, item)
+                if not item.vector and record_id is not None:
+                    owners.setdefault(item.text, record_id)
+        load = _stored_loader(call.vector_store, kind, owners, call.timeout)
+    # The routes share the pending vector of the question, so no store read may be
+    # part of the call that makes it.
+    [question] = await call.embedder.embed([call.query])
+    made = await call.embedder.embed(missing, load=load)
     vectors = dict(zip(missing, made, strict=True))
     return [
         [cosine(question, item.vector or vectors[item.text]) for item in entry.texts]
         for entry in entries
     ]
+
+
+def _stored_record_id(kind: VectorKind, entry: _Entry[Any], item: _Text) -> UUID | None:
+    """Return the id of the external record that holds the text of an entry."""
+    if kind is VectorKind.ENTITY:
+        return None if item.member_id is None else UUID(item.member_id)
+    if kind is VectorKind.RELATION:
+        return relation_text_id(entry.key, item.text)
+    return UUID(entry.key)
+
+
+def _stored_loader(
+    vector_store: VectorStore,
+    kind: VectorKind,
+    owners: Mapping[str, UUID],
+    timeout: float | None,
+) -> Callable[[list[str]], Awaitable[dict[str, list[float]]]]:
+    """Return a loader that reads the stored vector of each text it owns.
+
+    A record gives its vector only when its text is the text that the search needs,
+    so an entity with a changed description is embedded again. A store that cannot
+    be read raises, which fails the list.
+    """
+
+    async def load(texts: list[str]) -> dict[str, list[float]]:
+        wanted = {text: owners[text] for text in texts if text in owners}
+        if not wanted:
+            return {}
+        records = await run_with_timeout(
+            lambda: vector_store.fetch(kind, sorted(set(wanted.values()))),
+            timeout,
+        )
+        return {
+            text: records[record_id].vector
+            for text, record_id in wanted.items()
+            if record_id in records and records[record_id].text == text
+        }
+
+    return load

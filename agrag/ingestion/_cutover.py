@@ -85,6 +85,7 @@ from agrag.ingestion._pending_rows import (
     fold_job_relations,
     rollback_job_rows,
 )
+from agrag.ingestion._relation_vectors import listed_relation_text_ids
 from agrag.ingestion.match_blocks import acquire_match_write_lock
 from agrag.ingestion.settings import CutoverJobSettings
 from agrag.ingestion.vector_sync import VectorSync
@@ -892,14 +893,18 @@ async def _build_vector_work(
     deferred: DeferredWrites,
     change: DocumentChange | None,
     *,
-    in_place: InPlaceRefresh | None = None,
+    in_place: InPlaceRefresh | None,
+    affected_entity_ids: Sequence[UUID],
+    external_store: bool,
 ) -> VectorWork:
     """Capture vector writes before the commit starts.
 
     A change deletes the vectors of every claim of the document, and a purge also
     deletes the vectors of its chunks. An in-place refresh deletes the vectors of
     the committed claims of its chunks. Both leave out the claims that the job
-    writes again and re-embeds.
+    writes again and re-embeds. With an external store, the relation texts of the
+    match groups of ``affected_entity_ids`` are captured too, so the cleanup can
+    delete the ones that no relationship lists after the commit.
     """
     deletes: list[VectorTarget] = []
     rewritten = {
@@ -935,6 +940,11 @@ async def _build_vector_work(
             target
             for target in _uuid_targets(rows, VectorKind.CLAIM)
             if target.id not in rewritten
+        )
+    if external_store and affected_entity_ids:
+        text_ids = await listed_relation_text_ids(graph_store, affected_entity_ids)
+        deletes.extend(
+            VectorTarget(kind=VectorKind.RELATION, id=text_id) for text_id in text_ids
         )
     return VectorWork(targets=list(deferred.vector_targets), deletes=deletes)
 
@@ -1118,7 +1128,12 @@ async def _run_leased(  # noqa: PLR0915
     created = list(created_entity_ids)
     try:
         vector_work = await _build_vector_work(
-            graph_store, deferred, change, in_place=in_place
+            graph_store,
+            deferred,
+            change,
+            in_place=in_place,
+            affected_entity_ids=affected_entity_ids,
+            external_store=vector_sync is not None,
         )
     except (asyncio.CancelledError, Exception):
         await _rollback(

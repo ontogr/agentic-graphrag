@@ -335,7 +335,7 @@ Milvus stores external dense vectors and generates BM25 sparse vectors from text
    )
    ```
 
-The graph creates four collections under that prefix and checks their dimensions and distance metric. Placement is fixed for the graph; changing the store, prefix, embedder dimensions or distance requires a new graph and re-ingestion. Keep the same store available to retrieval and evidence search. Only labels are filtered before the graph join.
+The graph creates five collections under that prefix, one for each kind of vector, and checks their dimensions and distance metric. Placement is fixed for the graph; changing the store, prefix, embedder dimensions or distance requires a new graph and re-ingestion. Keep the same store available to retrieval and evidence search. Only labels are filtered before the graph join.
 
 For local development, start an isolated service with a project name and nondefault port:
 
@@ -363,6 +363,6 @@ Install `agentic-graphrag[neo4j,weaviate]`, replacing `neo4j` with `falkordb` if
 
 2. Construct `WeaviateVectorStore(settings=WeaviateSettings())` from `agrag.vectordb`. Pass the same instance to ingestion and retrieval as in [Choose where vectors live](./choose-where-vectors-live.mdx).
 
-The adapter creates four collections with a capitalized first letter, such as `My_graph_chunks`. Prefixes must start with a lowercase letter so capitalization cannot make two prefixes select the same collections. Each prefix belongs to one graph. Keep the collection description unchanged because it records dimensions even before the first object is written.
+The adapter creates five collections with a capitalized first letter, such as `My_graph_chunks`. Prefixes must start with a lowercase letter so capitalization cannot make two prefixes select the same collections. Each prefix belongs to one graph. Keep the collection description unchanged because it records dimensions even before the first object is written.
 
 Dense scores use the graph-native scale. Hybrid search combines the supplied vector with BM25 over the embedded text. Alpha one uses dense search; alpha zero uses BM25 and omits lexical nonmatches. Search requests are capped at 10,000 results. [Weaviate settings](../reference/configuration.mdx#weaviate) define connection and collection limits.

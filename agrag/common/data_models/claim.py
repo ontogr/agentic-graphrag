@@ -18,7 +18,6 @@ from agrag.common.data_models.graph_record import NodeRecord, RelationRecord
 CLAIM_LABEL = "Claim"
 HAS_CLAIM = "HAS_CLAIM"
 CLAIM_ABOUT = "CLAIM_ABOUT"
-CLAIM_FULLTEXT_PROPERTIES = ("text",)
 
 
 class Claim(BaseModel):

@@ -26,6 +26,7 @@ Use and close each store instance on the event loop that initializes it.
 - [**delete**](#agrag-vectordb-milvus-MilvusVectorStore-delete) – Delete in batches, ignoring absent IDs and collections.
 - [**delete_collection**](#agrag-vectordb-milvus-MilvusVectorStore-delete_collection) – Drop a collection if it exists.
 - [**ensure_collection**](#agrag-vectordb-milvus-MilvusVectorStore-ensure_collection) – Create and load a collection, or reject dimension and metric mismatches.
+- [**fetch**](#agrag-vectordb-milvus-MilvusVectorStore-fetch) – Get stored records in batches of 256, omitting missing IDs.
 - [**hybrid_search**](#agrag-vectordb-milvus-MilvusVectorStore-hybrid_search) – Fuse normalized dense and BM25 scores; endpoints select one path only.
 - [**initialize**](#agrag-vectordb-milvus-MilvusVectorStore-initialize) – Connect and authenticate, reporting failures without credential values.
 - [**list_ids**](#agrag-vectordb-milvus-MilvusVectorStore-list_ids) – Page UUIDs in ascending order with an exclusive keyset cursor.
@@ -101,6 +102,14 @@ ensure_collection(kind:VectorKind, *, dimensions:int, distance:Distance) -> None
 ```
 
 Create and load a collection, or reject dimension and metric mismatches.
+
+## `fetch` \{#agrag-vectordb-milvus-MilvusVectorStore-fetch}
+
+```python
+fetch(kind:VectorKind, ids:Sequence[UUID]) -> dict[UUID, VectorRecord]
+```
+
+Get stored records in batches of 256, omitting missing IDs.
 
 ## `hybrid_search` \{#agrag-vectordb-milvus-MilvusVectorStore-hybrid_search}
 

@@ -446,6 +446,38 @@ class MilvusVectorStore(VectorStore):
                 for hit in results[0]
             ]
 
+    async def fetch(
+        self, kind: VectorKind, ids: Sequence[UUID]
+    ) -> dict[UUID, VectorRecord]:
+        """Get stored records in batches of 256, omitting missing IDs."""
+        if not ids:
+            return {}
+        records: dict[UUID, VectorRecord] = {}
+        async with self._connection(
+            "fetch", kind, attributes={"agrag.record_count": len(ids)}
+        ) as client:
+            name = self.collection_name(kind)
+            if not await client.has_collection(name):
+                return {}
+            for offset in range(0, len(ids), 256):
+                batch = ids[offset : offset + 256]
+                with self._batch_span("fetch_batch", kind, len(batch)):
+                    rows = await client.get(
+                        name,
+                        ids=[str(item) for item in batch],
+                        output_fields=["id", "vector", "text", "labels"],
+                        consistency_level="Strong",
+                    )
+                for row in rows:
+                    record_id = UUID(row["id"])
+                    records[record_id] = VectorRecord(
+                        id=record_id,
+                        vector=row["vector"],
+                        labels=row["labels"],
+                        text=row["text"],
+                    )
+        return records
+
     async def delete(self, kind: VectorKind, ids: Sequence[UUID]) -> None:
         """Delete in batches, ignoring absent IDs and collections.
 

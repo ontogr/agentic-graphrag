@@ -31,7 +31,7 @@ creates one reader for each session or run.
 - **document_scope** (<code>frozenset\[str\]</code>) – Keys of the documents that the caller may read.
 - **timeout_seconds** (<code>float</code>) – The timeout of each read of the graph.
 - **reply_bytes** (<code>int</code>) – The bytes of one reply, status lines included.
-- **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Optional external vector store of the passage search.
+- **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Optional external vector store of the graph.
 - **reranker** (<code>[Reranker](../rerank/Reranker.md) | None</code>) – Optional reranker of the passage search.
 - **retrieval_settings** (<code>[RetrievalSettings](../../retrieval/settings/RetrievalSettings.md) | None</code>) – Settings of the passage search. Defaults to the
   default settings.

@@ -29,3 +29,12 @@ async def create_live_job(store: GraphStore, document_key: str) -> UUID:
         },
     )
     return job_id
+
+
+async def age_lease(store: GraphStore, document_key: str) -> None:
+    """Push a document's job lease into the past, as a dead worker's would be."""
+    await store.execute_write(
+        "MATCH (job:CutoverJob {document_key: $key}) "
+        "SET job.lease_expires_at_ms = timestamp() - 3600000",
+        {"key": document_key},
+    )

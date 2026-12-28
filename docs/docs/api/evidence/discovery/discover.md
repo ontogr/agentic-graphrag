@@ -17,14 +17,17 @@ typed ends with their direction, the schema's meaning of the type, and the
 supporting quote. Claims are ranked by words and by meaning over their text.
 Passages come from `search_evidence` as it is.
 
-Relation texts have no stored vector. The embedder makes them on each call, so
-pass a caching embedder that holds about four texts for each relation in scope,
-and more for a symmetric one.
+A stored vector is used only for the text the search needs. Entity, claim and
+relation vectors come from `vector_store` when one is given, and from the graph
+otherwise. The embedder makes every other text, so pass a caching embedder that
+holds the texts of the scope, about four for each relation and more for a
+symmetric one.
 
 **Parameters:**
 
 - **store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – The graph store to read.
-- **embedder** (<code>[Embedder](../../embedding/base/Embedder.md)</code>) – Embeds the question, and the texts without a stored vector.
+- **embedder** (<code>[Embedder](../../embedding/base/Embedder.md)</code>) – Embeds the question, and the texts without a stored vector. A
+  plain embedder is wrapped in a `CachedEmbedder`.
 - **query** (<code>str</code>) – The question.
 - **scope** (<code>frozenset\[str\]</code>) – Keys of the documents whose passages may be used.
 - **routes** (<code>Collection\[[DiscoveryRoute](../../common/data_models/discovery/DiscoveryRoute.md)\]</code>) – The routes to run.
@@ -34,7 +37,9 @@ and more for a symmetric one.
 - **cursor** (<code>str | None</code>) – The `next_cursor` of a graph list of an earlier result for the same
   question and scope. Only that list is read on, with any limit. A cursor
   of the passage result belongs to `search_evidence`.
-- **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Optional external vector store of the passage search.
+- **vector_store** (<code>[VectorStore](../../vectordb/base/VectorStore.md) | None</code>) – Optional external vector store. It holds the vectors of the
+  entities, claims and relation texts, and the passage search reads its
+  chunks.
 - **reranker** (<code>[Reranker](../rerank/Reranker.md) | None</code>) – Optional reranker of the passage search.
 - **settings** (<code>[RetrievalSettings](../../retrieval/settings/RetrievalSettings.md) | None</code>) – Settings of the passage search.
 - **timeout** (<code>float | None</code>) – Timeout in seconds for each store read.

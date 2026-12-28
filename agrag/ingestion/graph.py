@@ -19,7 +19,7 @@ from agrag.common.data_models.chunk import (
     CHUNK_LABEL,
     Chunk,
 )
-from agrag.common.data_models.claim import CLAIM_FULLTEXT_PROPERTIES, CLAIM_LABEL
+from agrag.common.data_models.claim import CLAIM_LABEL
 from agrag.common.data_models.client_enrichment import EnrichmentKind, ItemStatus
 from agrag.common.data_models.client_work import (
     RESULT_ENVELOPE_INSTRUCTION,
@@ -78,6 +78,7 @@ from agrag.cypher.client_work import (
 from agrag.cypher.documents import document_list_query
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
+from agrag.cypher.relations import mark_relation_texts_query
 from agrag.cypher.stored_schema import (
     STORED_SCHEMA_LABEL,
     add_parent_label_query,
@@ -118,6 +119,11 @@ from agrag.ingestion._ingest import (
 from agrag.ingestion._ingest_pipeline import ingest_chunks
 from agrag.ingestion._job_cleanup import finish_job
 from agrag.ingestion._mentions import source_name as build_source_name
+from agrag.ingestion._relation_vectors import (
+    PartialRelationWriteError,
+    refresh_relation_vectors,
+    repair_relation_vectors,
+)
 from agrag.ingestion._resolution_maintenance import (
     advance_matching,
     consolidate,
@@ -806,6 +812,10 @@ class Graph:
                         schema = schema.model_copy(
                             update={"retained_ancestry": retained}
                         )
+                schema_changed = (
+                    stored_fingerprint is not None
+                    and stored_fingerprint != stored_schema_fingerprint(schema)
+                )
                 entity_labels = [entity_type.label for entity_type in schema.entities]
                 relation_types = [
                     relation_type.label for relation_type in schema.relations
@@ -854,7 +864,6 @@ class Graph:
                 else:
                     for label in [
                         CHUNK_LABEL,
-                        CLAIM_LABEL,
                         COMMUNITY_LABEL,
                     ]:
                         await graph_store.ensure_vector_index(
@@ -874,10 +883,6 @@ class Graph:
                     label=CHUNK_LABEL,
                     properties=list(CHUNK_FULLTEXT_PROPERTIES),
                 )
-                await graph_store.ensure_fulltext_index(
-                    label=CLAIM_LABEL,
-                    properties=list(CLAIM_FULLTEXT_PROPERTIES),
-                )
                 await validate_placement(
                     graph_store,
                     vector_store=vector_store,
@@ -888,6 +893,11 @@ class Graph:
                     record_placement_if_missing=True,
                 )
                 await _await_indexes_online(graph_store)
+                if schema_changed:
+                    # The texts hold what the schema says, so they are checked again.
+                    await graph_store.execute_write(
+                        mark_relation_texts_query(of_members=False), {}
+                    )
                 await write_stored_schema(
                     graph_store, schema, expected_fingerprint=expected_fingerprint
                 )
@@ -954,6 +964,13 @@ class Graph:
                             failure.error_type,
                             failure.error_message,
                         )
+                if schema_changed:
+                    await refresh_relation_vectors(
+                        graph_store,
+                        graph._embedder,
+                        graph._schema,
+                        vector_store=graph._vector_store,
+                    )
             except (asyncio.CancelledError, Exception):
                 if close_stores_on_error and vector_store is not None:
                     with contextlib.suppress(Exception):
@@ -1527,12 +1544,19 @@ class Graph:
                 committed it.
         """
         await self._require_current_schema()
-        return await deactivate_match(
+        removed = await deactivate_match(
             match_id,
             schema=self._schema,
             graph_store=self._graph_store,
             tracer=self._tracer,
         )
+        await refresh_relation_vectors(
+            self._graph_store,
+            self._embedder,
+            self._schema,
+            vector_store=self._vector_store,
+        )
+        return removed
 
     async def lift_keep_apart(self, entity_a_id: UUID, entity_b_id: UUID) -> None:
         """Lift the keep apart block on a pair.
@@ -1610,7 +1634,7 @@ class Graph:
                 failure.
         """
         await self._require_current_schema()
-        return await consolidate(
+        report = await consolidate(
             apply=apply,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1620,6 +1644,17 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
+        if apply:
+            error = await refresh_relation_vectors(
+                self._graph_store,
+                self._embedder,
+                self._schema,
+                vector_store=self._vector_store,
+            )
+            if isinstance(error, PartialRelationWriteError):
+                failures = [*report.failures, error.stage_failure()]
+                report = report.model_copy(update={"failures": failures})
+        return report
 
     async def reevaluate(self, entity_ids: list[UUID]) -> ReevaluationReport:
         """Ask again about the given entities and update their matches.
@@ -1650,7 +1685,7 @@ class Graph:
             ValueError: An id has no live persisted entity.
         """
         await self._require_current_schema()
-        return await reevaluate(
+        report = await reevaluate(
             entity_ids,
             schema=self._schema,
             graph_store=self._graph_store,
@@ -1659,6 +1694,13 @@ class Graph:
             llm_concurrency=self._llm_concurrency,
             llm_enabled=self._llm_enabled,
         )
+        await refresh_relation_vectors(
+            self._graph_store,
+            self._embedder,
+            self._schema,
+            vector_store=self._vector_store,
+        )
+        return report
 
     async def detect_communities(
         self,
@@ -2014,6 +2056,18 @@ class Graph:
                     PostCommitFailure(item_id=results[-1].item_id, failure=failure)
                     for failure in failures
                 )
+                error = await refresh_relation_vectors(
+                    self._graph_store,
+                    self._embedder,
+                    self._schema,
+                    vector_store=self._vector_store,
+                )
+                if isinstance(error, PartialRelationWriteError):
+                    post_commit_failures.append(
+                        PostCommitFailure(
+                            item_id=results[-1].item_id, failure=error.stage_failure()
+                        )
+                    )
         return SubmitOutcome(
             accepted=accepted,
             errors=errors,
@@ -2146,11 +2200,11 @@ class Graph:
     async def repair_vectors(
         self, kinds: Sequence[VectorKind] | None = None, *, prune: bool = False
     ) -> VectorRepairResult:
-        """Re-embed missing committed vectors and optionally prune absent nodes.
+        """Re-embed missing committed vectors and optionally prune absent ones.
 
         Args:
-            kinds: Collections to repair. None repairs all four kinds.
-            prune: Delete store ids whose nodes no longer exist in the graph.
+            kinds: Collections to repair. None repairs all five kinds.
+            prune: Delete store ids that no node or relationship lists anymore.
 
         Returns:
             Checked, missing, upserted and pruned counts and failures per kind.
@@ -2158,6 +2212,17 @@ class Graph:
         Raises:
             ValueError: The graph uses graph-native vector indexes.
         """
-        if self._vector_sync is None:
+        if self._vector_sync is None or self._vector_store is None:
             raise ValueError("repair_vectors requires an external vector store")
-        return await self._vector_sync.repair(kinds, prune=prune)
+        selected = list(VectorKind) if kinds is None else list(kinds)
+        node_kinds = [kind for kind in selected if kind is not VectorKind.RELATION]
+        result = await self._vector_sync.repair(node_kinds, prune=prune)
+        if VectorKind.RELATION in selected:
+            result.kinds[VectorKind.RELATION] = await repair_relation_vectors(
+                self._graph_store,
+                self._embedder,
+                self._schema,
+                self._vector_store,
+                prune=prune,
+            )
+        return result

@@ -61,7 +61,7 @@ The wrapped embedder's distance metric.
 ## `embed` \{#agrag-embedding-cached-CachedEmbedder-embed}
 
 ```python
-embed(texts:Sequence[str]) -> list[list[float]]
+embed(texts:Sequence[str], load:Callable[[list[str]], Awaitable[dict[str, list[float]]]] | None = None) -> list[list[float]]
 ```
 
 Embed a batch of texts, using the cache and in-flight sharing.
@@ -70,6 +70,14 @@ Embed a batch of texts, using the cache and in-flight sharing.
 
 - **texts** (<code>Sequence\[str\]</code>) – The texts to embed, in order. Duplicates are embedded
   once.
+- **load** (<code>Callable\\[[list\[str\]\], Awaitable\[dict\[str, list\[float\]\]\]\] | None</code>) – Optional source of vectors that the caller already holds. It
+  receives the texts that are neither cached nor in flight and
+  returns a dictionary from text to vector for those it has. Only
+  the other texts go to the wrapped embedder. A failure of
+  `load` fails the call like a failure of the embedder. A call
+  that waits for a text of a call with another `load` does not
+  take that failure, and tries the text with its own. Cancelling one
+  call does not cancel the calls that share a text with it.
 
 **Returns:**
 

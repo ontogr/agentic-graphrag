@@ -34,7 +34,7 @@ A write whose fingerprint check detects a replacement raises
 - [**open**](#agrag-ingestion-graph-Graph-open) – Open a graph, connecting and fully provisioning graph_store.
 - [**purge_document**](#agrag-ingestion-graph-Graph-purge_document) – Hard-delete every stored version of a document and its evidence.
 - [**reevaluate**](#agrag-ingestion-graph-Graph-reevaluate) – Ask again about the given entities and update their matches.
-- [**repair_vectors**](#agrag-ingestion-graph-Graph-repair_vectors) – Re-embed missing committed vectors and optionally prune absent nodes.
+- [**repair_vectors**](#agrag-ingestion-graph-Graph-repair_vectors) – Re-embed missing committed vectors and optionally prune absent ones.
 - [**resume_document_runs**](#agrag-ingestion-graph-Graph-resume_document_runs) – Continue the saved runs of unfinished documents.
 - [**source_status**](#agrag-ingestion-graph-Graph-source_status) – Read a source's version, job lease and search index state.
 - [**submit_work_results**](#agrag-ingestion-graph-Graph-submit_work_results) – Validate and apply client results for pending work.
@@ -631,12 +631,12 @@ nothing calls this automatically.
 repair_vectors(kinds:Sequence[VectorKind] | None = None, *, prune:bool = False) -> VectorRepairResult
 ```
 
-Re-embed missing committed vectors and optionally prune absent nodes.
+Re-embed missing committed vectors and optionally prune absent ones.
 
 **Parameters:**
 
-- **kinds** (<code>Sequence\[[VectorKind](../../common/data_models/vector_record/VectorKind.md)\] | None</code>) – Collections to repair. None repairs all four kinds.
-- **prune** (<code>bool</code>) – Delete store ids whose nodes no longer exist in the graph.
+- **kinds** (<code>Sequence\[[VectorKind](../../common/data_models/vector_record/VectorKind.md)\] | None</code>) – Collections to repair. None repairs all five kinds.
+- **prune** (<code>bool</code>) – Delete store ids that no node or relationship lists anymore.
 
 **Returns:**
 

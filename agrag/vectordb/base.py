@@ -120,6 +120,12 @@ class VectorStore(ABC):
         """Return dense and lexical hits fused by alpha, in descending rank."""
 
     @abstractmethod
+    async def fetch(
+        self, kind: VectorKind, ids: Sequence[UUID]
+    ) -> dict[UUID, VectorRecord]:
+        """Return stored records by id, omitting ids that are not stored."""
+
+    @abstractmethod
     async def delete(self, kind: VectorKind, ids: Sequence[UUID]) -> None:
         """Delete ids, ignoring ids and collections that do not exist."""
 

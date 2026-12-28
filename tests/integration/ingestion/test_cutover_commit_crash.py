@@ -17,8 +17,8 @@ from agrag.cypher.cutover_job_write import clear_pending_node_tags_query
 from agrag.graphdb import build_graph_store
 from agrag.graphdb.base import GraphStoreTransaction
 from tests.integration._backend import isolated_test_store, selected_backend
+from tests.integration._cutover_job import age_lease
 from tests.integration.ingestion.test_cutover_crash_recovery import (
-    _age_lease,
     _document,
     _job_status,
     _NoopExtractor,
@@ -122,7 +122,7 @@ class TestCutoverCommitCrash:
             )
             assert pending_chunks == [{"total": 0 if backend == "falkordb" else 1}]
 
-            await _age_lease(store, document_key)
+            await age_lease(store, document_key)
             async with isolated_test_store() as (reopened, _):
                 await reopened.connect()
                 async with asyncio.timeout(60):

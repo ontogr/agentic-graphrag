@@ -5,7 +5,13 @@ sidebar_position: 3
 
 # Choose where vectors live
 
-Keep vectors in the selected graph store, or store them exclusively in Qdrant, Milvus, or Weaviate. The graph database always keeps documents, entities, relations, provenance, and full-text indexes. One vector placement covers chunks, claims, entities, and communities for the lifetime of a graph.
+By default, the graph database holds the vectors of a graph. You can instead store them exclusively in Qdrant, Milvus, or Weaviate, and you choose that store when you make the graph. The graph database always keeps documents, entities, relations, provenance, and full-text indexes.
+
+A graph has one vector placement for its lifetime. The placement covers five kinds of vectors: chunks (passages), communities (themes), entities, claims, and relationship texts. Each vector is stored in one place only.
+
+## Keep vectors in the graph database
+
+This is the default, and it needs no extra service. Omit `vector_store` when you call `Graph.open` and `search_evidence`, and leave `MCP_VECTOR_STORE` unset. The graph then keeps the vectors of chunks, communities, entities, and claims on their graph nodes. Each relationship keeps the vectors of its relationship texts.
 
 ## Prepare a Qdrant server
 
@@ -32,7 +38,7 @@ You need a configured [graph backend](./configure-storage-backends.mdx), the sam
    QDRANT_COLLECTION_PREFIX=project_notes
    ```
 
-   For an authenticated remote endpoint, also set `QDRANT_API_KEY` and use an `https://` URL. The prefix must start with a letter and contain at most 41 letters, digits, or underscores. Each graph must use its own prefix. Collections are named `<prefix>_chunks`, `<prefix>_claims`, `<prefix>_entities`, and `<prefix>_communities`.
+   For an authenticated remote endpoint, also set `QDRANT_API_KEY` and use an `https://` URL. The prefix must start with a letter and contain at most 41 letters, digits, or underscores. Each graph must use its own prefix. Collections are named `<prefix>_chunks`, `<prefix>_claims`, `<prefix>_entities`, `<prefix>_communities`, and `<prefix>_relations`.
 
 ## Prepare a Milvus server
 
@@ -90,11 +96,25 @@ finally:
     await graph_store.close()
 ```
 
-`Graph.open` creates the four collections and checks their dimensions and distance metric on reopening. With Qdrant configured, ingestion stores no embedding property on graph nodes and creates no graph vector indexes. Each external search result is joined back to graph data before visibility and document scope are applied. A graph search for entities with a label matches that label, including nodes that carry it as an ancestor label.
+`Graph.open` creates the five collections and checks their dimensions and distance metric on reopening. With Qdrant configured, graph nodes and relationships hold no vectors, and the graph creates no vector indexes. A relationship keeps only the ids of its texts. Each external search result is joined back to graph data before visibility and document scope are applied. A graph search for entities with a label matches that label, including nodes that carry it as an ancestor label.
 
 Dense scores use the graph-native scale. Hybrid search uses Qdrant's weighted reciprocal rank fusion over dense and BM25 results. `RETRIEVAL_HYBRID_ALPHA` defaults to `0.5`; `1.0` returns dense order and graph-native dense scores, `0.0` returns BM25 order and scores while omitting nonmatches, and intermediate values return weighted RRF scores. Treat scores from the hybrid API as ranking values, not a common similarity scale across alpha settings. Resolution candidate searches remain dense. Qdrant searches are capped at 16384 results per call.
 
 Omit `vector_store` everywhere to keep graph-native placement. Placement is fixed per graph. Switching between graph-native and Qdrant, changing the prefix, or changing dimensions or distance requires a separate graph and re-ingestion. `VectorPlacementError` reports a mismatch with recorded placement; `CollectionMismatchError` reports a mismatch with an existing Qdrant collection. Do not delete collections to bypass either check on a graph you intend to keep.
+
+## What graph search reads
+
+Graph search compares the question by meaning with entities, claims, and relationships. It reads the stored vector of each text that it compares, and it embeds only the texts that have no stored vector. The stored vectors come from the place that the graph uses: the graph database by default, or the external store with external placement.
+
+With external placement, a stored vector is used only when its record has the same text that the search needs. An entity whose description changed is embedded again until its vector is written.
+
+If the external store cannot be read, the lists by meaning return the status `failed`, and the lists by words still return. The search does not embed every text in the graph instead.
+
+### Relationship texts
+
+A relationship has several texts that graph search compares with the question: the names of its two ends, the names with their types, the meaning of its type in the schema, and each supporting quote. A document write stores them when it finishes. In the graph database, each text is stored with its vector on the relationship. With an external store, the vectors go to the `<prefix>_relations` collection, and the relationship keeps only the ids of its texts.
+
+A failed refresh of these texts does not fail the write. The write succeeds, a warning is logged, and graph search embeds the missing texts until the next document write stores them. An existing graph needs no rebuild. The next document write stores the missing texts of every relationship in the graph.
 
 ## Repair missing vectors
 
@@ -104,7 +124,7 @@ A failure after a graph write can leave a committed node without a vector. The n
 report = await graph.repair_vectors()
 ```
 
-The report gives checked, missing, upserted, and pruned counts and failures per kind. Repair adds missing vectors by default. To also delete orphan vectors that have no committed graph node, use `await graph.repair_vectors(prune=True)`. Run repair while ingestion is idle when pruning. Orphan vectors do not appear in search because the graph join drops them.
+The report gives checked, missing, upserted, and pruned counts and failures for each of the five kinds. For relationship texts, repair stores the texts that are missing or out of date. Repair adds missing vectors by default. To also delete orphan vectors that have no committed graph node, or relationship texts that no relationship lists, use `await graph.repair_vectors(prune=True)`. Run repair while ingestion is idle when pruning. Orphan vectors do not appear in search because the graph join drops them.
 
 ## Use the same placement in MCP
 
