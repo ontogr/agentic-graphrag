@@ -12,14 +12,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import anyio
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ValidationError
 
 from agrag.common.data_models.evidence import FetchOutcome
 from agrag.decisions import DecisionTraces
-from agrag.evidence import EvidenceView
+from agrag.evidence import EvidenceReader
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory, HistoryRetention
 from agrag.mcp_server.settings import McpProfile, McpServerSettings
@@ -90,9 +89,9 @@ class SessionState:
             token or call digest. They expire and do not survive a restart.
         consumed_states: Digests of used approvals with their expiry times, so
             they cannot be replayed before they expire.
-        evidence_view: The view that gave this session its short ids, or None
-            before its first retrieval call. No other session can use it.
-        evidence_lock: Held while the view is opened or replaced.
+        evidence_reader: The reader of this session, made by its first retrieval
+            call. It holds the view that gave this session its short ids. No other
+            session can use it.
     """
 
     settings: McpServerSettings
@@ -109,8 +108,7 @@ class SessionState:
     )
     confirmations: dict[str, Any] = field(default_factory=dict)
     consumed_states: dict[str, float] = field(default_factory=dict)
-    evidence_view: EvidenceView | None = None
-    evidence_lock: anyio.Lock = field(default_factory=anyio.Lock)
+    evidence_reader: EvidenceReader | None = None
 
 
 class SessionRegistry:

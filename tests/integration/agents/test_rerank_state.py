@@ -5,7 +5,7 @@ run as a partial retrieval, because the hit set is complete.
 """
 
 import asyncio
-import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import uuid4
@@ -14,14 +14,12 @@ import pytest
 from langchain_core.tools import BaseTool
 
 from agrag.agents.middleware import RunState
-from agrag.agents.tools.core import make_core_tools
+from agrag.agents.tools.reading import make_reading_tools
 from agrag.chunking import Chunker
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.cypher.document_runs import runs_progress_query
-from agrag.decisions import DecisionTraces
 from agrag.evidence.rerank import Reranker
 from agrag.graphdb.base import GraphStore
-from agrag.history import ConversationHistory
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.retrieval.settings import RetrievalSettings
@@ -50,22 +48,16 @@ class _SlowReranker:
 async def _tools_with_state(
     store: GraphStore, harbor_key: str, reranker: Reranker | None
 ) -> tuple[dict[str, BaseTool], RunState]:
-    """Build the core tools over one harbor document and return them by name."""
-    history = ConversationHistory(store, project_id="rerank-state", agent_id="test")
-    decisions = DecisionTraces(store, project_id="rerank-state", agent_id="test")
-    tools, run_state = make_core_tools(
-        graph_store=store,
-        embedder=BagOfWordsEmbedder(),
-        scope=frozenset({harbor_key}),
-        task_name=f"rerank-{uuid4().hex}",
-        history=history,
-        decisions=decisions,
-        fetched_ids=[],
-        fetched_outcomes=[],
-        max_tool_calls=30,
+    """Build the reading tools over one harbor document and return them by name."""
+    run_state = RunState(max_tool_calls=30)
+    tools, _ = make_reading_tools(
+        store,
+        BagOfWordsEmbedder(),
+        document_scope=frozenset({harbor_key}),
+        run_state=run_state,
+        timeout=30.0,
         retrieval_settings=_TIMEOUT_SETTINGS,
         reranker=reranker,
-        timeout=30.0,
     )
     return {tool.name: tool for tool in tools}, run_state
 
@@ -106,10 +98,12 @@ async def test_a_failure_that_keeps_every_hit_does_not_flag_partial_retrieval(
 
             monkeypatch.setattr(store, "execute_read", execute_read)
 
-        found = json.loads(await tools["search_evidence"].ainvoke({"query": _QUERY}))
+        reply = await tools["agrag_search"].ainvoke(
+            {"query": _QUERY, "target": "passages"}
+        )
 
-        assert [failure["leg"] for failure in found["failures"]] == [failed_stage]
-        assert found["hits"]
+        assert "Status: Incomplete" in reply
+        assert re.search(r"\bP\d+[a-z]{4}\b", reply)
         assert run_state.retrieval_failed is False
     finally:
         await store.close()

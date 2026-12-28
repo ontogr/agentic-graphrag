@@ -149,8 +149,11 @@ class RecordGroup(RecordReply):
             the search does not count all matches.
         unavailable: The message of the embedder when it could not answer this
             search, or None.
+        hits_complete: Whether every hit of the search is in the group, even when a
+            part of the search failed.
     """
 
     route: DiscoveryRoute
     searched: bool
     unavailable: str | None = None
+    hits_complete: bool = False

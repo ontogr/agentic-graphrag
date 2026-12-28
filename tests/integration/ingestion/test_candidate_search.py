@@ -104,7 +104,7 @@ def _schema(label: str) -> GraphSchema:
 
 
 async def _open(store: GraphStore, label: str, embedder: Embedder) -> Graph:
-    """Open a client-mode graph, where listing the questions also runs matching."""
+    """Open a client-mode graph, which runs the matching that is still due."""
     return await Graph.open(
         schema=_schema(label),
         graph_store=store,
@@ -156,7 +156,7 @@ class TestCandidateSearch:
             ]
 
     async def test_failed_candidate_search_is_retried(self) -> None:
-        """A failed search keeps the passage; the next listing searches again."""
+        """A failed search keeps the passage; opening the graph searches again."""
         async with isolated_test_store() as (store, _):
             label = validate_identifier(f"Person_{uuid4().hex[:8]}")
             embedder = _FlakyNameEmbedder()
@@ -181,7 +181,8 @@ class TestCandidateSearch:
             )
             assert committed == [{"name": _VOS}]
 
-            item = await _similar_question(graph)
+            reopened = await _open(store, label, embedder)
+            item = await _similar_question(reopened)
             assert card_names(item) == {
                 _VOSS,
                 _VOS,

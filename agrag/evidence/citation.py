@@ -7,7 +7,7 @@ text that was fetched in scope. It does not show that the text supports a claim.
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -25,7 +25,15 @@ from agrag.graphdb.base import GraphStore
 
 _LOGGER = logging.getLogger(__name__)
 _BRACKET = re.compile(r"\[([^\[\]\n]*)(\]|(?=\[|\n|$))")
-_CITATION_LIKE = re.compile(r"ev\w*:|\bev\d+\b|\bE\d+\b|^\d+$", re.I)
+_CITATION_LIKE = re.compile(
+    r"ev\w*:"
+    r"|(?-i:\b[ERCSPD]\d+[a-z]{4}\b)"
+    r"|(?:^|[,;])\s*(?-i:[ERCSPD]\d+[a-z]*)\s*(?=[,;]|$)"
+    r"|^\d+$",
+    re.I,
+)
+_CITATION_WORD_LIKE = re.compile(r"ev\w*:\S*|[ERCSPD]\d+[a-z]*|\d+", re.I)
+_CITATION_TOKEN = re.compile(r"[^,;\s]+")
 
 
 @dataclass(frozen=True)
@@ -76,12 +84,12 @@ def parse_citations(text: str) -> ParsedCitations:
         if text.startswith("(", match.end()):
             continue
         invalid = close != "]"
-        for raw_token in re.split(r"[,;]", body):
-            token = raw_token.strip()
+        for token in re.split(r"[,;\s]+", body):
             try:
                 decode_evidence_id(token)
             except MalformedEvidenceIdError:
-                invalid = True
+                if _CITATION_WORD_LIKE.fullmatch(token.strip(".:!?")):
+                    invalid = True
             else:
                 ids.append(token)
         if invalid:
@@ -89,6 +97,44 @@ def parse_citations(text: str) -> ParsedCitations:
     return ParsedCitations(
         ids=tuple(dict.fromkeys(ids)), malformed_tokens=tuple(malformed)
     )
+
+
+def resolve_citation_handles(
+    text: str, evidence_id_of: Callable[[str], str | None]
+) -> str:
+    """Replace each handle inside citation brackets with the evidence id it names.
+
+    A token that ``evidence_id_of`` does not resolve stays as written, so the
+    citation check reports it. Code spans and Markdown links stay unchanged.
+
+    Args:
+        text: The answer text.
+        evidence_id_of: Returns the evidence id of a handle, or None.
+
+    Returns:
+        The text with the resolved handles replaced.
+    """
+    parts: list[str] = []
+    cursor = 0
+    for match in _BRACKET.finditer(mask_code_spans(text)):
+        body, close = match.groups()
+        if (
+            close != "]"
+            or not _CITATION_LIKE.search(body.strip())
+            or text.startswith("(", match.end())
+        ):
+            continue
+        start, end = match.span(1)
+        parts.append(text[cursor:start])
+        parts.append(
+            _CITATION_TOKEN.sub(
+                lambda token: evidence_id_of(token.group()) or token.group(),
+                text[start:end],
+            )
+        )
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 async def check_citations(

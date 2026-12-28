@@ -475,7 +475,7 @@ indexes for every schema entity label, then the full-text index on chunk
 text. A brand-new database is fully ready,
 including the merge_key uniqueness constraints the global exact-match
 lookup relies on, the embedding vector indexes native search needs, the
-entity name indexes that entity search reads, and the chunk full-text
+entity name indexes that name search reads, and the chunk full-text
 index that evidence search reads, before this call returns. The
 `StoredSchema` label is registered before constraints are set up, so
 its id is unique and only one schema record can be published. Once the

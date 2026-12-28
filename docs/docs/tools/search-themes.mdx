@@ -10,7 +10,7 @@ Search themes finds the themes that match a query. A theme is a community of rel
 | | |
 |---|---|
 | Python function | `search_themes` |
-| Built-in agent tool | `search_themes` |
+| Built-in agent tool | `agrag_search_themes` |
 | MCP tool | `agrag_search_themes` |
 | Required inputs | `query`. Python also needs `store`, `embedder`, and `scope`. |
 | Optional inputs | `limit` (default 5) and `support_limit` (default 3). Python also takes `vector_store`, `settings`, and `timeout`. |
@@ -21,13 +21,13 @@ Search themes finds the themes that match a query. A theme is a community of rel
 
 ## Overview
 
-Passage search finds one passage, and entity search finds one named thing. A broad question, such as "What are the main topics in these documents?", spans many passages, and no single passage answers it. Search themes returns groups of related entities, so one answer can draw on several documents.
+Passage search finds one passage, and graph search finds one named thing. A broad question, such as "What are the main topics in these documents?", spans many passages, and no single passage answers it. Search themes returns groups of related entities, so one answer can draw on several documents.
 
 A theme comes from the last [community detection](../concepts/communities.mdx) run. The query is matched by meaning against the embedding of each community report. Lexical matching is not used. The returned passages come from the graph and its stored chunks, never from the report text.
 
 - Use search themes for a broad question that spans many documents.
 - Use [passage search](./passage-search.mdx) when the answer is a fact in one passage.
-- Use [entity search](./entity-search.mdx) when the question names a thing.
+- Use [graph search](../concepts/retrieval.mdx#how-graph-search-runs) when the question names a thing.
 
 Membership is only as current as the last run. A document added after that run is absent until you run detection again. A passage that is deleted, superseded, or hidden stops appearing at once, without a new run. A theme is hidden after a schema change until community detection runs again.
 
@@ -63,7 +63,7 @@ Import `search_themes` from `agrag.evidence`, and call it as in the example abov
 
 ### In the built-in agent
 
-The agent calls `search_themes` on its own for a broad question. You do not call it. You set the documents the agent can read with the `scope` argument of `build_agent`. A theme search that does not end in `ok`, `no_match`, or `empty_scope`, or that is truncated, marks the run as `partial_retrieval`.
+The agent calls `agrag_search_themes` on its own for a broad question. You do not call it. You set the documents the agent can read with the `scope` argument of `build_agent`. A theme search that does not end in `ok`, `no_match`, or `empty_scope`, or that is truncated, marks the run as `partial_retrieval`.
 
 ### On the MCP server
 
@@ -133,7 +133,7 @@ Passages in a theme rank by the number of distinct members that mention them, th
 ## Related
 
 - [Communities](../concepts/communities.mdx) describes how the themes are built and how their reports are written.
-- [Passage search](./passage-search.mdx) and [entity search](./entity-search.mdx) answer narrower questions.
+- [Passage search](./passage-search.mdx) and [graph search](../concepts/retrieval.mdx#how-graph-search-runs) answer narrower questions.
 - [Fetch evidence](./fetch-evidence.mdx) returns the text behind each passage id.
 - [Detect communities and read reports](../guides/detect-communities.mdx) shows how to run the community detection that themes need.
 - [Agent loop](../concepts/agent-loop.mdx) lists the tools the agent uses.

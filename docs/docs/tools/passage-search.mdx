@@ -86,7 +86,7 @@ lexical (deleted) ok ['ev1:c:f24b301d...d7c4d6ef']
 The semantic search returns the nearest chunks for every query, including a query that no document answers. A hit shows only that a chunk is the nearest one. Read the text of the hit or fetch it to learn whether it answers the question.
 :::
 
-An empty result shows only that no current passage matched. Rephrase the query, switch the mode, or try [entity search](./entity-search.mdx).
+An empty result shows only that no current passage matched. Rephrase the query, switch the mode, or try [graph search](../concepts/retrieval.mdx#how-graph-search-runs).
 
 ## Usage
 
@@ -144,7 +144,7 @@ Each hit has these fields.
 
 | Field | Meaning |
 |---|---|
-| `evidence_id` | The id of the chunk. Pass it to `fetch_evidence`, `navigate_document_tree`, or `check_citations`. |
+| `evidence_id` | The id of the chunk. Pass it to `fetch_evidence`, `agrag_open` with `scope` set to `previous` or `next`, or `check_citations`. |
 | `document_key` | The key of the document. |
 | `title` | The stored document title. |
 | `content_hash` | The content hash of the version the chunk belongs to. |
@@ -167,7 +167,7 @@ Each hit has these fields.
 |---|---|---|
 | `ok` | Every search that ran returned hits. | Fetch the hits you want to use. |
 | `partial` | One search failed and the other returned hits, and `failures` names the failed one. | Treat the list as incomplete. |
-| `no_match` | Every search ran and no visible passage matched. | Rephrase, switch mode, or try entity search. |
+| `no_match` | Every search ran and no visible passage matched. | Rephrase, switch mode, or try graph search. |
 | `empty_scope` | The scope holds no document keys. | Set the scope. |
 | `index_not_ready` | A needed index is missing or not online. | Wait for ingestion to finish, then retry. |
 | `failed` | Every search that ran failed. | Read `failures` and retry. |

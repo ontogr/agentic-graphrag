@@ -1,4 +1,4 @@
-"""Agentic layer: one task-scoped evidence agent over the graph.
+"""Agentic layer: one evidence agent over the graph, optionally run on a task.
 
 ``build_agent`` is imported lazily because it needs the optional ``agents``
 extra. Importing this package does not require that extra.
@@ -7,7 +7,6 @@ extra. Importing this package does not require that extra.
 from typing import TYPE_CHECKING, Any
 
 from agrag.agents.errors import AgentMissingExtraError
-from agrag.agents.ledger import Ledger
 from agrag.agents.result import AgentRunResult
 from agrag.agents.settings import AgentLLMSettings, AgentSettings
 
@@ -31,6 +30,5 @@ __all__ = [
     "AgentMissingExtraError",
     "AgentRunResult",
     "AgentSettings",
-    "Ledger",
     "build_agent",
 ]

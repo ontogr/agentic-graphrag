@@ -44,7 +44,7 @@ from agrag.common.schema_fingerprint import schema_fingerprint
 from agrag.cypher.entities import validate_identifier
 from agrag.cypher.stored_schema import STORED_SCHEMA_LABEL
 from agrag.embedding.base import Embedder
-from agrag.evidence import entity_search, search_evidence
+from agrag.evidence import search_evidence
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion import _cutover
 from agrag.ingestion.errors import DocumentRunInProgressError
@@ -56,11 +56,11 @@ from agrag.loaders.types import ErrorPolicy
 from agrag.schema.errors import (
     SchemaChangeError,
     StaleSchemaError,
-    UnknownSchemaNameError,
 )
 from agrag.schema.stored import read_stored_schema, write_stored_schema
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
+from tests.integration._reads import matched_entities
 from tests.integration._schema_cleanup import drop_schema_for
 from tests.integration.e2e._artifact import write_artifact
 
@@ -500,15 +500,6 @@ class TestSchemaChangeUpdate:
         stored = await read_stored_schema(env.store)
         assert stored is not None
         assert env.place not in {entity.label for entity in stored.entities}
-        with pytest.raises(UnknownSchemaNameError, match=env.place):
-            await entity_search(
-                env.store,
-                _RecordingEmbedder(),
-                "Paris",
-                scope=frozenset({env.key("doc")}),
-                labels=[env.place],
-                mode=EvidenceSearchMode.LEXICAL,
-            )
 
     async def test_description_and_enum_widening_update_the_stored_copy(
         self, env: _Env
@@ -607,15 +598,12 @@ class TestSchemaChangeUpdate:
             env.person,
             env.place,
         }
-        found = await entity_search(
-            env.store,
-            _RecordingEmbedder(),
-            "Paris",
-            scope=frozenset({env.key("doc")}),
-            labels=[env.mentors],
-            mode=EvidenceSearchMode.LEXICAL,
+        [paris] = await env.store.execute_read(
+            f"MATCH (node:{validate_identifier(env.mentors)} {{name: 'Paris'}}) "
+            "RETURN count(node) AS count",
+            {},
         )
-        assert [hit.name for hit in found.hits] == ["Paris"]
+        assert paris["count"] == 1
 
     async def test_add_held_before_commit_is_refused_after_replacement(
         self, env: _Env, monkeypatch: pytest.MonkeyPatch
@@ -716,15 +704,14 @@ class TestSchemaChangeUpdate:
             replace_schema=True,
         )
 
-        found = await entity_search(
+        found = await matched_entities(
             env.store,
             _RecordingEmbedder(),
             "Paris",
             scope=frozenset({env.key("doc")}),
             labels=[env.person, env.mentors],
-            mode=EvidenceSearchMode.LEXICAL,
         )
-        paris = [hit for hit in found.hits if hit.name == "Paris"]
+        paris = [entity for entity in found if entity.name == "Paris"]
         assert len(paris) == 1
         assert paris[0].label == env.mentors
 

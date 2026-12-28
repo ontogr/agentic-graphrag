@@ -24,6 +24,7 @@ from agrag.common.data_models.document import (
     UnitKind,
 )
 from agrag.common.data_models.evidence import EvidenceSearchMode, FetchStatus
+from agrag.common.data_models.expansion import ConnectionKind, RecordKey, RecordKind
 from agrag.common.data_models.extraction import (
     ExtractedClaim,
     ExtractedEntity,
@@ -33,8 +34,6 @@ from agrag.common.data_models.extraction import (
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.provenance import BoundingBox, PageSpan
 from agrag.evidence import (
-    entity_search,
-    explore_relationships,
     fetch_evidence,
     search_evidence,
 )
@@ -44,6 +43,7 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import await_indexes, build_test_store
 from tests.integration._matching import configure_server_model, join_marked
+from tests.integration._reads import linked, matched_entities
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
 
@@ -331,24 +331,26 @@ async def _searched_ids(store: GraphStore, key: str, probe: str) -> list[str]:
 async def _quotes_by_document(
     store: GraphStore, probe: str, keys: frozenset[str]
 ) -> list[tuple[str, str | None]]:
-    """Explore the WORKS_FOR relation of the probe person; list each passage's quote."""
-    found = await entity_search(
+    """List the document and quote of each stated WORKS_FOR link of the probe."""
+    [person] = await matched_entities(
         store,
         BagOfWordsEmbedder(),
         f"Zzxqy Mara Voss {probe}",
         scope=keys,
         labels=["Person"],
-        mode=EvidenceSearchMode.LEXICAL,
         limit=5,
     )
-    [person] = found.hits
-    explored = await explore_relationships(
-        store, person.entity_id, scope=keys, relation_types=["WORKS_FOR"]
+    links = await linked(
+        store,
+        RecordKey(kind=RecordKind.ENTITY, id=person.entity_id),
+        scope=keys,
+        kind=ConnectionKind.ASSERTION,
     )
     return sorted(
-        (passage.document_key, passage.quote)
-        for edge in explored.edges
-        for passage in edge.evidence
+        (source.document_key, source.quote)
+        for link in links
+        if link.stored_edge == "WORKS_FOR"
+        for source in link.sources
     )
 
 
@@ -767,20 +769,22 @@ class TestDocumentPurge:
             assert added.storage.claims_written == 1
             assert await _claims(store, key) == [(f"{probe} first record.", 1, 2)]
 
-            found = await entity_search(
+            found = await matched_entities(
                 store,
                 BagOfWordsEmbedder(),
                 f"Zzxqy {probe}",
                 scope=frozenset({key}),
-                mode=EvidenceSearchMode.LEXICAL,
                 limit=10,
             )
-            assert {hit.label for hit in found.hits} == {"Person", "Organization"}
-            for hit in found.hits:
-                explored = await explore_relationships(
-                    store, hit.entity_id, scope=frozenset({key})
+            assert {entity.label for entity in found} == {"Person", "Organization"}
+            for entity in found:
+                links = await linked(
+                    store,
+                    RecordKey(kind=RecordKind.ENTITY, id=entity.entity_id),
+                    scope=frozenset({key}),
+                    kind=ConnectionKind.ASSERTION,
                 )
-                assert {edge.relation_type for edge in explored.edges} == {"WORKS_FOR"}
+                assert {link.stored_edge for link in links} == {"WORKS_FOR"}
 
             await graph.add(documents=[_prose_document(key, f"{probe} second record.")])
             # The replaced version's claim is deleted with its links.

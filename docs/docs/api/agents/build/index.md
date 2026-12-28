@@ -5,7 +5,7 @@ sidebar_label: build
 
 # `agrag.agents.build` \{#agrag-agents-build}
 
-Build the single task-scoped evidence agent.
+Build the single evidence agent, which can run on a task.
 
 **Functions:**
 

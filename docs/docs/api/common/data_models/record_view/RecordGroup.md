@@ -19,11 +19,19 @@ The rows of one kind of record that a search found.
   the search does not count all matches.
 - [**unavailable**](#agrag-common-data_models-record_view-RecordGroup-unavailable) (<code>str | None</code>) – The message of the embedder when it could not answer this
   search, or None.
+- [**hits_complete**](#agrag-common-data_models-record_view-RecordGroup-hits_complete) (<code>bool</code>) – Whether every hit of the search is in the group, even when a
+  part of the search failed.
 
 ## `coverage` \{#agrag-common-data_models-record_view-RecordGroup-coverage}
 
 ```python
 coverage: EvidenceCoverage
+```
+
+## `hits_complete` \{#agrag-common-data_models-record_view-RecordGroup-hits_complete}
+
+```python
+hits_complete: bool = False
 ```
 
 ## `items` \{#agrag-common-data_models-record_view-RecordGroup-items}

@@ -13,7 +13,7 @@ import anyio
 import pytest
 from mcp import Client
 
-import agrag.mcp_server
+import agrag.evidence
 from agrag.chunking import Chunker
 from agrag.common.data_models.chunk import CHUNK_LABEL
 from agrag.embedding.base import EmbeddingUnavailableError
@@ -40,7 +40,7 @@ _TOOLS = {
     "agrag_find_path",
 }
 _SKILL = (
-    Path(agrag.mcp_server.__file__).parent
+    Path(agrag.evidence.__file__).parent
     / "retrieval_skills"
     / "agrag-retrieval"
     / "SKILL.md"
@@ -402,7 +402,7 @@ class TestRetrievalProfile:
         assert len(guide) > 1
         assert "THIS IS NOT THE END. " in guide[0]
         assert max(len(page.encode()) for page in [*guide, *record, *passages]) <= 4000
-        skill = Path(agrag.mcp_server.__file__).parent / _GUIDE_FILE
+        skill = Path(agrag.evidence.__file__).parent / _GUIDE_FILE
         body = skill.read_text(encoding="utf-8").partition("\n---\n")[2].strip()
         assert _joined(guide, whole_starts=True).count(body) == 1
         joined = _joined(passages, whole_starts=False)

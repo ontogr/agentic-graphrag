@@ -26,7 +26,7 @@ Shared data models used by agrag components.
 - [**dropped**](dropped/index.md) – Counts of items discarded during extraction or merge.
 - [**entity**](entity/index.md) – A permanent graph node for one name in one passage.
 - [**entity_group**](entity_group/index.md) – The matched entities that stand for one thing, and the name they are shown by.
-- [**entity_search**](entity_search/index.md) – Models for entity search and bounded entity exploration.
+- [**entity_search**](entity_search/index.md) – Models for the passages and the support status of entities.
 - [**evidence**](evidence/index.md) – Models for evidence references, search results, fetch outcomes and citations.
 - [**expansion**](expansion/index.md) – Models for the immediate connections of one entity, relation, claim or passage.
 - [**extraction**](extraction/index.md) – Pre-resolution entity, relation and claim mentions produced by an Extractor.
@@ -48,7 +48,6 @@ Shared data models used by agrag components.
 - [**resolved_entity**](resolved_entity/index.md) – Identity clusters for non-destructive entity resolution.
 - [**retention**](retention/index.md) – Models for project-scoped event redaction and task deletion.
 - [**scope**](scope/index.md) – Document scope grammar shared by the evidence and history reads.
-- [**search_result**](search_result/index.md) – One retrieved item, tagged with source and relevance score.
 - [**stage_failure**](stage_failure/index.md) – Per-stage failure record and its per-call cap.
 - [**structure**](structure/index.md) – Stable keys, node ids, reading order and ancestry for the sections of a Document.
 - [**task**](task/index.md) – Models for durable task state: tasks, raw events, steps and resume views.
@@ -84,7 +83,6 @@ Shared data models used by agrag components.
 - [**RelationRecord**](graph_record/RelationRecord.md) – One graph relationship, ready to write.
 - [**RelationType**](graph_schema/RelationType.md) – One kind of relation a schema recognizes.
 - [**ResolvedEntity**](resolved_entity/ResolvedEntity.md) – A cluster of entities that refer to the same thing.
-- [**SearchResult**](search_result/SearchResult.md) – One retrieved item, tagged with where it came from.
 - [**SourceFormat**](document/SourceFormat.md) – A source format that a loader can read.
 - [**SourceHeaderChanges**](decision/SourceHeaderChanges.md) – The source header values that changed during re-ingestion.
 - [**SourceName**](document/SourceName.md) – The source of a passage, as identified by the document loader.

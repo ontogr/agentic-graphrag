@@ -46,7 +46,7 @@ from agrag.evidence.ids import (
     MalformedEvidenceIdError,
     decode_evidence_id,
 )
-from agrag.evidence.navigate import navigate_document_tree
+from agrag.evidence.navigate import read_neighbor_passage
 from agrag.evidence.record_text import (
     claim_text,
     document_text,
@@ -344,19 +344,18 @@ async def _original(
     """
     passage_id = address.passage_id or address.id
     if source_scope in (SourceScope.PREVIOUS, SourceScope.NEXT):
-        found = await navigate_document_tree(
+        found = await read_neighbor_passage(
             view.store,
             passage_id,
             NavigationRelation(source_scope.value),
             scope=view.scope,
-            limit=1,
             timeout=view.timeout,
         )
         if found.status is NavigationStatus.FAILED:
             raise RuntimeError(found.detail)
         if found.status is NavigationStatus.NO_MATCH:
             return {handle: ItemStatus.OK}
-        return {handle: found.items[0] if found.items else None}
+        return {handle: found.item}
     exact = source_scope in (None, SourceScope.EXACT)
     outcome = await _fetch(view, address.id if exact else passage_id)
     return {handle: outcome}

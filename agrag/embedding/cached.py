@@ -20,7 +20,10 @@ class CachedEmbedder(Embedder):
     stored and returned as copies, so callers cannot mutate them.
     """
 
-    def __init__(self, inner: Embedder, *, maxsize: int = 256) -> None:
+    # The search of the retrieval profile compares four texts of each relation in
+    # scope. The default holds the texts of 5,000 relations. Larger graphs embed
+    # again what fell out, so their relation vectors would belong in the graph.
+    def __init__(self, inner: Embedder, *, maxsize: int = 20000) -> None:
         """Build the cached embedder.
 
         Args:
@@ -67,10 +70,13 @@ class CachedEmbedder(Embedder):
             cache.
         """
         unique_texts = list(dict.fromkeys(texts))
+        known: dict[str, list[float]] = {}
         futures: dict[str, asyncio.Future[list[float]]] = {}
         started: list[str] = []
         for text in unique_texts:
-            if self._cache_get(text) is not None:
+            cached = self._cache_get(text)
+            if cached is not None:
+                known[text] = cached
                 continue
             future = self._in_flight.get(text)
             if future is None:
@@ -100,11 +106,8 @@ class CachedEmbedder(Embedder):
 
         results: list[list[float]] = []
         for text in texts:
-            cached = self._cache_get(text)
-            if cached is not None:
-                results.append(list(cached))
-                continue
-            results.append(list(await futures[text]))
+            vector = known[text] if text in known else await futures[text]
+            results.append(list(vector))
         return results
 
     def _cache_get(self, text: str) -> list[float] | None:

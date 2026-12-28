@@ -4,7 +4,6 @@ Writes run as background jobs. These helpers start a job and read it with
 get_job until it reaches a terminal state.
 """
 
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 from mcp import Client
@@ -67,20 +66,18 @@ async def lexical_hits(
     store: GraphStore,
     query: str,
     *keys: str,
-    search: Callable[..., Awaitable[Any]] = search_evidence,
 ) -> list[Any]:
-    """Run a lexical search over the named documents and return the hits.
+    """Run a lexical passage search over the named documents and return the hits.
 
     Args:
         store: The store the search reads.
         query: The words to match.
         *keys: Document keys in the search scope.
-        search: ``search_evidence`` for passages, or ``entity_search`` for entities.
 
     Returns:
         The hits of the search result, best first.
     """
-    result = await search(
+    result = await search_evidence(
         store,
         BagOfWordsEmbedder(),
         query,

@@ -40,6 +40,8 @@ class TestHarness:
         assert set(profiles) == {"harness-test-a", "harness-test-b"}
         for profile in profiles.values():
             assert "execute" in profile.excluded_tools
+            assert {"write_file", "edit_file", "grep"} <= profile.excluded_tools
+            assert "read_file" not in profile.excluded_tools
             assert profile.general_purpose_subagent.enabled is False
 
     def test_importable_without_deepagents_installed(self) -> None:

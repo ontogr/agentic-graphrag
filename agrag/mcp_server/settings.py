@@ -10,6 +10,10 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from agrag.common.data_models.scope import parse_document_scope
+from agrag.evidence.contract import (
+    DEFAULT_REPLY_BYTES,
+    DEFAULT_REQUEST_DEADLINE_SECONDS,
+)
 from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName
 
 
@@ -76,8 +80,10 @@ class McpServerSettings(BaseSettings):
     max_response_chars: int = Field(default=1000000, ge=1)
     # Some clients keep only the ends of a printout above 40,000 bytes, and the
     # printout can hold two replies. The lower bound leaves room for four groups.
-    max_reply_bytes: int = Field(default=20000, ge=4000)
-    request_deadline_seconds: float = Field(default=30.0, gt=0)
+    max_reply_bytes: int = Field(default=DEFAULT_REPLY_BYTES, ge=4000)
+    request_deadline_seconds: float = Field(
+        default=DEFAULT_REQUEST_DEADLINE_SECONDS, gt=0
+    )
     project_id: str = "default"
     agent_id: str = "default"
     read_only: bool = False

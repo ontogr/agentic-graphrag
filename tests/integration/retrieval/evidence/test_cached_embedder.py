@@ -122,6 +122,21 @@ class TestCachedEmbedder:
         assert vectors == [[0.01] * 4, [0.01] * 4]
         assert inner.embed_calls == [["a", "b"], ["c"], ["a"]]
 
+    async def test_batch_larger_than_maxsize_returns_every_vector(self) -> None:
+        """A cached text stays in the result when the same batch evicts it."""
+        inner = _CountingEmbedder()
+        embedder = CachedEmbedder(inner, maxsize=2)
+        await embedder.embed(["keep activity"])
+
+        vectors = await embedder.embed(["keep activity", "a", "b", "c"])
+
+        assert vectors == [
+            [0.01, 2.01, 0.01, 0.01],
+            [0.01] * 4,
+            [0.01] * 4,
+            [0.01] * 4,
+        ]
+
     async def test_dimensions_is_cached(self) -> None:
         """Only the first dimensions call reaches the inner embedder."""
         inner = _CountingEmbedder()

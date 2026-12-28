@@ -6,7 +6,7 @@ sidebar_label: CachedEmbedder
 # `agrag.embedding.cached.CachedEmbedder` \{#agrag-embedding-cached-CachedEmbedder}
 
 ```python
-CachedEmbedder(inner:Embedder, *, maxsize:int = 256) -> None
+CachedEmbedder(inner:Embedder, *, maxsize:int = 20000) -> None
 ```
 
 Bases: <code>[Embedder](../base/Embedder.md)</code>

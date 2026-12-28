@@ -88,7 +88,7 @@ async def _answer_questions(
         scope = frozenset(
             str(path) for path in (dataset / "documents").rglob("*") if path.is_file()
         )
-        for index, item in enumerate(questions):
+        for item in questions:
             # A new agent for each question keeps the run state apart.
             agent = build_agent(
                 graph_store=store,
@@ -98,9 +98,7 @@ async def _answer_questions(
                 agent_id="answer-eval-agent",
                 llm_settings=llm_settings,
             )
-            result = await agent.ainvoke(
-                {"task_name": f"question-{index}", "question": item["question"]}
-            )
+            result = await agent.ainvoke({"question": item["question"]})
             read_cases.append(_read_case(item["question"], item["answer"], result))
             if result["citations"] and not result["invalid_citations"]:
                 cited_cases.append(_cited_case(item["question"], result))

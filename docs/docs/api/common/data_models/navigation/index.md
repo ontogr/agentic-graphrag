@@ -17,4 +17,3 @@ exchanges with callers.
 - [**NavigationRelation**](NavigationRelation.md) – The neighbor relation a navigation call follows.
 - [**NavigationResult**](NavigationResult.md) – The result of one navigation call.
 - [**NavigationStatus**](NavigationStatus.md) – The outcome of a navigation call.
-- [**TruncationReason**](TruncationReason.md) – The bound that cut a navigation result.

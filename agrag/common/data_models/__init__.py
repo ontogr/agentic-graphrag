@@ -33,7 +33,6 @@ from agrag.common.data_models.presets import LEGAL, OPERATIONS, Preset
 from agrag.common.data_models.provenance import PageProvenance, TextProvenance
 from agrag.common.data_models.relation import Relation
 from agrag.common.data_models.resolved_entity import ResolvedEntity
-from agrag.common.data_models.search_result import SearchResult
 from agrag.common.data_models.vector_record import (
     CollectionInfo,
     Distance,
@@ -74,7 +73,6 @@ __all__ = [
     "RelationRecord",
     "RelationType",
     "ResolvedEntity",
-    "SearchResult",
     "SourceFormat",
     "SourceHeaderChanges",
     "SourceName",

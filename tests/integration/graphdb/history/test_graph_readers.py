@@ -4,21 +4,20 @@ from uuid import uuid4
 
 import pytest
 
+from agrag.agents.middleware import RunState
 from agrag.agents.tools.core import make_core_tools
 from agrag.common.data_models.decision import (
     DecisionSupportInput,
     EventSupportInput,
 )
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.task import EventKind, StepResultBasis, StepState
 from agrag.common.data_models.write_result import WriteErrorCode
 from agrag.decisions import DecisionTraces
-from agrag.evidence import entity_search
 from agrag.graphdb.base import GraphStore
 from agrag.history import ConversationHistory
-from agrag.retrieval import RetrievalSettings
 from tests.integration._backend import await_indexes
+from tests.integration._reads import matched_entities
 from tests.integration.retrieval.evidence._corpus import BagOfWordsEmbedder
 
 
@@ -235,17 +234,11 @@ class TestGraphReaders:
         """An agent task that reads another task's history inherits its documents."""
         history, decisions, source_id = await _hidden_source(store, project, documents)
         await history.create_task("reader", "Read earlier work")
-        tools, _ = make_core_tools(
-            graph_store=store,
-            embedder=BagOfWordsEmbedder(),
-            scope=frozenset({documents.keep, documents.harbor}),
+        tools = make_core_tools(
+            run_state=RunState(max_tool_calls=30),
             task_name="reader",
             history=history,
             decisions=decisions,
-            fetched_ids=[],
-            fetched_outcomes=[],
-            max_tool_calls=30,
-            retrieval_settings=RetrievalSettings(),
         )
         arguments = (
             {"task_name": "source", "sequence": 1}
@@ -456,14 +449,13 @@ class TestGraphReaders:
             )
             await await_indexes(store)
 
-            event_entity_search = await entity_search(
+            event_entity_search = await matched_entities(
                 store,
                 BagOfWordsEmbedder(),
                 f"knowledge event {suffix}",
                 scope=frozenset({documents.keep}),
                 labels=["Event"],
                 limit=5,
-                mode=EvidenceSearchMode.LEXICAL,
             )
             stored_events = await history.list_events("coexist")
             decision_search = await decisions.search_decisions(
@@ -481,7 +473,7 @@ class TestGraphReaders:
                 },
             )
 
-            assert [hit.entity_id for hit in event_entity_search.hits] == [
+            assert [hit.entity_id for hit in event_entity_search] == [
                 str(event_entity.id)
             ]
             assert [event.id for event in stored_events.events] == [

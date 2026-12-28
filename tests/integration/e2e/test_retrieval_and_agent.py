@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
-from agrag.common.data_models.evidence import EvidenceSearchMode, EvidenceSearchStatus
+from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
     ExtractionResult,
@@ -20,12 +20,13 @@ from agrag.common.data_models.graph_schema import EntityType, GraphSchema
 from agrag.common.data_models.vector_record import Distance
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.evidence import entity_search, search_evidence
+from agrag.evidence import search_evidence
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import await_indexes, build_test_store
+from tests.integration._reads import matched_entities
 from tests.integration._schema_cleanup import delete_resolved_entities, drop_schema_for
 from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.e2e._artifact import write_artifact
@@ -235,18 +236,16 @@ class TestRetrievalE2E:
         chunks = await self._token_chunks()
         assert len(chunks) == 1
 
-        entity_results = await entity_search(
+        entity_results = await matched_entities(
             self.store,
             self.embedder,
             "Aspirin",
             scope=scope,
             labels=[self.drug_label, self.condition_label],
-            mode=EvidenceSearchMode.LEXICAL,
         )
         own = await self._own_entities()
-        assert entity_results.status is EvidenceSearchStatus.OK
-        found = sorted(hit.name for hit in entity_results.hits if hit.entity_id in own)
-        assert found == ["Aspirin"]
+        found = [hit.name for hit in entity_results if hit.entity_id in own]
+        assert found[0] == "Aspirin"
         entity_names = sorted(own.values())
 
         chunk_results = await search_evidence(
@@ -286,14 +285,13 @@ class TestRetrievalE2E:
             limit=10,
             scope=scope,
         )
-        entities = await entity_search(
+        entities = await matched_entities(
             self.store,
             self.embedder,
             "pain relief",
-            mode=EvidenceSearchMode.SEMANTIC,
             scope=scope,
             labels=[self.drug_label],
         )
 
         assert any(self.token in hit.text for hit in chunks.hits)
-        assert "Ibuprofen" in [hit.name for hit in entities.hits]
+        assert "Ibuprofen" in [hit.name for hit in entities]

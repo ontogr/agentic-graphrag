@@ -2,8 +2,10 @@
 
 Registers, once per process and per provider, the profile that trims
 DeepAgents' generic tool surface for this project's agent: the execute
-tool is excluded and the general-purpose subagent is disabled. The
-registration is a process-global side effect, so it is guarded against
+tool and the filesystem tools other than read_file are excluded, and the
+general-purpose subagent is disabled. read_file stays because DeepAgents saves
+large tool results and compacted conversation to files that the model reads
+with it. The registration is a process-global side effect, so it is guarded against
 re-registration.
 """
 
@@ -47,7 +49,9 @@ def ensure_harness_profile(provider: str) -> None:
     register_harness_profile(
         provider,
         HarnessProfile(
-            excluded_tools=frozenset({"execute"}),
+            excluded_tools=frozenset(
+                {"execute", "ls", "write_file", "edit_file", "delete", "glob", "grep"}
+            ),
             general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
         ),
     )

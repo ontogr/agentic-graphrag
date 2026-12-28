@@ -1,10 +1,10 @@
-"""Integration tests for bounded navigation around one evidence passage.
+"""Integration tests for navigation around one evidence passage.
 
 The fixture writes two documents under keys that carry a per-test run id: a
 sectioned Markdown-style guide and a document with a table. Chunks are cut at
 20 tokens, so each authored paragraph becomes its own chunk and the expected
 neighbors follow directly from the authored order. Each paragraph starts with a
-marker word, and the tests identify items by the marker in their text.
+marker word, and the tests identify passages by the marker in their text.
 """
 
 from collections.abc import AsyncGenerator
@@ -32,12 +32,13 @@ from agrag.common.data_models.evidence import (
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.navigation import (
     NavigationRelation,
+    NavigationResult,
     NavigationStatus,
-    TruncationReason,
 )
 from agrag.common.data_models.provenance import BoundingBox, PageSpan
-from agrag.evidence import fetch_evidence, navigate_document_tree, search_evidence
+from agrag.evidence import fetch_evidence, search_evidence
 from agrag.evidence.ids import encode_evidence_id
+from agrag.evidence.navigate import read_neighbor_passage
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -255,13 +256,13 @@ def _marker_of(text: str) -> str:
     return marker
 
 
-def _markers(items: list) -> list[str]:
-    """Return the marker of each navigation item, in order."""
-    return [_marker_of(item.text) for item in items]
+def _marker_of_neighbor(result: NavigationResult) -> str | None:
+    """Return the marker word of the neighbor that a navigation result holds."""
+    return None if result.item is None else _marker_of(result.item.text)
 
 
 class TestNavigate:
-    """Navigation returns bounded neighbors of one passage in its own version."""
+    """Navigation returns the neighbor of one passage in its own version."""
 
     async def test_previous_and_next_follow_reading_order(
         self, nav_env: NavEnv
@@ -269,135 +270,37 @@ class TestNavigate:
         """Previous and next return the chunks before and after in the document."""
         install = await _id_of(nav_env, "installone", nav_env.guide)
 
-        previous = await navigate_document_tree(
+        previous = await read_neighbor_passage(
             nav_env.store,
             install,
             NavigationRelation.PREVIOUS,
             scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
         )
-        following = await navigate_document_tree(
+        following = await read_neighbor_passage(
             nav_env.store,
             install,
             NavigationRelation.NEXT,
             scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
         )
 
         assert previous.status is NavigationStatus.OK
-        assert _markers(previous.items) == ["setuptwo"]
+        assert _marker_of_neighbor(previous) == "setuptwo"
         assert following.status is NavigationStatus.OK
-        assert _markers(following.items) == ["configureone"]
+        assert _marker_of_neighbor(following) == "configureone"
 
     async def test_first_chunk_has_no_previous_neighbor(self, nav_env: NavEnv) -> None:
         """The first chunk of a document reports no match for previous."""
         first = await _id_of(nav_env, "setupone", nav_env.guide)
 
-        result = await navigate_document_tree(
+        result = await read_neighbor_passage(
             nav_env.store,
             first,
             NavigationRelation.PREVIOUS,
             scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
         )
 
         assert result.status is NavigationStatus.NO_MATCH
-        assert result.items == []
-
-    async def test_parent_returns_the_section_path_and_its_first_passage(
-        self, nav_env: NavEnv
-    ) -> None:
-        """Parent returns the heading path of the section and its passage id."""
-        install = await _id_of(nav_env, "installone", nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            install,
-            NavigationRelation.PARENT,
-            scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert result.status is NavigationStatus.OK
-        [item] = result.items
-        assert item.heading_path == ["Setup", "Install"]
-        assert item.evidence_id == install
-        assert result.multi_section is False
-
-    @pytest.mark.parametrize(
-        ("start", "relation", "expected", "path"),
-        [
-            (
-                "setupone",
-                NavigationRelation.CHILDREN,
-                "setuptwo",
-                ["Setup"],
-            ),
-            (
-                "installone",
-                NavigationRelation.SIBLINGS,
-                "configureone",
-                ["Setup", "Configure"],
-            ),
-            ("usageone", NavigationRelation.SIBLINGS, "setupone", ["Setup"]),
-        ],
-        ids=["children", "nested_siblings", "top_level_siblings"],
-    )
-    async def test_section_relations_return_the_related_passages(
-        self,
-        nav_env: NavEnv,
-        start: str,
-        relation: NavigationRelation,
-        expected: str,
-        path: list[str],
-    ) -> None:
-        """Children share the section, and siblings share the parent section."""
-        evidence_id = await _id_of(nav_env, start, nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            evidence_id,
-            relation,
-            scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert result.status is NavigationStatus.OK
-        assert _markers(result.items) == [expected]
-        assert result.items[0].heading_path == path
-
-    @pytest.mark.parametrize(
-        ("limit", "max_chars", "reason"),
-        [(1, 10_000, TruncationReason.LIMIT), (5, 30, TruncationReason.CHARS)],
-        ids=["limit", "chars"],
-    )
-    async def test_a_small_bound_keeps_the_first_item_whole_and_says_why(
-        self,
-        nav_env: NavEnv,
-        limit: int,
-        max_chars: int,
-        reason: TruncationReason,
-    ) -> None:
-        """Later items are dropped, and the first stays whole even over budget."""
-        usage = await _id_of(nav_env, "usageone", nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            usage,
-            NavigationRelation.CHILDREN,
-            scope=frozenset({nav_env.guide}),
-            limit=limit,
-            max_chars=max_chars,
-        )
-
-        assert [item.text for item in result.items] == [_paragraph("usagetwo")]
-        assert result.truncated is True
-        assert result.truncated_by == [reason]
+        assert result.item is None
 
     async def test_out_of_scope_and_missing_ids_give_the_same_answer(
         self, nav_env: NavEnv
@@ -415,64 +318,22 @@ class TestNavigate:
             )
         )
 
-        out_of_scope = await navigate_document_tree(
+        out_of_scope = await read_neighbor_passage(
             nav_env.store,
             install,
             NavigationRelation.NEXT,
             scope=frozenset({nav_env.prices}),
-            limit=5,
-            max_chars=10_000,
         )
-        missing = await navigate_document_tree(
+        missing = await read_neighbor_passage(
             nav_env.store,
             missing_document,
             NavigationRelation.NEXT,
             scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
         )
 
         assert out_of_scope.status is NavigationStatus.UNAVAILABLE
         assert missing.status is NavigationStatus.UNAVAILABLE
         assert out_of_scope.model_dump() == missing.model_dump()
-
-    async def test_table_context_keeps_the_header_in_every_row_group(
-        self, nav_env: NavEnv
-    ) -> None:
-        """Each table item in table context repeats the header row."""
-        middle = await _id_of(nav_env, "fruit5", nav_env.prices)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            middle,
-            NavigationRelation.TABLE_CONTEXT,
-            scope=frozenset({nav_env.prices}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert result.status is NavigationStatus.OK
-        assert len(result.items) == 3
-        assert all("| item | cost | note |" in item.text for item in result.items)
-        assert all(item.kind == "table" for item in result.items)
-        assert any("fruit5" in item.text for item in result.items)
-
-    async def test_table_context_of_a_text_passage_is_no_match(
-        self, nav_env: NavEnv
-    ) -> None:
-        """A text passage has no table context."""
-        install = await _id_of(nav_env, "installone", nav_env.guide)
-
-        result = await navigate_document_tree(
-            nav_env.store,
-            install,
-            NavigationRelation.TABLE_CONTEXT,
-            scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
-        )
-
-        assert result.status is NavigationStatus.NO_MATCH
 
     async def test_superseded_id_navigates_its_own_version(
         self, nav_env: NavEnv
@@ -484,16 +345,14 @@ class TestNavigate:
             text="A new guide with one plain paragraph about the changed layout.",
         )
 
-        result = await navigate_document_tree(
+        result = await read_neighbor_passage(
             nav_env.store,
             old_install,
             NavigationRelation.NEXT,
             scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
         )
 
-        assert _markers(result.items) == ["configureone"]
+        assert _marker_of_neighbor(result) == "configureone"
         assert result.version_status is VersionStatus.EARLIER_INGEST
 
     async def test_deleted_id_is_unavailable_when_navigating(
@@ -501,29 +360,25 @@ class TestNavigate:
     ) -> None:
         """Deleting a document makes its retained passage unavailable to navigation."""
         old_install = await _id_of(nav_env, "installone", nav_env.guide)
-        before_delete = await navigate_document_tree(
+        before_delete = await read_neighbor_passage(
             nav_env.store,
             old_install,
             NavigationRelation.NEXT,
             scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
         )
         assert before_delete.status is NavigationStatus.OK
-        assert _markers(before_delete.items) == ["configureone"]
+        assert _marker_of_neighbor(before_delete) == "configureone"
         await nav_env.graph.delete_document(nav_env.guide)
 
-        result = await navigate_document_tree(
+        result = await read_neighbor_passage(
             nav_env.store,
             old_install,
             NavigationRelation.NEXT,
             scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
         )
 
         assert result.status is NavigationStatus.UNAVAILABLE
-        assert result.items == []
+        assert result.item is None
         assert result.version_status is None
 
     async def test_items_of_a_headed_document_resolve_through_fetch(
@@ -536,23 +391,11 @@ class TestNavigate:
         """
         install = await _id_of(nav_env, "installone", nav_env.guide)
         scope = frozenset({nav_env.guide})
-        items = []
-        for relation in (
-            NavigationRelation.PARENT,
-            NavigationRelation.PREVIOUS,
-            NavigationRelation.NEXT,
-            NavigationRelation.SIBLINGS,
-            NavigationRelation.CHILDREN,
-        ):
-            result = await navigate_document_tree(
-                nav_env.store,
-                install,
-                relation,
-                scope=scope,
-                limit=5,
-                max_chars=10_000,
-            )
-            items.extend(result.items)
+        neighbors = [
+            await read_neighbor_passage(nav_env.store, install, relation, scope=scope)
+            for relation in (NavigationRelation.PREVIOUS, NavigationRelation.NEXT)
+        ]
+        items = [result.item for result in neighbors if result.item is not None]
 
         fetched = await fetch_evidence(
             nav_env.store,
@@ -570,31 +413,12 @@ class TestNavigate:
 
     async def test_malformed_id_is_reported_as_malformed(self, nav_env: NavEnv) -> None:
         """An id that does not decode gives the malformed status."""
-        result = await navigate_document_tree(
+        result = await read_neighbor_passage(
             nav_env.store,
             "not-an-evidence-id",
-            NavigationRelation.PARENT,
+            NavigationRelation.PREVIOUS,
             scope=frozenset({nav_env.guide}),
-            limit=5,
-            max_chars=10_000,
         )
 
         assert result.status is NavigationStatus.MALFORMED
-        assert result.items == []
-
-    @pytest.mark.parametrize("limit", [0, 51])
-    async def test_rejects_a_limit_outside_one_to_fifty(
-        self, nav_env: NavEnv, limit: int
-    ) -> None:
-        """A limit below one or above fifty raises ValueError."""
-        install = await _id_of(nav_env, "installone", nav_env.guide)
-
-        with pytest.raises(ValueError):
-            await navigate_document_tree(
-                nav_env.store,
-                install,
-                NavigationRelation.NEXT,
-                scope=frozenset({nav_env.guide}),
-                limit=limit,
-                max_chars=100,
-            )
+        assert result.item is None

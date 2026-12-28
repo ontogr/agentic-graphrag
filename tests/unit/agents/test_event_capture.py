@@ -15,14 +15,12 @@ from langgraph.errors import GraphBubbleUp
 
 from agrag.agents.middleware import RunState, TaskEventMiddleware, record_event_or_flag
 from agrag.agents.tools.core import make_core_tools
-from agrag.common.data_models.evidence import EvidenceSearchResult, EvidenceSearchStatus
 from agrag.common.data_models.task import (
     EventKind,
     SetStepResult,
     StepKind,
     StepState,
 )
-from agrag.retrieval import RetrievalSettings
 
 
 class _ScriptedModel(BaseChatModel):
@@ -101,6 +99,7 @@ class _InMemoryHistory:
         kind: StepKind = StepKind.OTHER,
         result_event_sequence: int | None = None,
         request_id: str | None = None,
+        **options: Any,
     ) -> SetStepResult:
         """Keep the latest state and result event of each step."""
         self.steps[name] = (state, result_event_sequence)
@@ -331,39 +330,27 @@ class TestRecordEventOrFlag:
 class TestToolBudgetAdmission:
     """TaskEventMiddleware alone admits calls against the run budget."""
 
-    async def test_core_tool_does_not_admit_or_record_its_own_call(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_core_tool_does_not_admit_or_record_its_own_call(self) -> None:
         """Two core-tool calls fit a budget of two and are recorded once each."""
-
-        async def fake_search_evidence(
-            *args: object, **kwargs: object
-        ) -> EvidenceSearchResult:
-            return EvidenceSearchResult(status=EvidenceSearchStatus.NO_MATCH)
-
-        monkeypatch.setattr(
-            "agrag.agents.tools.core.search_evidence", fake_search_evidence
-        )
         history = _InMemoryHistory()
-        tools, run_state = make_core_tools(
-            graph_store=object(),
-            embedder=object(),
-            scope=frozenset({"doc"}),
+        run_state = RunState(max_tool_calls=2)
+        tools = make_core_tools(
+            run_state=run_state,
             task_name="task",
             history=history,
             decisions=object(),
-            fetched_ids=[],
-            fetched_outcomes=[],
-            max_tool_calls=2,
-            retrieval_settings=RetrievalSettings(),
         )
         model = _ScriptedModel(
             replies=[
                 AIMessage(
                     content="",
                     tool_calls=[
-                        {"name": "search_evidence", "args": {"query": q}, "id": q}
-                        for q in ("a", "b")
+                        {
+                            "name": "set_step",
+                            "args": {"name": step, "state": "in_progress"},
+                            "id": step,
+                        }
+                        for step in ("a", "b")
                     ],
                 ),
                 AIMessage(content="done"),

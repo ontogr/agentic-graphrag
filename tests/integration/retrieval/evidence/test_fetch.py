@@ -28,11 +28,9 @@ from agrag.common.data_models.evidence import (
     FetchStatus,
     VersionStatus,
 )
-from agrag.common.data_models.navigation import NavigationRelation, NavigationStatus
 from agrag.evidence import (
     check_citations,
     fetch_evidence,
-    navigate_document_tree,
     search_evidence,
 )
 from agrag.evidence.ids import encode_evidence_id
@@ -356,26 +354,16 @@ class TestHeadedChunkSpans:
         assert outcome.status is FetchStatus.OK
         assert outcome.text == text[start:end]
 
-    async def test_headed_chunk_span_navigates_and_cites_its_source_text(
+    async def test_headed_chunk_span_fetches_and_cites_its_source_text(
         self, evidence_env: EvidenceEnv
     ) -> None:
-        """A headed span resolves for navigation and cites a fetched range."""
+        """A headed span fetches its own text and cites a range of it."""
         key = evidence_env.key("headed-roundtrip")
         await evidence_env.graph.add(documents=[make_headed_document(key)])
         start = HEADED_TEXT.index(HEADED_BODY[0])
         end = start + len(HEADED_BODY[0])
         span_id = span_evidence_id(key, HEADED_TEXT, start, end)
         scope = frozenset({key})
-
-        navigation = await navigate_document_tree(
-            evidence_env.store,
-            span_id,
-            NavigationRelation.PARENT,
-            scope=scope,
-        )
-
-        assert navigation.status is NavigationStatus.OK
-        assert navigation.items[0].heading_path == [HEADED_HEADING]
 
         fetched = await _fetch_one(evidence_env, span_id, scope_keys=scope)
         assert fetched.status is FetchStatus.OK

@@ -106,6 +106,8 @@ class _Found:
         searched: Whether the route ran at all.
         following: For passages, the cursor of the next page.
         unavailable: Why the embedder could not answer, when it said so.
+        hits_complete: Whether every hit of the route is in ``records``, even when
+            a part of the search failed. A failed rerank does not remove a hit.
     """
 
     records: Sequence[Record]
@@ -114,6 +116,7 @@ class _Found:
     searched: bool = True
     following: str | None = None
     unavailable: str | None = None
+    hits_complete: bool = False
 
 
 async def search_records(
@@ -374,6 +377,7 @@ async def _passages(
             " ".join(notes),
             whole=not result.failures,
             following=result.next_cursor,
+            hits_complete=result.coverage is not EvidenceCoverage.INTERRUPTED,
         )
     }
 
@@ -470,6 +474,7 @@ def _group(
         route=request.route,
         searched=found.searched,
         unavailable=found.unavailable,
+        hits_complete=found.hits_complete,
         **reply.model_dump(exclude={"next_cursor"}),
         next_cursor=following,
     )

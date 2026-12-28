@@ -110,9 +110,10 @@ These 0.0.9 tools are gone. Call the replacement in the second column.
 
 | 0.0.9 tool | Now |
 | --- | --- |
-| `search_evidence`, `entity_search` | `agrag_search`, with `target` set to the kind of record you want. |
+| `search_evidence`, `entity_search` | `agrag_search`, with `target` set to `passages` or `entities`, or to `graph` for every kind. |
 | `fetch_evidence` | `agrag_open` with the ids of the records or original text. |
-| `navigate_document_tree` | `agrag_open` with `scope` set to `previous` or `next` for a passage, or `agrag_list_neighbors` for its links. |
+| `navigate_document_tree` with `previous` or `next` | `agrag_open` with `scope` set to `previous` or `next` for a passage. |
+| `navigate_document_tree` with `parent`, `children`, `siblings`, or `table_context` | No replacement. Walk the passages in reading order with `agrag_open` and `scope` set to `previous` or `next`. |
 | `explore_relationships` | `agrag_list_neighbors` with `kind` set to `relationships`, or `agrag_find_path` for the chains between two entities. |
 | `check_citations` | No tool. The server checks the cited sources when a decision is recorded. |
 | `allow_match` | `agrag_lift_keep_apart`. |

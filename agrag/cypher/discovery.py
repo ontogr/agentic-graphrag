@@ -27,7 +27,7 @@ _CHOSEN_RELATIONS: dict[RelationChoice | None, str] = {
 def scoped_entities_query(*, by_id: bool = False, vectors: bool = True) -> str:
     """Build the query that returns the committed entities a scope mentions.
 
-    Superseded passages count, as they do in entity search. The caller marks an
+    Superseded passages count, as they do in search. The caller marks an
     entity that has no current passage.
 
     Args:

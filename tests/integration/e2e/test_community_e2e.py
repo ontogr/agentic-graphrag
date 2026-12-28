@@ -10,7 +10,6 @@ import pytest
 from agrag.common.data_models.chunk import CHUNK_FULLTEXT_PROPERTIES, CHUNK_LABEL, Chunk
 from agrag.common.data_models.community import COMMUNITY_LABEL, Community
 from agrag.common.data_models.entity import Entity
-from agrag.common.data_models.evidence import EvidenceSearchStatus
 from agrag.common.data_models.extraction import (
     ExtractedEntity,
     ExtractedRelation,
@@ -21,12 +20,13 @@ from agrag.common.data_models.graph_schema import EntityType, GraphSchema, Relat
 from agrag.common.data_models.vector_record import Distance
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.evidence import entity_search, search_themes
+from agrag.evidence import search_themes
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import await_indexes, build_test_store
+from tests.integration._reads import matched_entities
 from tests.integration._schema_cleanup import delete_resolved_entities, drop_schema_for
 from tests.integration._schema_fixtures import publish_fixture_schema
 from tests.integration.e2e._artifact import write_artifact
@@ -380,17 +380,14 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
                 assert len(community.embedding) == dim
             own_ids = {community.id for community in own}
             scope = frozenset({support_key})
-            found_entities = await entity_search(
+            found_entities = await matched_entities(
                 store,
                 embedder,
                 "Acme works",
                 scope=scope,
                 labels=[person_label, org_label],
             )
-            assert found_entities.status is EvidenceSearchStatus.OK
-            assert any(
-                hit.name in set(names_by_id.values()) for hit in found_entities.hits
-            )
+            assert any(hit.name in set(names_by_id.values()) for hit in found_entities)
             thematic = await search_themes(
                 store, embedder, "Acme community", scope=scope
             )
@@ -409,7 +406,7 @@ async def test_community_via_store_e2e() -> None:  # noqa: PLR0915
                         for m in members
                     ),
                     "embedding_dim": dim,
-                    "entity_search_finds_entity": True,
+                    "matched_entities_find_entity": True,
                     "thematic_finds_own_community": True,
                 },
             )
@@ -540,16 +537,14 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
             assert report_member_ids.isdisjoint(residue_ids)
             own_ids = {community.id for community in own}
             scope = frozenset({support_key})
-            found_entities = await entity_search(
+            found_entities = await matched_entities(
                 store,
                 embedder,
                 "Acme works",
                 scope=scope,
                 labels=[person_label, org_label],
             )
-            assert any(
-                hit.name in set(names_by_id.values()) for hit in found_entities.hits
-            )
+            assert any(hit.name in set(names_by_id.values()) for hit in found_entities)
             thematic = await search_themes(store, embedder, "community", scope=scope)
             thematic_own = {theme.theme_id for theme in thematic.themes} & {
                 str(community_id) for community_id in own_ids
@@ -560,7 +555,7 @@ async def test_community_via_graph_add_e2e() -> None:  # noqa: PLR0915
                 {
                     "communities": member_sets,
                     "unrelated_community_excluded": True,
-                    "entity_search_finds_entity": True,
+                    "matched_entities_find_entity": True,
                     "thematic_finds_own_community": True,
                 },
             )

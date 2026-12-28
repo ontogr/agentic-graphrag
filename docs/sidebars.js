@@ -66,16 +66,12 @@ const sidebars = {
       section('Search tools', [
         'tools/example-setup',
         'tools/passage-search',
-        'tools/entity-search',
         'tools/search-themes',
-        'tools/explore-relationships',
-        'tools/navigate-document-tree',
         'tools/fetch-evidence',
         'tools/check-citations',
       ]),
       section('How search works', [
         'concepts/how-passage-search-works',
-        'concepts/how-entity-search-works',
         'concepts/evidence-and-citations',
       ]),
       'guides/find-and-cite-evidence',

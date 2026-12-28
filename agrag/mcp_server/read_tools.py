@@ -43,6 +43,8 @@ from agrag.evidence._shared import resolve_document_scope
 from agrag.evidence.contract import (
     DEFAULT_SUPPORT_LIMIT,
     DEFAULT_THEME_LIMIT,
+    SEARCH_THEMES,
+    SEARCH_THEMES_TOOL,
     Query,
     SupportLimit,
     ThemeLimit,
@@ -66,10 +68,7 @@ from agrag.mcp_server.attribution import (
     delivered_decision_ids,
     delivered_document_keys,
 )
-from agrag.mcp_server.descriptions import (
-    GET_SCHEMA,
-    SEARCH_THEMES,
-)
+from agrag.mcp_server.descriptions import GET_SCHEMA
 from agrag.mcp_server.jobs import JobManager
 from agrag.mcp_server.results import bounded_result, bounded_value
 from agrag.mcp_server.sessions import SessionRegistry, SessionState
@@ -162,7 +161,7 @@ def register_evidence_read_tools(
     """
 
     @server.tool(
-        name="agrag_search_themes",
+        name=SEARCH_THEMES_TOOL,
         annotations=_READ_ONLY,
         description=SEARCH_THEMES,
     )

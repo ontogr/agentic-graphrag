@@ -68,54 +68,25 @@ asyncio.run(main())
 
 `check_citations` returns a `CitationResult` whose `checks` list holds one verdict for each cited id. A verdict is `valid` when you fetched the id in scope. The other verdicts are `not_fetched`, `unavailable`, `malformed`, and `failed`. `failed` means the document scope could not be read, so every id in that call gets `failed`.
 
-## Move around a passage
+## Read neighbors and links
 
-`navigate_document_tree` takes an evidence id and a relation, and returns the neighboring text. Add the snippets in this and the next two sections inside the `try` block of the example above.
+`EvidenceReader` answers graph search, neighbor, and path questions for one document scope. It returns text replies with ids, so the ids in a reply work in the next call.
 
 ```python notest
-from agrag.common.data_models.navigation import NavigationRelation
-from agrag.evidence import navigate_document_tree
+from agrag.evidence import EvidenceReader
+
+reader = EvidenceReader(store, embedder, document_scope=scope)
+found = await reader.search("Charles Babbage", target="entities")
+print(found.text)
 
 if ids:
-    result = await navigate_document_tree(
-        store,
-        ids[0],
-        NavigationRelation.PARENT,
-        scope=scope,
-        limit=5,
-        max_chars=4000,
-    )
-    for item in result.items:
-        print(item.heading_path, item.text)
-else:
-    print("No passages matched the search.")
+    following = await reader.open_ids([ids[0]], scope="next")
+    print(following.text)
 ```
 
-The relations are `parent`, `children`, `siblings`, `previous`, `next`, and `table_context`. The last one returns the rows around a table cell. The result lists up to `limit` items. A passage is never cut. When the `max_chars` budget runs out, the later items are dropped whole, `truncated` is `true`, and `truncated_by` includes `chars`. The first item is always returned, even when it is longer than `max_chars`.
+`reader.search` returns a `SearchReply` with the groups of each kind. `open_ids` with `scope` set to `previous` or `next` returns the passage beside an evidence id, in the same document version. The reader keeps its own view of the ids it has shown, so call it on the same reader for every step.
 
-## Search entities and explore relations
-
-`entity_search` searches entity names lexically and entity embeddings semantically. Each hit carries up to `support_limit` passages that mention the entity. `explore_relationships` follows the relations of an entity outward.
-
-```python notest
-from agrag.evidence import entity_search, explore_relationships
-
-entities = await entity_search(
-    store, embedder, "Charles Babbage", scope=scope, limit=5
-)
-if entities.hits:
-    hit = entities.hits[0]
-    for passage in hit.support:
-        print(passage)
-
-    graph_view = await explore_relationships(store, hit.entity_id, scope=scope, depth=1)
-    for edge in graph_view.edges:
-        print(edge)
-else:
-    print("No entities matched the search.")
-```
-
-`explore_relationships` walks at most two steps from the entity. An edge is an assertion when a passage in scope supports it, and a path when the relation has no source passage. The result lists the bounds that cut the walk in `truncated_by`.
+`reader.list_neighbors` lists the stored links of records that a reply showed, one step away. `reader.find_path` lists the shortest chains of stored relationships between two entities. Each chain is a stored arrow, and it does not establish cause. [Retrieval](../concepts/retrieval.mdx#how-graph-search-runs) describes the statuses and limits of these calls.
 
 ## Render numbered references
 
@@ -139,7 +110,7 @@ Pass only ids that `check_citations` marked valid, together with the fetch outco
 ## Related
 
 - [Retrieval](../concepts/retrieval.mdx) compares the strategies and shows which tool fits a question.
-- [Passage search](../tools/passage-search.mdx), [Entity search](../tools/entity-search.mdx), [Explore relationships](../tools/explore-relationships.mdx), [Document tree navigation](../tools/navigate-document-tree.mdx), [Fetch evidence](../tools/fetch-evidence.mdx), and [Check citations](../tools/check-citations.mdx) list the inputs, the result fields, and the statuses of each call.
+- [Passage search](../tools/passage-search.mdx), [Fetch evidence](../tools/fetch-evidence.mdx), and [Check citations](../tools/check-citations.mdx) list the inputs, the result fields, and the statuses of each call.
 - [Evidence ids and citations](../concepts/evidence-and-citations.mdx) describes id formats, fetch statuses, and citation verdicts.
 - Explanation: [Agent loop](../concepts/agent-loop.mdx) describes how one task-scoped agent turns a question into a cited answer with these functions.
 - How-to: [Run the MCP server](./run-the-mcp-server.mdx) gives an MCP client read tools for search, reading records by id, and paths between entities.

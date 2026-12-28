@@ -90,7 +90,7 @@ finally:
     await graph_store.close()
 ```
 
-`Graph.open` creates the four collections and checks their dimensions and distance metric on reopening. With Qdrant configured, ingestion stores no embedding property on graph nodes and creates no graph vector indexes. Each external search result is joined back to graph data before visibility and document scope are applied. An `entity_search` call with `labels` matches any requested label, including ancestor labels.
+`Graph.open` creates the four collections and checks their dimensions and distance metric on reopening. With Qdrant configured, ingestion stores no embedding property on graph nodes and creates no graph vector indexes. Each external search result is joined back to graph data before visibility and document scope are applied. A graph search for entities with a label matches that label, including nodes that carry it as an ancestor label.
 
 Dense scores use the graph-native scale. Hybrid search uses Qdrant's weighted reciprocal rank fusion over dense and BM25 results. `RETRIEVAL_HYBRID_ALPHA` defaults to `0.5`; `1.0` returns dense order and graph-native dense scores, `0.0` returns BM25 order and scores while omitting nonmatches, and intermediate values return weighted RRF scores. Treat scores from the hybrid API as ranking values, not a common similarity scale across alpha settings. Resolution candidate searches remain dense. Qdrant searches are capped at 16384 results per call.
 

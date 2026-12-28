@@ -6,7 +6,7 @@ sidebar_label: make_core_tools
 # `agrag.agents.tools.core.make_core_tools` \{#agrag-agents-tools-core-make_core_tools}
 
 ```python
-make_core_tools(*, graph_store:GraphStore, embedder:Embedder, scope:frozenset[str], task_name:str, history:ConversationHistory, decisions:DecisionTraces, fetched_ids:list[str], fetched_outcomes:Sequence[FetchOutcome], max_tool_calls:int, retrieval_settings:RetrievalSettings, reranker:Reranker | None = None, timeout:float | None = None, vector_store:VectorStore | None = None) -> tuple[list[BaseTool], RunState]
+make_core_tools(*, run_state:RunState, task_name:str, history:ConversationHistory, decisions:DecisionTraces) -> list[BaseTool]
 ```
 
-Bind evidence, history, and decision tools to one trusted task scope.
+Bind history and decision tools to one trusted task scope and run.

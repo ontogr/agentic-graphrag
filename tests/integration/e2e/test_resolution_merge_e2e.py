@@ -38,7 +38,6 @@ from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResul
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, PropertySpec
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
-from agrag.evidence import entity_search
 from agrag.graphdb.base import GraphStore
 from agrag.ingestion.extract import Extractor
 from agrag.ingestion.graph import Graph
@@ -57,6 +56,7 @@ from tests.integration._matching import (
     configure_server_model,
     keep_apart,
 )
+from tests.integration._reads import matched_entities
 from tests.integration._schema_cleanup import drop_schema_for
 from tests.integration.e2e._artifact import write_artifact
 
@@ -272,7 +272,7 @@ async def _search_names(w: _World, query: str) -> list[dict[str, Any]]:
     observed through the cluster and vector reads, not through search. Hits of
     other labels come from other runs sharing the database and are left out.
     """
-    found = await entity_search(
+    found = await matched_entities(
         w.store,
         w.embedder,
         query,
@@ -287,7 +287,7 @@ async def _search_names(w: _World, query: str) -> list[dict[str, Any]]:
             "id": hit.entity_id,
             "result": hit,
         }
-        for hit in found.hits
+        for hit in found
     ]
 
 
