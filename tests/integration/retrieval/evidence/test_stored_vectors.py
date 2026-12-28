@@ -28,6 +28,7 @@ from agrag.embedding.cached import CachedEmbedder
 from agrag.evidence import discover
 from agrag.graphdb.base import GraphStore
 from tests.integration._backend import isolated_test_store
+from tests.integration._cutover_job import age_lease
 from tests.integration._fake_vector_store import FakeVectorStore
 from tests.integration._matching import (
     configure_server_model,
@@ -287,7 +288,6 @@ class TestRelationRecordsInAnExternalStore:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Records that the graph could not list are reported and can be purged."""
-        monkeypatch.setenv("CUTOVER_JOB_LEASE_TTL_SECONDS", "1")
         async with isolated_test_store() as (store, _):
             vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
             graph = await open_mill(store, vector_store=vector_store, documents={})
@@ -310,9 +310,9 @@ class TestRelationRecordsInAnExternalStore:
                 )
             written = await _stored_texts(vector_store)
             # The job of a document with a cleanup failure is finished by the next
-            # open, once its lease ends.
+            # open once its lease ends, so end the lease here.
+            await age_lease(store, NOTES)
             await graph.close()
-            await asyncio.sleep(1.5)
             graph = await open_mill(store, vector_store=vector_store, documents={})
             await graph.purge_document(NOTES)
             left = await _stored_texts(vector_store)

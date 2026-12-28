@@ -51,6 +51,7 @@ from agrag.ingestion.resolved_entities import (
 from agrag.ingestion.settings import CutoverJobSettings, ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
 from tests.integration._backend import build_test_store
+from tests.integration._cutover_job import age_lease
 from tests.integration._matching import configure_server_model, join_marked
 
 
@@ -300,7 +301,7 @@ async def _reopen_until_settled(
             job_state = await _job_status(store, key)
             if job_state in (None, "done") and not await _run_is_running(store, key):
                 return
-            await _age_lease(store, key)
+            await age_lease(store, key)
             await Graph.open(
                 schema=DEFAULT_SCHEMA,
                 graph_store=store,
@@ -343,15 +344,6 @@ async def _run_is_running(store: GraphStore, key: str) -> bool:
     """Return whether one document's run is still running and needs an open."""
     record = await read_run(store, key)
     return record is not None and record.state is DocumentRunState.RUNNING
-
-
-async def _age_lease(store: GraphStore, key: str) -> None:
-    """Push a job's lease into the past, as a dead worker's would be."""
-    await store.execute_write(
-        "MATCH (job:CutoverJob {document_key: $key}) "
-        "SET job.lease_expires_at_ms = timestamp() - 3600000",
-        {"key": key},
-    )
 
 
 async def _claim_count(store: GraphStore, chunk_ids: set[str]) -> int:
