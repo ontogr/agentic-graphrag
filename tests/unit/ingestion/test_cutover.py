@@ -17,7 +17,6 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import DeferredWrites
 from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.cutover_job_write import (
@@ -185,11 +184,7 @@ class _FakeCutoverStore:
         return []
 
     def _commit(self, params: dict[str, Any]) -> list[dict[str, Any]]:
-        rows = self._transition(params, "pending", "committed")
-        for job in self.jobs.values():
-            if rows and job["id"] == rows[0]["id"]:
-                job["component_seed_ids"] = params["component_seed_ids"]
-        return rows
+        return self._transition(params, "pending", "committed")
 
     def _renew(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         """Extend the lease of the job holding the caller's token."""
@@ -407,11 +402,6 @@ def _write_job(pending_write, cleanup=_noop_cleanup, **kwargs) -> dict[str, Any]
         "created_entity_ids": [],
         **kwargs,
     }
-
-
-def _entity(entity_id: UUID) -> Entity:
-    """Build a raw Entity with a fixed id."""
-    return Entity(id=entity_id, label="Person", name=str(entity_id))
 
 
 def _tag_node(job_id: UUID) -> dict[str, Any]:
@@ -798,71 +788,3 @@ class TestAmbiguousCommit:
             await run_cutover_job(**_write_job(pending, graph_store=store))
 
         assert rollback_job_query() not in store.executed
-
-
-class TestRunCutoverJobComponentSeeds:
-    """The commit records which components the cleanup phase must rebuild."""
-
-    async def test_commit_records_one_seed_per_component(self) -> None:
-        """The job keeps the lowest id of each component for cleanup and recovery."""
-        store = _FakeCutoverStore()
-        low, high, other_low, other_high = sorted(uuid4() for _ in range(4))
-        components = [
-            ([], [_entity(high), _entity(low)]),
-            ([], [_entity(other_high), _entity(other_low)]),
-        ]
-        received: list[tuple[list[UUID], list[UUID]]] = []
-
-        async def pending(job_id: UUID) -> None:
-            return None
-
-        async def cleanup(
-            affected: list[UUID],
-            seeds: list[UUID],
-            created: list[UUID],
-            _vector_work: VectorWork,
-        ) -> None:
-            received.append((affected, seeds))
-
-        affected = [uuid4()]
-        await run_cutover_job(
-            **_write_job(
-                pending,
-                cleanup,
-                graph_store=store,
-                affected_entity_ids=affected,
-                components=components,
-            )
-        )
-
-        expected = sorted([low, other_low], key=str)
-        assert sorted(store.jobs["doc-1"]["component_seed_ids"]) == [
-            str(seed) for seed in expected
-        ]
-        assert len(received) == 1
-        assert received[0][0] == affected
-        assert sorted(received[0][1], key=str) == expected
-
-    async def test_components_found_by_pending_write_are_recorded(self) -> None:
-        """A component appended while pending_write runs still reaches cleanup."""
-        store = _FakeCutoverStore()
-        components: list[Any] = []
-        low, high = UUID(int=1), UUID(int=2)
-        received: list[list[UUID]] = []
-
-        async def pending(job_id: UUID) -> None:
-            components.append(([], [_entity(high), _entity(low)]))
-
-        async def cleanup(
-            affected: list[UUID],
-            seeds: list[UUID],
-            created: list[UUID],
-            _vector_work: VectorWork,
-        ) -> None:
-            received.append(seeds)
-
-        await run_cutover_job(
-            **_write_job(pending, cleanup, graph_store=store, components=components)
-        )
-
-        assert received == [[low]]

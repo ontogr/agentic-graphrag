@@ -1,6 +1,5 @@
 """Cypher writes for non-destructive entity resolution."""
 
-from agrag.common.data_models.graph_record import PENDING_JOB_ID_PROPERTY
 from agrag.common.data_models.resolved_entity import (
     MATCHES,
     RESOLVED_AS,
@@ -8,55 +7,26 @@ from agrag.common.data_models.resolved_entity import (
 )
 from agrag.common.data_models.structure import HAS_PART
 from agrag.cypher._pending_filter import pending_filter_clause
-from agrag.cypher.entities import (
-    MERGE_ALIAS_LABEL,
-    NODE_IDENTITY_LABEL,
-    own_row_expression,
-)
+from agrag.cypher.entities import MERGE_ALIAS_LABEL, NODE_IDENTITY_LABEL
 
 
 def upsert_matches_query() -> str:
     """Build Cypher that idempotently records a confirmed entity match.
 
-    A match the job creates carries that job's id, so component reads
-    (which filter pending matches) never traverse uncommitted edges. A
-    null ``$pending_job_id`` sets no property and applies to committed
-    edges, as it did before jobs existed.
-
-    Re-confirming a committed edge under a job is not applied: the row
-    reports ``written`` false, and the store defers the update to the
-    job's commit transaction. The edge stays inactive until then, so a
-    reader never sees a job's decision before the job commits.
-
     Returns:
         Parameterized Cypher expecting $entity_a_id, $entity_b_id,
         $match_id, $comparator, $score, $reasoning, $decided_at,
-        $similarity, $batch_id, and $pending_job_id (the in-flight job's id,
-        or null outside a job). Null provenance values are not stored.
-        It returns ``id`` and ``written`` for the matched edge.
+        $similarity, and $batch_id. Null provenance values are not stored.
+        It returns ``id`` for the matched edge.
     """
-    own = own_row_expression("r", "$pending_job_id")
     return (
         f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: $entity_a_id}}), "
         f"(b:{NODE_IDENTITY_LABEL} {{id: $entity_b_id}}) "
         f"MERGE (a)-[r:{MATCHES} {{id: $match_id}}]->(b) "
-        f"ON CREATE SET r.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
-        f"WITH r, {own} AS own "
-        "FOREACH (_ IN CASE WHEN own THEN [1] ELSE [] END | "
         "SET r.active = true, r.comparator = $comparator, r.score = $score, "
         "r.reasoning = $reasoning, r.decided_at = $decided_at, "
-        "r.similarity = $similarity, r.batch_id = $batch_id) "
-        "RETURN r.id AS id, own AS written"
-    )
-
-
-def delete_pending_matches_query() -> str:
-    """Delete one job's pending matches that failed the commit admission check."""
-    return (
-        "UNWIND $match_ids AS match_id "
-        f"MATCH ()-[r:{MATCHES} {{id: match_id}}]->() "
-        f"WHERE r.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
-        "WITH r, count(*) AS removed DELETE r RETURN removed"
+        "r.similarity = $similarity, r.batch_id = $batch_id "
+        "RETURN r.id AS id"
     )
 
 
@@ -70,48 +40,20 @@ def deactivate_match_query() -> str:
 
 
 def replace_component_resolved_entities_query() -> str:
-    """Build Cypher replacing memberships outside a pending cutover.
+    """Build Cypher deleting the resolved entity memberships of the given members.
 
-    A pending cutover must not delete the previously committed
-    resolved entity: rollback can remove only rows created by that cutover.
-    The pending node remains alongside the old one until a later
-    consolidation pass replaces it after commit.
-    """
-    return (
-        "UNWIND CASE WHEN $pending_job_id IS NULL THEN $member_ids ELSE [] END "
-        "AS member_id "
-        f"MATCH (member:{NODE_IDENTITY_LABEL} {{id: member_id}})"
-        f"-[membership:{RESOLVED_AS}]->"
-        f"(resolved:{RESOLVED_ENTITY_LABEL}) "
-        "WITH collect(DISTINCT membership) AS memberships, "
-        "collect(DISTINCT resolved) AS resolved_entities "
-        "FOREACH (membership IN memberships | DELETE membership) "
-        "WITH resolved_entities "
-        "UNWIND resolved_entities AS resolved "
-        "WITH resolved, resolved.id AS resolved_id "
-        f"OPTIONAL MATCH (remaining:{NODE_IDENTITY_LABEL})"
-        f"-[:{RESOLVED_AS}]->(resolved) "
-        "WITH resolved, resolved_id, count(remaining) AS remaining_members "
-        "FOREACH (_ IN CASE WHEN remaining_members = 0 THEN [1] ELSE [] END | "
-        "DETACH DELETE resolved) "
-        "RETURN collect(CASE WHEN remaining_members = 0 THEN resolved_id END) "
-        "AS removed_resolved_entity_ids"
-    )
+    A resolved entity left with no remaining members is removed in the same
+    statement.
 
-
-def delete_pending_refused_resolved_query() -> str:
-    """Remove a job's derived rows for matches refused at commit.
-
-    The refused match is deleted before the job's rows are published. Its
-    pending resolved entity and memberships would otherwise survive as a
-    committed group of entities that are no longer matched.
+    Returns:
+        Parameterized Cypher expecting $member_ids, a list of string ids. It
+        returns ``removed_resolved_entity_ids``, one list of the ids removed.
     """
     return (
         "UNWIND $member_ids AS member_id "
         f"MATCH (member:{NODE_IDENTITY_LABEL} {{id: member_id}})"
         f"-[membership:{RESOLVED_AS}]->"
         f"(resolved:{RESOLVED_ENTITY_LABEL}) "
-        f"WHERE membership.{PENDING_JOB_ID_PROPERTY} = $pending_job_id "
         "WITH collect(DISTINCT membership) AS memberships, "
         "collect(DISTINCT resolved) AS resolved_entities "
         "FOREACH (membership IN memberships | DELETE membership) "

@@ -15,7 +15,6 @@ from uuid import UUID, uuid4
 import pytest
 
 from agrag.common.data_models.cutover_job import CUTOVER_JOB_LABEL
-from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_record import (
     DeferredWrites,
     NodeRecord,
@@ -27,7 +26,6 @@ from agrag.common.data_models.vector_record import VectorWork
 from agrag.cypher.cutover_job_write import (
     begin_rollback_query,
     record_docs_applied_query,
-    record_refused_matches_query,
     rollback_job_query,
 )
 from agrag.cypher.entities import upsert_survivor_query
@@ -40,7 +38,6 @@ from agrag.ingestion._cutover import CommitPlan, apply_plan_after_fold, run_cuto
 from agrag.ingestion._document_lifecycle import DocumentChange
 from agrag.ingestion._pending_rows import clear_job_tags
 from agrag.ingestion._resume import resume_incomplete_jobs
-from agrag.ingestion.reports import AddResult
 from agrag.ingestion.settings import CutoverJobSettings
 from tests.integration._backend import build_test_store
 
@@ -366,23 +363,13 @@ class TestCutoverRecovery:
             )
             await store.close()
 
-    async def test_recovery_passes_recorded_seeds_and_created_entities_to_cleanup(
+    async def test_recovery_passes_recorded_created_entities_to_cleanup(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """A commit that died before its flip hands its recorded lists to cleanup."""
+        """A commit that died before its flip hands its recorded created entities."""
         store = build_test_store()
         await store.connect()
         probe, created = uuid4().hex, uuid4()
-        low, high = sorted((uuid4(), uuid4()), key=str)
-        components = [
-            (
-                [],
-                [
-                    Entity(id=high, label="Person", name="high"),
-                    Entity(id=low, label="Person", name="low"),
-                ],
-            )
-        ]
         recorded: list[tuple[list[UUID], list[UUID], list[UUID]]] = []
 
         async def pending(job_id: UUID) -> str:
@@ -431,7 +418,6 @@ class TestCutoverRecovery:
                     pending_write=pending,
                     cleanup=cleanup,
                     deferred=DeferredWrites(),
-                    components=components,
                     created_entity_ids=[created],
                 )
             monkeypatch.undo()
@@ -441,11 +427,10 @@ class TestCutoverRecovery:
                 # passes on.
                 stored = await store.execute_read(
                     f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $probe}}) "
-                    "RETURN job.component_seed_ids AS seeds, "
-                    "job.created_entity_ids AS created",
+                    "RETURN job.created_entity_ids AS created",
                     {"probe": probe},
                 )
-                assert stored == [{"seeds": [str(low)], "created": [str(created)]}]
+                assert stored == [{"created": [str(created)]}]
             await store.execute_write(
                 f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $probe}}) "
                 "SET job.lease_expires_at_ms = timestamp() - 60000",
@@ -459,7 +444,7 @@ class TestCutoverRecovery:
                 # so there is no commit left for recovery to finish.
                 assert recorded == []
             else:
-                assert recorded == [([], [low], [created])]
+                assert recorded == [([], [], [created])]
             cleanup_inputs = [
                 {
                     "seeds": [str(seed) for seed in seeds],
@@ -510,9 +495,10 @@ class TestCutoverRecovery:
         deferred = DeferredWrites(
             entries=[
                 (
-                    "MATCH (n:_Probe {probe: $probe}) "
+                    "UNWIND $records AS record "
+                    "MATCH (n:_Probe {probe: record.probe}) "
                     "SET n.hits = coalesce(n.hits, 0) + 1 RETURN n.probe AS probe",
-                    {"probe": probe},
+                    {"records": [{"probe": probe}]},
                 )
             ]
         )
@@ -583,9 +569,10 @@ class TestCutoverRecovery:
         deferred = DeferredWrites(
             entries=[
                 (
-                    "MATCH (n:_Probe {probe: $probe}) "
+                    "UNWIND $records AS record "
+                    "MATCH (n:_Probe {probe: record.probe}) "
                     "SET n.replayed = true RETURN n.probe AS probe",
-                    {"probe": probe},
+                    {"records": [{"probe": probe}]},
                 )
             ]
         )
@@ -834,68 +821,5 @@ class TestCutoverRecovery:
                 "MATCH (n) WHERE n.probe = $probe OR n.document_key = $probe "
                 "DETACH DELETE n",
                 {"probe": probe},
-            )
-            await store.close()
-
-    async def test_reused_job_does_not_report_the_previous_refusals(
-        self, tmp_path: Path
-    ) -> None:
-        """A stolen terminal job starts with a clean refusal count."""
-        store = build_test_store()
-        await store.connect()
-        probe = uuid4().hex
-
-        async def pending(_: UUID) -> AddResult:
-            return AddResult()
-
-        async def cleanup(
-            _: list[UUID],
-            __: list[UUID],
-            ___: list[UUID],
-            _vector_work: VectorWork,
-        ) -> str:
-            return "cleaned"
-
-        try:
-            await run_cutover_job(
-                verb="add",
-                created_entity_ids=[],
-                document_key=probe,
-                affected_entity_ids=[],
-                graph_store=store,
-                settings=CutoverJobSettings(),
-                pending_write=pending,
-                cleanup=cleanup,
-                deferred=DeferredWrites(),
-            )
-            rows = await store.execute_read(
-                f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $key}}) "
-                "RETURN job.id AS id",
-                {"key": probe},
-            )
-            await store.execute_write(
-                record_refused_matches_query(),
-                {"job_id": str(rows[0]["id"]), "refused_matches": 3},
-            )
-            second = await run_cutover_job(
-                verb="add",
-                created_entity_ids=[],
-                document_key=probe,
-                affected_entity_ids=[],
-                graph_store=store,
-                settings=CutoverJobSettings(),
-                pending_write=pending,
-                cleanup=cleanup,
-                deferred=DeferredWrites(),
-            )
-            assert second[0].refused_matches == 0
-            (tmp_path / "reused-job-refusals.json").write_text(
-                json.dumps({"refused_matches": second[0].refused_matches})
-            )
-        finally:
-            await store.execute_write(
-                f"MATCH (job:{CUTOVER_JOB_LABEL} {{document_key: $key}}) "
-                "DETACH DELETE job",
-                {"key": probe},
             )
             await store.close()

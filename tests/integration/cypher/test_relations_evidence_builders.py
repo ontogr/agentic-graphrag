@@ -24,7 +24,6 @@ from agrag.cypher.evidence import (
     explore_edges_query,
 )
 from agrag.cypher.relations import (
-    bfs_expand_query,
     close_has_part_query,
     entities_in_documents_query,
 )
@@ -147,15 +146,6 @@ _ENTITY_CASES: list[tuple[tuple[str, ...], bool, set[str]]] = [
     (("doc_out",), False, {"e_out"}),
     (("doc_gone",), True, set()),
     (("missing",), False, set()),
-]
-_BFS_CASES: list[tuple[str, tuple[str, ...], bool, set[str]]] = [
-    ("default", ("doc_in",), False, {"e_in_a", "e_old", "e_in_b"}),
-    ("default", ("doc_in",), True, {"e_in_a", "e_old", "e_in_b", "e_pending"}),
-    ("default", ("doc_out",), False, {"e_out"}),
-    ("default", ("doc_gone",), False, {"e_gone"}),
-    ("typed", ("doc_in",), False, {"e_in_a", "e_old", "e_in_b"}),
-    ("typed", ("doc_in",), True, {"e_in_a", "e_old", "e_in_b", "e_pending"}),
-    ("default", ("missing",), False, set()),
 ]
 _EXPLORE_CASES: list[tuple[tuple[str, ...], tuple[str, ...], set[str]]] = [
     (("doc_in",), (), {"rel_in_a", "rel_old"}),
@@ -319,42 +309,6 @@ class TestRelationsEvidenceQueries:
             "job_id": self.job if job_scoped else None,
         }
         rows = await self.store.execute_read(entities_in_documents_query(), params)
-
-        assert sorted(self._name(row["id"]) for row in rows) == sorted(expected)
-
-    @pytest.mark.skipif(neo4j_missing, reason="neo4j extra not installed")
-    @pytest.mark.parametrize(
-        ("kind", "documents", "job_scoped", "expected"), _BFS_CASES
-    )
-    async def test_bfs_expand_returns_neighbors_in_scope(
-        self,
-        kind: str,
-        documents: tuple[str, ...],
-        job_scoped: bool,
-        expected: set[str],
-    ) -> None:
-        """Each neighbor inside the document scope is returned once."""
-        job_id = self.job if job_scoped else None
-        if kind == "default":
-            query, filter_params = bfs_expand_query(
-                depth=2, document_ids=self._scope_ids(documents), job_id=job_id
-            )
-        else:
-            query, filter_params = bfs_expand_query(
-                depth=2,
-                direction="outgoing",
-                relation_types=["WORKS_WITH"],
-                labels=["Person", "Organization"],
-                document_ids=self._scope_ids(documents),
-                job_id=job_id,
-            )
-        params = {
-            **filter_params,
-            "seed_ids": [self._id("seed")],
-            "document_ids": self._scope_ids(documents),
-            "job_id": job_id,
-        }
-        rows = await self.store.execute_read(query, params)
 
         assert sorted(self._name(row["id"]) for row in rows) == sorted(expected)
 

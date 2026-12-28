@@ -486,7 +486,7 @@ class TestMatchedEntitySearch:
                 MatchDecision(
                     entity_a_id=aspirin_id,
                     entity_b_id=brand_id,
-                    comparator="FuzzyMatch",
+                    comparator="fuzzy_fast_path",
                     decided_at=datetime.now(UTC),
                 )
                 for brand_id in brand_ids

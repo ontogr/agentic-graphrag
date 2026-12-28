@@ -35,7 +35,6 @@ hierarchy so direct parent edits cannot cause an invalid traversal.
 - [**ancestors**](#agrag-common-data_models-graph_schema-GraphSchema-ancestors) – Return an entity type's ancestors in nearest-first breadth-first order.
 - [**node_labels**](#agrag-common-data_models-graph_schema-GraphSchema-node_labels) – Return a node's leaf label followed by its ancestors.
 - [**resolve**](#agrag-common-data_models-graph_schema-GraphSchema-resolve) – Render entity details and relation patterns expanded over child types.
-- [**to_compact_summary**](#agrag-common-data_models-graph_schema-GraphSchema-to_compact_summary) – Serialize entity labels, parents and relation patterns for a prompt.
 - [**to_prompt_description**](#agrag-common-data_models-graph_schema-GraphSchema-to_prompt_description) – Serialize this schema in full for an LLM prompt.
 - [**type_descriptions**](#agrag-common-data_models-graph_schema-GraphSchema-type_descriptions) – Return declared types for the given leaf labels, with descriptions.
 - [**visible_type**](#agrag-common-data_models-graph_schema-GraphSchema-visible_type) – Return the declared type an entity shows as, or None when hidden.
@@ -152,24 +151,6 @@ The final line counts entity and relation labels.
 retained_ancestry: dict[str, dict[str, int]] = Field(default_factory=dict)
 ```
 
-## `to_compact_summary` \{#agrag-common-data_models-graph_schema-GraphSchema-to_compact_summary}
-
-```python
-to_compact_summary() -> str
-```
-
-Serialize entity labels, parents and relation patterns for a prompt.
-
-Descriptions, properties and cardinality limits are omitted, so this is
-the shape to inject where prompt space is tight.
-`to_prompt_description` carries the same labels with their
-full detail.
-
-**Returns:**
-
-- <code>str</code> – A plain-text summary of entity labels and valid relation
-- <code>str</code> – patterns.
-
 ## `to_prompt_description` \{#agrag-common-data_models-graph_schema-GraphSchema-to_prompt_description}
 
 ```python
@@ -179,8 +160,7 @@ to_prompt_description() -> str
 Serialize this schema in full for an LLM prompt.
 
 Entity labels, parents and declared properties are followed by each
-relation's valid patterns, symmetry and cardinality. Use
-`to_compact_summary` instead when prompt space is tight.
+relation's valid patterns, symmetry and cardinality.
 
 **Returns:**
 

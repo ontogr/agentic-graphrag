@@ -17,7 +17,6 @@ from agrag.common.data_models.graph_schema import EntityType, GraphSchema, Relat
 from agrag.common.data_models.resolved_entity import BlockSource
 from agrag.cypher.entities import validate_identifier
 from agrag.cypher.match_blocks import MATCH_LOCK_LABEL
-from agrag.cypher.resolution_read import fetch_decided_pairs_query
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStoreTransaction
@@ -106,7 +105,7 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         score=0.98,
                         decided_at=datetime.now(UTC),
                     )
@@ -174,7 +173,7 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         similarity=0.91,
                         batch_id=batch_id,
                         decided_at=datetime.now(UTC),
@@ -193,8 +192,11 @@ class TestMatchRebuildIntegration:
             assert rows == [{"similarity": 0.91, "batch_id": str(batch_id)}]
 
             decided = await store.execute_read(
-                fetch_decided_pairs_query(),
-                {"pairs": [[str(first.id), str(second.id)]], "job_id": None},
+                "UNWIND $pairs AS pair "
+                "MATCH (a:_Node {id: pair[0]})-[r:MATCHES]-(b:_Node {id: pair[1]}) "
+                "WHERE r.active = true "
+                "RETURN a.id AS entity_a_id, b.id AS entity_b_id",
+                {"pairs": [[str(first.id), str(second.id)]]},
             )
             assert {(row["entity_a_id"], row["entity_b_id"]) for row in decided} == {
                 (str(first.id), str(second.id)),
@@ -205,7 +207,7 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=datetime.now(UTC),
                     )
                 ],
@@ -255,7 +257,7 @@ class TestMatchRebuildIntegration:
                         MatchDecision(
                             entity_a_id=entity_a_id,
                             entity_b_id=entity_b_id,
-                            comparator="FuzzyMatch",
+                            comparator="fuzzy_fast_path",
                             decided_at=datetime.now(UTC),
                         )
                     ],
@@ -405,13 +407,13 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                     MatchDecision(
                         entity_a_id=second.id,
                         entity_b_id=third.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                 ],
@@ -470,7 +472,7 @@ class TestMatchRebuildIntegration:
         decision = MatchDecision(
             entity_a_id=first.id,
             entity_b_id=second.id,
-            comparator="FuzzyMatch",
+            comparator="fuzzy_fast_path",
             decided_at=datetime.now(UTC),
         )
         try:
@@ -541,7 +543,6 @@ class TestMatchRebuildIntegration:
                 transaction,
                 [(first.id, second.id)],
                 block_source=BlockSource.USER,
-                pending_job_id=None,
             )
 
         try:
@@ -580,7 +581,7 @@ class TestMatchRebuildIntegration:
         decision = MatchDecision(
             entity_a_id=first.id,
             entity_b_id=second.id,
-            comparator="FuzzyMatch",
+            comparator="fuzzy_fast_path",
             decided_at=datetime.now(UTC),
         )
         try:
@@ -668,7 +669,6 @@ class TestMatchRebuildIntegration:
                         txn,
                         [(x_id, y_id)],
                         block_source=BlockSource.USER,
-                        pending_job_id=None,
                     )
 
                 await store.run_in_transaction(block)
@@ -679,7 +679,7 @@ class TestMatchRebuildIntegration:
                             MatchDecision(
                                 entity_a_id=first_entity.id,
                                 entity_b_id=third_entity.id,
-                                comparator="FuzzyMatch",
+                                comparator="fuzzy_fast_path",
                                 decided_at=now,
                             )
                         ],
@@ -692,7 +692,7 @@ class TestMatchRebuildIntegration:
                             MatchDecision(
                                 entity_a_id=third_entity.id,
                                 entity_b_id=second_entity.id,
-                                comparator="FuzzyMatch",
+                                comparator="fuzzy_fast_path",
                                 decided_at=now,
                             )
                         ],
@@ -722,7 +722,7 @@ class TestMatchRebuildIntegration:
     async def test_decision_that_joins_a_blocked_pair_is_refused_in_the_same_call(
         self,
     ) -> None:
-        """A chain cannot join two entities that a block keeps apart."""
+        """A chain or a direct decision cannot join a blocked pair."""
         store = build_test_store()
         await store.connect()
         label = validate_identifier(f"Person_{uuid4().hex[:8]}")
@@ -746,7 +746,6 @@ class TestMatchRebuildIntegration:
                     txn,
                     [(first.id, third.id)],
                     block_source=BlockSource.USER,
-                    pending_job_id=None,
                 )
 
             await store.run_in_transaction(block)
@@ -755,13 +754,13 @@ class TestMatchRebuildIntegration:
                     MatchDecision(
                         entity_a_id=first.id,
                         entity_b_id=second.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                     MatchDecision(
                         entity_a_id=second.id,
                         entity_b_id=third.id,
-                        comparator="FuzzyMatch",
+                        comparator="fuzzy_fast_path",
                         decided_at=now,
                     ),
                 ],
@@ -772,6 +771,21 @@ class TestMatchRebuildIntegration:
 
             assert len(rebuild.refused_decisions) == 1
             assert rebuild.refused_decisions[0].entity_b_id == third.id
+            direct = await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=first.id,
+                        entity_b_id=third.id,
+                        comparator="fuzzy_fast_path",
+                        decided_at=now,
+                    )
+                ],
+                graph_store=store,
+                schema=schema,
+                members=[first, second, third],
+            )
+
+            assert len(direct.refused_decisions) == 1
             rows = await store.execute_read(
                 "MATCH (a)-[edge:MATCHES]->(b) "
                 "WHERE a.id IN $ids AND b.id IN $ids RETURN edge.active AS active",

@@ -45,7 +45,6 @@ from agrag.cypher.cutover_job_write import (
     finish_cleaning_query,
     job_state_query,
     record_docs_applied_query,
-    record_refused_matches_query,
     release_abandoned_leases_query,
     renew_lease_query,
     resume_commit_fence_query,
@@ -66,12 +65,6 @@ from agrag.cypher.relations import (
     delete_document_mentions_query,
     retract_document_relation_evidence_query,
 )
-from agrag.cypher.resolution_read import fetch_pending_matches_query
-from agrag.cypher.resolution_write import (
-    delete_pending_matches_query,
-    delete_pending_refused_resolved_query,
-    upsert_matches_query,
-)
 from agrag.cypher.stored_schema import STORED_SCHEMA_ID, read_stored_fingerprint_query
 from agrag.cypher.vector_cleanup import (
     document_chunk_ids_query,
@@ -82,7 +75,6 @@ from agrag.graphdb.errors import (
     GraphStoreConstraintViolationError,
     GraphStoreWriteConflictError,
 )
-from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion._deferred import replay_deferred
 from agrag.ingestion._derived_facts import (
     recompute_derived_facts,
@@ -97,18 +89,7 @@ from agrag.ingestion._pending_rows import (
     fold_job_relations,
     rollback_job_rows,
 )
-from agrag.ingestion.match_blocks import (
-    acquire_match_write_lock,
-    admit_decisions,
-    fetch_blocked_partners,
-)
-from agrag.ingestion.reports import AddResult
-from agrag.ingestion.resolve.zone_classifier import DIGIT_TOKEN_PATTERN
-from agrag.ingestion.resolved_entities import (
-    MatchComponent,
-    MatchDecision,
-    fetch_active_component_members,
-)
+from agrag.ingestion.match_blocks import acquire_match_write_lock
 from agrag.ingestion.settings import CutoverJobSettings
 from agrag.ingestion.vector_sync import VectorSync
 from agrag.observability import get_tracer
@@ -514,15 +495,6 @@ async def _settle_failed_commit(
     return None
 
 
-def _component_seed_ids(components: Sequence[MatchComponent]) -> list[UUID]:
-    """Return one member id for each component, the lowest by string order."""
-    return [
-        min((member.id for member in members), key=str)
-        for _, members in components
-        if members
-    ]
-
-
 async def _purge_document_content(
     txn: GraphStoreTransaction, *, document_node_id: UUID
 ) -> None:
@@ -693,159 +665,6 @@ async def apply_plan_after_fold(
     return parts_closed
 
 
-async def _admit_pending_matches(  # noqa: PLR0912, PLR0915
-    txn: GraphStoreTransaction,
-    *,
-    job_id: UUID,
-    created_entity_ids: Sequence[UUID],
-    deferred_entries: Sequence[tuple[str, dict[str, Any]]],
-) -> tuple[frozenset[str], int]:
-    """Admit this job's pending and deferred matches against committed rules.
-
-    A user can block a pair while a job runs. Running the same admission rule
-    as the write path at commit closes that gap. Deferred rewrites of committed
-    matches are checked too, because replay would otherwise reactivate an edge
-    the user has just undone. New entities are not visible in the committed
-    component read, so each starts as its own group: a chain through a new
-    entity then reaches a block on the far side.
-
-    Args:
-        txn: The commit transaction.
-        job_id: The job whose matches are checked.
-        created_entity_ids: Entities this job created, not yet committed.
-        deferred_entries: The job's deferred writes, to find match rewrites.
-
-    Returns:
-        The ids of deferred match rewrites to skip, and the number of
-        decisions the admission check refused.
-    """
-    job_id_text = str(job_id)
-    rows = await txn.execute_read(
-        fetch_pending_matches_query(), {"pending_job_id": job_id_text}
-    )
-    pending: dict[str, tuple[UUID, UUID]] = {}
-    for row in rows:
-        try:
-            match_id = str(row["match_id"])
-            first = UUID(str(row["entity_a_id"]))
-            second = UUID(str(row["entity_b_id"]))
-        except (KeyError, TypeError, ValueError):
-            continue
-        pending[match_id] = (first, second)
-
-    match_query = upsert_matches_query()
-    deferred: dict[str, tuple[UUID, UUID]] = {}
-    for query, parameters in deferred_entries:
-        if query != match_query or "records" in parameters:
-            continue
-        try:
-            match_id = str(parameters["match_id"])
-            first = UUID(str(parameters["entity_a_id"]))
-            second = UUID(str(parameters["entity_b_id"]))
-        except (KeyError, TypeError, ValueError):
-            continue
-        deferred[match_id] = (first, second)
-
-    candidates: list[tuple[str, bool, UUID, UUID]] = [
-        (match_id, True, first, second)
-        for match_id, (first, second) in sorted(pending.items())
-    ]
-    candidates.extend(
-        (match_id, False, first, second)
-        for match_id, (first, second) in sorted(deferred.items())
-    )
-    if not candidates:
-        return frozenset(), 0
-
-    seed_ids = list(
-        dict.fromkeys(
-            str(entity_id)
-            for _, _, first, second in candidates
-            for entity_id in (first, second)
-        )
-    )
-    components = await fetch_active_component_members(txn, seed_ids, None)
-    entity_by_id: dict[UUID, Any] = {}
-    groups: list[set[UUID]] = []
-    for component in components:
-        group: set[UUID] = set()
-        for node in component.members.values():
-            entity = parse_entity_node(node)
-            if entity is None:
-                continue
-            entity_by_id[entity.id] = entity
-            group.add(entity.id)
-        groups.append(group)
-    group_of: dict[UUID, set[UUID]] = {}
-    for group in groups:
-        for member_id in group:
-            group_of[member_id] = group
-    for entity_id in created_entity_ids:
-        group_of.setdefault(entity_id, {entity_id})
-
-    for component in await fetch_active_component_members(txn, seed_ids, job_id_text):
-        for node in component.members.values():
-            entity = parse_entity_node(node)
-            if entity is not None:
-                entity_by_id[entity.id] = entity
-
-    blocked_partners = await fetch_blocked_partners(
-        txn, list(group_of), pending_job_id=job_id_text
-    )
-    digit_tokens: dict[UUID, frozenset[str]] = {
-        member_id: frozenset(DIGIT_TOKEN_PATTERN.findall(entity.name))
-        for member_id, entity in entity_by_id.items()
-    }
-    decisions = [
-        MatchDecision(
-            entity_a_id=first,
-            entity_b_id=second,
-            comparator="commit",
-            decided_at=datetime.now(UTC),
-        )
-        for _, _, first, second in candidates
-    ]
-    _, refused = admit_decisions(
-        decisions,
-        group_of=group_of,
-        blocked_partners=blocked_partners,
-        digit_tokens=digit_tokens,
-    )
-    if not refused:
-        return frozenset(), 0
-    refused_pairs = {
-        frozenset((decision.entity_a_id, decision.entity_b_id)) for decision in refused
-    }
-    refused_pending_ids = [
-        match_id
-        for match_id, is_pending, first, second in candidates
-        if is_pending and frozenset((first, second)) in refused_pairs
-    ]
-    skip_ids = frozenset(
-        match_id
-        for match_id, is_pending, first, second in candidates
-        if not is_pending and frozenset((first, second)) in refused_pairs
-    )
-    if refused_pending_ids:
-        await txn.execute_write(
-            delete_pending_matches_query(),
-            {"match_ids": refused_pending_ids, "pending_job_id": job_id_text},
-        )
-        member_ids = list(
-            dict.fromkeys(
-                str(entity_id)
-                for _, is_pending, first, second in candidates
-                if is_pending and frozenset((first, second)) in refused_pairs
-                for entity_id in (first, second)
-            )
-        )
-        await txn.execute_write(
-            delete_pending_refused_resolved_query(),
-            {"member_ids": member_ids, "pending_job_id": job_id_text},
-        )
-    return skip_ids, len(refused)
-
-
 async def apply_commit_steps(
     txn: GraphStoreTransaction,
     *,
@@ -854,16 +673,14 @@ async def apply_commit_steps(
     token: UUID,
     skip: int,
     docs_applied: bool,
-    component_seed_ids: Sequence[UUID],
     created_entity_ids: Sequence[UUID],
 ) -> int:
     """Run the commit steps that have not run yet, then flip the job to committed.
 
     The live commit and crash recovery both call this, so the step order is
-    defined once. Admission runs before the replay so a block that arrived
-    after preparation also refuses a deferred match rewrite. The retraction
-    runs only with the first replay step. Running it again after a replay step
-    had already written evidence would delete that evidence.
+    defined once. The retraction runs only with the first replay step. Running
+    it again after a replay step had already written evidence would delete that
+    evidence.
 
     Args:
         txn: The transaction the steps run in.
@@ -873,7 +690,6 @@ async def apply_commit_steps(
         token: The lease token the caller holds.
         skip: How many deferred steps already ran.
         docs_applied: Whether the closing document writes already ran.
-        component_seed_ids: Components the cleanup rebuilds.
         created_entity_ids: Entities the cleanup reconciles.
 
     Returns:
@@ -883,17 +699,6 @@ async def apply_commit_steps(
     Raises:
         CutoverJobLeaseError: The flip found the lease lost.
     """
-    skip_match_ids, refused = await _admit_pending_matches(
-        txn,
-        job_id=job_id,
-        created_entity_ids=created_entity_ids,
-        deferred_entries=plan.deferred if plan is not None else (),
-    )
-    if refused:
-        await txn.execute_write(
-            record_refused_matches_query(),
-            {"job_id": str(job_id), "refused_matches": refused},
-        )
     if plan is not None and not docs_applied:
         if skip == 0:
             # The retraction must precede the replay, which writes back the
@@ -905,7 +710,6 @@ async def apply_commit_steps(
             DeferredWrites(entries=list(plan.deferred)),
             job_id=job_id,
             skip=skip,
-            skip_match_ids=skip_match_ids,
         )
     await fold_job_relations(txn, job_id=job_id)
     parts_closed = 0
@@ -919,7 +723,6 @@ async def apply_commit_steps(
         {
             "job_id": str(job_id),
             "lease_token": str(token),
-            "component_seed_ids": [str(seed_id) for seed_id in component_seed_ids],
             "created_entity_ids": [str(entity_id) for entity_id in created_entity_ids],
         },
     )
@@ -935,7 +738,6 @@ async def _commit_pending_writes(
     graph_store: GraphStore,
     close_document_node_id: UUID | None,
     keep_node_ids: Sequence[UUID],
-    component_seed_ids: Sequence[UUID],
     created_entity_ids: Sequence[UUID],
     deferred: DeferredWrites,
     vector_work: VectorWork,
@@ -963,7 +765,6 @@ async def _commit_pending_writes(
     """
     job_id_text = str(job_id)
     lease_token_text = str(token)
-    seed_id_strings = [str(seed_id) for seed_id in component_seed_ids]
     created_id_strings = [str(entity_id) for entity_id in created_entity_ids]
     plan = CommitPlan(
         close_document_node_id=close_document_node_id,
@@ -993,7 +794,6 @@ async def _commit_pending_writes(
                 "job_id": job_id_text,
                 "lease_token": lease_token_text,
                 "commit_plan": plan_json,
-                "component_seed_ids": seed_id_strings,
                 "created_entity_ids": created_id_strings,
             },
         )
@@ -1008,7 +808,6 @@ async def _commit_pending_writes(
             token=token,
             skip=0,
             docs_applied=False,
-            component_seed_ids=component_seed_ids,
             created_entity_ids=created_entity_ids,
         )
 
@@ -1038,7 +837,6 @@ async def _commit_pending_writes(
                 token=token,
                 skip=skip,
                 docs_applied=docs_applied,
-                component_seed_ids=component_seed_ids,
                 created_entity_ids=created_entity_ids,
             )
             return recorded_parts_closed if docs_applied else parts_closed
@@ -1153,7 +951,6 @@ async def run_cutover_job(
     cleanup: Callable[[list[UUID], list[UUID], list[UUID], VectorWork], Awaitable[S]],
     deferred: DeferredWrites,
     created_entity_ids: Sequence[UUID],
-    components: Sequence[MatchComponent] = (),
     close_document_node_id: UUID | None = None,
     in_place: InPlaceRefresh | None = None,
     keep_node_ids: Sequence[UUID] = (),
@@ -1172,9 +969,9 @@ async def run_cutover_job(
         settings: Lease and renewal timing for the job.
         pending_write: Writes the job's pending rows. Receives the job id.
         cleanup: Removes superseded rows. Receives the affected entity ids,
-            component seed ids, created entity ids and recorded vector work.
+            the seed ids an earlier attempt recorded, created entity ids and
+            recorded vector work.
         deferred: The writes over committed rows that the commit replays.
-        components: The resolver components the job rebuilt.
         close_document_node_id: The document whose open HAS_PART edges are
             closed by the commit, if any.
         in_place: The refresh of a document that keeps its chunks, if any. Its
@@ -1238,7 +1035,6 @@ async def run_cutover_job(
                 pending_write=pending_write,
                 cleanup=cleanup,
                 affected_entity_ids=affected_entity_ids,
-                components=components,
                 close_document_node_id=close_document_node_id,
                 in_place=in_place,
                 keep_node_ids=keep_node_ids,
@@ -1286,7 +1082,6 @@ async def _run_leased(  # noqa: PLR0915
     pending_write: Callable[[UUID], Awaitable[T]],
     cleanup: Callable[[list[UUID], list[UUID], list[UUID], VectorWork], Awaitable[S]],
     affected_entity_ids: list[UUID],
-    components: Sequence[MatchComponent],
     close_document_node_id: UUID | None,
     in_place: InPlaceRefresh | None,
     keep_node_ids: Sequence[UUID],
@@ -1311,7 +1106,6 @@ async def _run_leased(  # noqa: PLR0915
             vector_sync=vector_sync,
         )
         raise
-    component_seed_ids = _component_seed_ids(components)
     created = list(created_entity_ids)
     try:
         vector_work = await _build_vector_work(
@@ -1332,7 +1126,6 @@ async def _run_leased(  # noqa: PLR0915
             graph_store=graph_store,
             close_document_node_id=close_document_node_id,
             keep_node_ids=keep_node_ids,
-            component_seed_ids=component_seed_ids,
             created_entity_ids=created,
             deferred=deferred,
             vector_work=vector_work,
@@ -1365,9 +1158,6 @@ async def _run_leased(  # noqa: PLR0915
         if applied is None:
             raise
         parts_closed = applied
-    if isinstance(pending_result, AddResult):
-        row = await _read_job_row_on_write_route(graph_store, job_id=job_id)
-        pending_result.refused_matches += int(row.get("refused_matches") or 0)
     job_id_text = str(job_id)
     lease_token_text = str(token)
     started = await graph_store.execute_write(
@@ -1375,9 +1165,11 @@ async def _run_leased(  # noqa: PLR0915
     )
     if not started:
         raise CutoverJobLeaseError(f"Job {job_id_text} lost its lease before cleanup.")
+    # Pruning adds the seeds it finds, and recovery passes the ones an earlier
+    # attempt recorded, so a live run starts with none.
     cleanup_result = await cleanup(
         affected_entity_ids,
-        component_seed_ids,
+        [],
         created,
         vector_work,
     )

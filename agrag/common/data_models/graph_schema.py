@@ -687,8 +687,7 @@ class GraphSchema(BaseModel):
         """Serialize this schema in full for an LLM prompt.
 
         Entity labels, parents and declared properties are followed by each
-        relation's valid patterns, symmetry and cardinality. Use
-        ``to_compact_summary`` instead when prompt space is tight.
+        relation's valid patterns, symmetry and cardinality.
 
         Returns:
             A plain-text schema description, one fact per line.
@@ -721,33 +720,4 @@ class GraphSchema(BaseModel):
             lines.append(
                 "Note: a pattern that names a type allows every child of that type."
             )
-        return "\n".join(lines)
-
-    def to_compact_summary(self) -> str:
-        """Serialize entity labels, parents and relation patterns for a prompt.
-
-        Descriptions, properties and cardinality limits are omitted, so this is
-        the shape to inject where prompt space is tight.
-        ``to_prompt_description`` carries the same labels with their
-        full detail.
-
-        Returns:
-            A plain-text summary of entity labels and valid relation
-            patterns.
-        """
-        entity_labels = ", ".join(
-            f"{entity.label} (parents: {', '.join(entity.parents)})"
-            if entity.parents
-            else entity.label
-            for entity in self.entities
-        )
-        lines = [f"Entity labels: {entity_labels}", "Relation types:"]
-        if not self.relations:
-            lines.append("(none)")
-        for relation in self.relations:
-            patterns = _format_patterns(relation.patterns) or "(none)"
-            mark = " [symmetric]" if relation.symmetric else ""
-            lines.append(f"- {relation.label}: {patterns}{mark}")
-        if any(entity.parents for entity in self.entities):
-            lines.append("Patterns naming a type also cover its descendants.")
         return "\n".join(lines)

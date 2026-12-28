@@ -76,6 +76,7 @@ from agrag.ingestion.extract import (
     GlinerExtractor,
     LLMExtractor,
 )
+from agrag.ingestion.resolved_entities import PruningResult
 from agrag.ingestion.settings import (
     EXTRACTION_PROMPT_ID,
     ExtractionSettings,
@@ -1045,13 +1046,17 @@ class TestGraphFailurePolicies:
         member = Entity(
             id=uuid4(), label="Person", name="Alice", properties={}, source_chunk_ids=[]
         )
-        real_ingest = ingest_module.ingest_chunks
+        # Only the first cleanup of the call finds a group to rebuild.
+        seeds = iter([[member.id]])
 
-        async def _ingest_with_component(*args: object, **kwargs: Any) -> Any:
-            kwargs["rebuilt_components"].append(([], [member]))
-            return await real_ingest(*args, **kwargs)
+        async def _prune(*args: object, **kwargs: object) -> PruningResult:
+            return PruningResult(
+                removed_entity_ids=[],
+                removed_resolved_entity_ids=[],
+                seed_ids=next(seeds, []),
+            )
 
-        monkeypatch.setattr(ingest_module, "ingest_chunks", _ingest_with_component)
+        monkeypatch.setattr(job_cleanup_module, "prune_orphaned_entities", _prune)
         monkeypatch.setattr(
             job_cleanup_module,
             "rebuild_resolved_entities",

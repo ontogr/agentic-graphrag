@@ -169,38 +169,6 @@ async def _fetch_raw_relation_edges(
     return raw_edges
 
 
-async def fetch_relation_edges(
-    graph_store: GraphStore | GraphStoreTransaction,
-    *,
-    schema: GraphSchema,
-    page_size: int = 5000,
-) -> list[WeightedEdge]:
-    """Return current-schema entity relations as weighted edge tuples.
-
-    Weight is len(source_chunk_ids) (attestation count). A relation with
-    no attested chunks contributes weight 0.0, so an unsupported edge
-    cannot inflate clustering or a community report importance. Two
-    entities connected by more than one distinct relation type contribute
-    one edge tuple per type. graspologic_native sums parallel-edge
-    weights when it builds its own adjacency. Ends are raw entity ids;
-    use ``fetch_group_edges`` to cluster joined mentions as one point.
-
-    Args:
-        graph_store: Where the relations are read from.
-        schema: The active entity and relation types for this graph.
-        page_size: Rows fetched per page.
-
-    Returns:
-        Edge tuples as (source_id_str, target_id_str, weight, rel_type).
-    """
-    return [
-        (source, target, float(len(chunk_ids)), rel_type)
-        for source, target, chunk_ids, rel_type in await _fetch_raw_relation_edges(
-            graph_store, schema=schema, page_size=page_size
-        )
-    ]
-
-
 async def fetch_group_edges(
     graph_store: GraphStore | GraphStoreTransaction,
     *,
@@ -318,7 +286,7 @@ def compute_communities(
       few-name summary.
 
     Args:
-        edges: The weighted edge list from fetch_relation_edges, as
+        edges: The weighted edge list from fetch_group_edges, as
             (source_id, target_id, weight, relation_type) tuples.
         max_cluster_size: The size ceiling a cluster is split past, at every
             level.
@@ -555,7 +523,7 @@ async def generate_community_reports(  # noqa: PLR0915
         communities: The communities to summarize, mutated in place.
         entities_by_id: Every entity the reports will read, keyed by id,
             for building each community's member-summary context.
-        edges: The weighted edge list from fetch_relation_edges, used to
+        edges: The weighted edge list from fetch_group_edges, used to
             build each community's attested-relation context. None omits
             relation context from the prompts.
         min_importance_for_llm_report: The internal_weight floor a

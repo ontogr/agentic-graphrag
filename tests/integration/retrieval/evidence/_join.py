@@ -56,7 +56,7 @@ async def join_equal_names(
             MatchDecision(
                 entity_a_id=left,
                 entity_b_id=right,
-                comparator="FuzzyMatch",
+                comparator="fuzzy_fast_path",
                 decided_at=datetime.now(UTC),
             )
             for left, right in pairs

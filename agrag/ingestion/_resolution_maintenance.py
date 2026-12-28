@@ -783,7 +783,7 @@ async def reevaluate(
         entities = await load_input_entities(graph_store, unique_ids, tracer=tracer)
         edge_rows = await graph_store.execute_read(
             fetch_active_matches_among_ids_query(),
-            {"ids": [str(e) for e in unique_ids], "job_id": None},
+            {"ids": [str(e) for e in unique_ids]},
         )
         active: dict[frozenset[UUID], UUID] = {}
         for row in edge_rows:

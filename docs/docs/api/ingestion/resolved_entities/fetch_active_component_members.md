@@ -6,7 +6,7 @@ sidebar_label: fetch_active_component_members
 # `agrag.ingestion.resolved_entities.fetch_active_component_members` \{#agrag-ingestion-resolved_entities-fetch_active_component_members}
 
 ```python
-fetch_active_component_members(transaction:GraphStoreTransaction, seed_ids:Sequence[str], job_id:str | None) -> list[Component]
+fetch_active_component_members(transaction:GraphStoreTransaction, seed_ids:Sequence[str]) -> list[Component]
 ```
 
 Return each active-match component reached from the seeds, once.
@@ -21,7 +21,6 @@ it once.
 
 - **transaction** (<code>[GraphStoreTransaction](../../graphdb/base/GraphStoreTransaction.md)</code>) – The transaction to read in.
 - **seed_ids** (<code>Sequence\[str\]</code>) – Ids of the entities to start from.
-- **job_id** (<code>str | None</code>) – The in-flight job's id, or None outside a job.
 
 **Returns:**
 

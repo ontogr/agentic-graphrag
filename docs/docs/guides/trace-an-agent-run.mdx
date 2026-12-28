@@ -170,6 +170,6 @@ judge = ChatModelJudge(chat_model, "gpt-4o-mini", tracer=tracer)
 
 `Graph` passes its tracer to its resolution and merge steps, to the match questions, and to community report generation. A tracer on `Graph.open` does not change the tracer already set on the graph store or embedder.
 
-Inside an agent run, every retrieval span nests under the `TOOL` span of the tool call that made it. A trace answers which tool call produced a given graph query or embedding call. Retrieval spans hold the full result text. The arrays `agrag.result_texts` and `agrag.result_ids` record every result, uncapped.
+Inside an agent run, every retrieval span nests under the `TOOL` span of the tool call that made it. A trace answers which tool call produced a given graph query or embedding call.
 
 The span names and attributes these components emit are listed in [Trace Spans](../reference/trace-spans.mdx).

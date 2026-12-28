@@ -194,7 +194,7 @@ async def apply_match_answer(  # noqa: PLR0911
     ]
     active = await graph_store.execute_read(
         fetch_active_matches_among_ids_query(),
-        {"ids": [str(entity_id), *map(str, rejected)], "job_id": None},
+        {"ids": [str(entity_id), *map(str, rejected)]},
     )
     to_deactivate = [
         UUID(str(row["match_id"]))
@@ -286,7 +286,7 @@ async def _replay(
         )
     # An earlier submission may have stopped before the vectors were written.
     memberships = await graph_store.execute_read(
-        fetch_entity_cluster_memberships_query(), {"ids": [item_id], "job_id": None}
+        fetch_entity_cluster_memberships_query(), {"ids": [item_id]}
     )
     resolved_rows = await graph_store.execute_read(
         load_resolved_entities_for_sync_query(),

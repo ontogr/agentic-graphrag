@@ -63,7 +63,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Each `add` prints a resolution summary with `exact_match_hits`, the mentions that are already stored, and `in_batch_groups`, the groups of two or more mentions of one name within one passage. After each commit, questions about equal and similar names are built. Without LLM settings or a client, every name in every passage stays a separate entity.
+Each `add` prints a resolution summary with `exact_match_hits`, the mentions that are already stored. After each commit, questions about equal and similar names are built. Without LLM settings or a client, every name in every passage stays a separate entity.
 
 ## 2. Preview and apply the matches
 

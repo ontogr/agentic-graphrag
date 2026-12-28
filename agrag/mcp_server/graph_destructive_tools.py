@@ -189,9 +189,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         """Describe the keep apart block on a pair, when one exists."""
         await require_graph_scope(ctx)
         ids = sorted((str(entity_a_id), str(entity_b_id)))
-        rows = await store.execute_read(
-            fetch_keep_apart_query(), {"entity_ids": ids, "pending_job_id": None}
-        )
+        rows = await store.execute_read(fetch_keep_apart_query(), {"entity_ids": ids})
         revision = _digest(
             *(
                 f"{row['entity_a_id']}:{row['entity_b_id']}:{row.get('source') or ''}"
@@ -234,7 +232,7 @@ def register_graph_destructive_tools(  # noqa: PLR0915
         await require_schema()
         ids = sorted(str(value) for value in entity_ids)
         rows = await store.execute_read(
-            fetch_active_matches_among_ids_query(), {"ids": ids, "job_id": None}
+            fetch_active_matches_among_ids_query(), {"ids": ids}
         )
         matches = ",".join(
             sorted(str(row["match_id"]) for row in rows if isinstance(row, dict))

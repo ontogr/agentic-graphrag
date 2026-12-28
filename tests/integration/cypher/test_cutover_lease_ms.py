@@ -93,7 +93,6 @@ async def _decide_leases(
         {
             "job_id": str(commit_job),
             "lease_token": str(commit_token),
-            "component_seed_ids": [],
             "created_entity_ids": [],
         },
     )

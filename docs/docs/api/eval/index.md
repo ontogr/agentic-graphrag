@@ -58,8 +58,6 @@ Needs the `eval` extra: `pip install 'agentic-graphrag[eval]'`.
 - [**relation_quality_metric**](extraction/relation_quality_metric.md) – Build a metric for relation triple F1 on one test case.
 - [**resolution_case**](resolution/resolution_case.md) – Build a test case that holds predicted and gold clusters.
 - [**run_extractor**](extraction/run_extractor.md) – Run an extractor over gold items and build one test case per item.
-- [**run_resolver**](resolution/run_resolver.md) – Resolve mention strings and return the clusters the resolver forms.
-- [**run_resolver_detailed**](resolution/run_resolver_detailed.md) – Resolve mention strings and return the clusters plus raw evidence.
 - [**run_verifier**](verifier/run_verifier.md) – Run the verifier over items and return one label per item.
 - [**task_completion**](trajectory/task_completion.md) – Build the judged metric for task completion.
 - [**to_json_case**](adapter/to_json_case.md) – Build a test case that carries structured data as JSON.

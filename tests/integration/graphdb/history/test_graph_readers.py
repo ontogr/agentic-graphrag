@@ -13,7 +13,6 @@ from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.evidence import EvidenceSearchMode
 from agrag.common.data_models.task import EventKind, StepResultBasis, StepState
 from agrag.common.data_models.write_result import WriteErrorCode
-from agrag.cypher.relations import bfs_expand_query, relationship_types_from_query
 from agrag.decisions import DecisionTraces
 from agrag.evidence import entity_search
 from agrag.graphdb.base import GraphStore
@@ -385,10 +384,10 @@ class TestGraphReaders:
         assert (await narrow.get_task("legacy")).found is False
         assert (await star.get_task("legacy")).found is True
 
-    async def test_readers_seeded_from_history_nodes_return_nothing(
+    async def test_history_ids_are_not_identity_nodes(
         self, store: GraphStore, project: str
     ) -> None:
-        """Traversal and relation-type listings from history ids are empty."""
+        """Task, event and step ids are not graph identity nodes."""
         history = ConversationHistory(store, project_id=project, agent_id="agent-a")
         task = await history.create_task("graph facts", "Stay out of the graph")
         event = await history.record_event(
@@ -408,22 +407,12 @@ class TestGraphReaders:
             pytest.fail("Expected step.step to be present")
         seeds = [str(task.task.id), str(event.event.id), str(step.step.id)]
 
-        traversal, traversal_params = bfs_expand_query(depth=3, limit=50)
-        neighbors = await store.execute_read(
-            traversal, {**traversal_params, "seed_ids": seeds, "job_id": None}
-        )
-        relation_types = await store.execute_read(
-            relationship_types_from_query(),
-            {"seed_ids": seeds, "job_id": None},
-        )
         identity_nodes = await store.execute_read(
             "UNWIND $ids AS id OPTIONAL MATCH (n:_Node {id: id}) "
             "RETURN count(n) AS found",
             {"ids": seeds},
         )
 
-        assert neighbors == []
-        assert relation_types == []
         assert identity_nodes == [{"found": 0}]
 
     async def test_generic_entity_labels_coexist_with_history_records(

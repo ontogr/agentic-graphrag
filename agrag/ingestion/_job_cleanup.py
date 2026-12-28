@@ -52,8 +52,9 @@ async def finish_job(
 
     A pending job never deletes the resolved entity it supersedes, so
     after the commit this prunes the entities that lost their last evidence,
-    then rebuilds and embeds the resolved entity of each component the job
-    rebuilt, together with the groups the pruned entities left behind. It
+    then rebuilds and embeds the resolved entity of each group the pruned
+    entities left behind, together with any seeds an earlier attempt
+    recorded. It
     removes the vectors of what it deleted and then asks the match questions
     that the created and affected entities make possible (see
     ``advance_matching``). Pruned entities are gone before the candidate
@@ -64,7 +65,8 @@ async def finish_job(
     Args:
         affected_entity_ids: Entities that may have lost their last
             evidence; the only ones pruning may remove.
-        component_seed_ids: One member id per component to rebuild.
+        component_seed_ids: One member id per group to rebuild, as recorded on
+            the job by an earlier attempt. A live run passes none.
         created_entity_ids: Entities the job created. Their questions are
             asked against the committed graph. A failure here is recorded,
             never raised.

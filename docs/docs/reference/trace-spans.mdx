@@ -113,8 +113,6 @@ agrag.ingestion.add
 | Span | Attributes |
 |---|---|
 | `agrag.resolution.global_exact_match` | `agrag.mention_count`, `agrag.exact_match_hits` |
-| `agrag.resolution.resolve` | Standalone resolver only: `agrag.entity_count`, `agrag.pair_count`, `agrag.same_chunk_pairs`, `agrag.already_decided_pairs`, `agrag.long_name_pairs`, `agrag.digit_mismatch_pairs` |
-| `agrag.resolution.exact_fuzzy_pass` | Standalone resolver only: `agrag.pair_count`, `agrag.exact_match_count`, `agrag.fuzzy_fast_path_count` |
 | `agrag.resolution.ask` | `agrag.question_count` |
 | `agrag.resolution.sort_mentions` | `agrag.question_count` |
 | `agrag.merge.merge_group` | `agrag.mention_count`, `agrag.conflicts_resolved` |
@@ -206,11 +204,8 @@ Each LLM path also opens one small domain span carrying its own ids and counts.
 | Extraction, GLiNER | `agrag.extraction.gliner`, and `agrag.extraction.model_load` around the one-time model build | `agrag.chunk_id`, `agrag.entities_extracted`, `agrag.relations_extracted`. `agrag.model` is on the load span |
 | Extraction, escalate | `agrag.extraction.escalate` | `agrag.chunks_total`, `agrag.chunks_eligible`, `agrag.chunks_escalated`, `agrag.chunks_zero_relation` (eligible chunks with at least two kept entities and no relation, counted before the budget cut) |
 | Extraction, chunk | `agrag.extraction.extract_chunk` | `agrag.chunk_id`, `agrag.extraction.phase`, `agrag.entities_extracted`, `agrag.relations_extracted`, `agrag.long_entity_names` (entities whose name is longer than 120 characters) |
-| Merge | `agrag.merge.resolve_description` | `agrag.description_count`, `agrag.summarized` (bool) |
 | Community | `agrag.community.report_batch` | `agrag.batch_size` |
 | Judge | `agrag.eval.judge` | `agrag.eval.judge_model` |
-
-`agrag.merge.resolve_description` opens only when the field conflicted. The field conflicted when more than one distinct candidate exists. A field that every entity in the group agrees on adds no span.
 
 ## The `agrag.llm.request` span
 

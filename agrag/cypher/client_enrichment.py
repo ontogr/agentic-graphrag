@@ -5,7 +5,6 @@ pass typed values instead of assembling query text.
 """
 
 from agrag.common.data_models.community import COMMUNITY_LABEL
-from agrag.cypher._pending_filter import pending_filter_clause
 from agrag.cypher.entities import NODE_IDENTITY_LABEL
 
 
@@ -45,43 +44,6 @@ def community_by_id_query() -> str:
         "c.report_source AS report_source, c.internal_weight AS internal_weight, "
         "c.title AS title, c.summary AS summary, c.rating AS rating, "
         "c.rating_explanation AS rating_explanation, c.findings AS findings"
-    )
-
-
-def entity_source_document_keys_query() -> str:
-    """Build Cypher listing the source documents of a set of entities.
-
-    Expects ``$ids``. Returns one ``(owner_id, document_key)`` row per
-    committed source document.
-    """
-    return (
-        "UNWIND $ids AS id "
-        f"MATCH (n:{NODE_IDENTITY_LABEL} {{id: id}})"
-        f"<-[mention:MENTIONED_IN]-(chunk:{NODE_IDENTITY_LABEL}:Chunk) "
-        f"MATCH (d:{NODE_IDENTITY_LABEL}:Document)-[p:HAS_PART]->(chunk) "
-        f"WHERE p.invalid_at IS NULL AND {pending_filter_clause('p')} "
-        f"AND {pending_filter_clause('mention')} "
-        f"AND {pending_filter_clause('chunk')} AND {pending_filter_clause('n')} "
-        "RETURN DISTINCT n.id AS owner_id, d.document_key AS document_key"
-    )
-
-
-def community_source_document_keys_query() -> str:
-    """Build Cypher listing the source documents of a set of communities.
-
-    Expects ``$ids``. Returns one ``(owner_id, document_key)`` row per
-    member's committed source document.
-    """
-    return (
-        "UNWIND $ids AS id "
-        f"MATCH (e:{NODE_IDENTITY_LABEL})-[:MEMBER_OF]->"
-        f"(c:{COMMUNITY_LABEL} {{id: id}}) "
-        f"MATCH (e)<-[mention:MENTIONED_IN]-(chunk:{NODE_IDENTITY_LABEL}:Chunk) "
-        f"MATCH (d:{NODE_IDENTITY_LABEL}:Document)-[p:HAS_PART]->(chunk) "
-        f"WHERE p.invalid_at IS NULL AND {pending_filter_clause('p')} "
-        f"AND {pending_filter_clause('mention')} "
-        f"AND {pending_filter_clause('chunk')} AND {pending_filter_clause('e')} "
-        "RETURN DISTINCT c.id AS owner_id, d.document_key AS document_key"
     )
 
 

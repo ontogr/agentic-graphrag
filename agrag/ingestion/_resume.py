@@ -360,7 +360,6 @@ async def _finish_commit(
                 token=UUID(token),
                 skip=replayed,
                 docs_applied=docs_applied,
-                component_seed_ids=component_seed_ids,
                 created_entity_ids=created_entity_ids,
             )
 

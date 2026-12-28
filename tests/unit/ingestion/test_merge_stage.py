@@ -16,8 +16,8 @@ from agrag.ingestion._merge_stage import merge_stage
 from agrag.ingestion._stage_context import StageContext
 from agrag.ingestion.merge import ConflictRecord
 from agrag.ingestion.merge import relation_id as domain_relation_id
+from agrag.ingestion.resolve.exact_groups import ResolutionGroup
 from agrag.ingestion.resolve.resolution import BatchResolution
-from agrag.ingestion.resolve.resolver import ResolutionGroup
 from agrag.loaders.types import ErrorPolicy
 from agrag.observability import get_tracer
 
@@ -42,7 +42,6 @@ def _batch(
     return BatchResolution(
         exact_matches=exact_matches or {},
         groups=[ResolutionGroup(entity_indices=indices) for indices in groups],
-        result=None,
     )
 
 
@@ -92,7 +91,6 @@ async def _merge(
         batch,
         ctx,
         graph_schema=DEFAULT_SCHEMA,
-        rebuilt_components=None,
     )
 
 

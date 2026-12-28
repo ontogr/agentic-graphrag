@@ -19,15 +19,13 @@ Return type of Graph.add(). One summary per pipeline stage.
   budget left to the first extractor, how many escalations failed,
   and the wall time of each phase. Only the chunk count and the
   first-phase time are set when the graph has no LLM extractor.
-- [**resolution**](#agrag-ingestion-reports-add_result-AddResult-resolution) (<code>[ResolutionStats](../../stats/resolution/ResolutionStats.md)</code>) – Resolution's match counts and resolver batch progress.
+- [**resolution**](#agrag-ingestion-reports-add_result-AddResult-resolution) (<code>[ResolutionStats](../../stats/resolution/ResolutionStats.md)</code>) – Resolution's match counts.
 - [**merge**](#agrag-ingestion-reports-add_result-AddResult-merge) (<code>[MergeStats](../../stats/merge/MergeStats.md)</code>) – What merge mechanics did with resolution's groups.
 - [**storage**](#agrag-ingestion-reports-add_result-AddResult-storage) (<code>[StorageStats](../../stats/storage/StorageStats.md)</code>) – What made it to GraphStore, and what didn't.
 - [**chunks**](#agrag-ingestion-reports-add_result-AddResult-chunks) (<code>list\[[Chunk](../../../common/data_models/chunk/Chunk-ref.md)\]</code>) – Every Chunk this call produced. Empty unless
   return_chunks=True — holding full chunk text for a large
   corpus is a real memory cost most callers don't need paid
   for.
-- [**refused_matches**](#agrag-ingestion-reports-add_result-AddResult-refused_matches) (<code>int</code>) – Confirmed matches the admission check refused
-  because they would join a blocked pair or numbers that differ.
 
 ## `chunking` \{#agrag-ingestion-reports-add_result-AddResult-chunking}
 
@@ -63,12 +61,6 @@ ingestion: IngestStats = Field(default_factory=IngestStats)
 
 ```python
 merge: MergeStats = Field(default_factory=MergeStats)
-```
-
-## `refused_matches` \{#agrag-ingestion-reports-add_result-AddResult-refused_matches}
-
-```python
-refused_matches: int = 0
 ```
 
 ## `report` \{#agrag-ingestion-reports-add_result-AddResult-report}

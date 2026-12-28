@@ -15,8 +15,8 @@ A stored match decision between two entities.
 - [**entity_a_id**](#agrag-common-data_models-resolved_entity-MatchRecord-entity_a_id) (<code>UUID</code>) – The endpoint with the lower id.
 - [**entity_b_id**](#agrag-common-data_models-resolved_entity-MatchRecord-entity_b_id) (<code>UUID</code>) – The endpoint with the higher id.
 - [**active**](#agrag-common-data_models-resolved_entity-MatchRecord-active) (<code>bool</code>) – Whether the match is currently in force.
-- [**comparator**](#agrag-common-data_models-resolved_entity-MatchRecord-comparator) (<code>str</code>) – Name of the comparator that confirmed the match.
-- [**score**](#agrag-common-data_models-resolved_entity-MatchRecord-score) (<code>float | None</code>) – Comparator score, when one was reported.
+- [**comparator**](#agrag-common-data_models-resolved_entity-MatchRecord-comparator) (<code>str</code>) – Name of the rule that confirmed the match.
+- [**score**](#agrag-common-data_models-resolved_entity-MatchRecord-score) (<code>float | None</code>) – Match score, when one was reported.
 - [**decided_at**](#agrag-common-data_models-resolved_entity-MatchRecord-decided_at) (<code>datetime</code>) – When the match was decided.
 
 ## `active` \{#agrag-common-data_models-resolved_entity-MatchRecord-active}

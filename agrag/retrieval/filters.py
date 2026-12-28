@@ -4,8 +4,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from agrag.cypher.entities import filter_clause, validate_identifier
-
 
 class SearchFilters(BaseModel):
     """Constraints applied across every retrieval method in one call.
@@ -41,41 +39,3 @@ class SearchFilters(BaseModel):
         for key, value in self.properties.items():
             result[key] = value
         return result
-
-    def to_cypher_where(self, node_var: str = "node") -> tuple[str, dict[str, Any]]:
-        """Return a parameterized WHERE clause fragment.
-
-        Labels are emitted as native Cypher node labels (``node:Label``)
-        rather than property filters, since Neo4j represents entity types
-        as labels on nodes.  Document-id and property filters go through
-        ``filter_clause`` as before.
-
-        Args:
-            node_var: The Cypher variable bound to the node.
-
-        Returns:
-            The WHERE clause text and parameters dict.
-        """
-        # Labels become native node-label checks.
-        label_clauses: list[str] = []
-        for label in self.labels:
-            validate_identifier(label)
-            label_clauses.append(f"{node_var}:{label}")
-
-        # Remaining filters go through filter_clause.
-        combined: dict[str, Any] = {}
-        if self.document_ids:
-            combined["document_node_id"] = self.document_ids
-        for key, value in self.properties.items():
-            combined[key] = value
-        where, params = filter_clause(combined, node_var=node_var)
-
-        # Merge label clauses into the WHERE fragment.
-        all_clauses: list[str] = []
-        if label_clauses:
-            all_clauses.extend(label_clauses)
-        if where:
-            all_clauses.append(where[6:])  # strip "WHERE " prefix
-        if not all_clauses:
-            return "", {}
-        return "WHERE " + " AND ".join(all_clauses), params

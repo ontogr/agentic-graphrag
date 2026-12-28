@@ -20,14 +20,12 @@ class Preset(BaseModel):
     Attributes:
         name: A short, unique name, such as ``"operations"``.
         entities: The entity types the preset adds.
-        widenings: Always empty in this release.
     """
 
     model_config = ConfigDict(frozen=True)
 
     name: str
     entities: list[EntityType]
-    widenings: tuple[()] = ()
 
     def apply(self, base: GraphSchema) -> GraphSchema:
         """Return a new schema with this preset's entity types appended.
