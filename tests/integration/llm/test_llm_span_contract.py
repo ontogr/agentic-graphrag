@@ -26,7 +26,6 @@ from agrag.common.data_models.community import Community
 from agrag.common.data_models.default_schema import DEFAULT_SCHEMA
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.provenance import TextProvenance
-from agrag.eval.judge import ChatModelJudge
 from agrag.ingestion.community import generate_community_reports
 from agrag.ingestion.extract import BAMLExtractor, ExtractionLLMSettings
 from agrag.loaders.types import ErrorPolicy
@@ -339,40 +338,6 @@ class TestCommunity:
         assert failures == []
         assert len(local.received) == 1
         assert community.title == "Stub Title"
-
-
-class TestJudge:
-    """The judge path emits a judge span over an OpenInference LLM span."""
-
-    async def test_judge_span_carries_token_counts(
-        self, local: LocalLLM, capture: tuple[Any, InMemorySpanExporter]
-    ) -> None:
-        """A traced judge reports token counts under its own span."""
-        tracer, exporter = capture
-        judge = ChatModelJudge(_chat_model(local), "requested-model", tracer=tracer)
-
-        await judge.a_generate("rate this")
-
-        spans = exporter.get_finished_spans()
-        judge_span = _one(spans, "agrag.eval.judge")
-        assert (judge_span.attributes or {})["agrag.eval.judge_model"] == (
-            "requested-model"
-        )
-        llm_spans = [
-            span
-            for span in spans
-            if (span.attributes or {}).get("openinference.span.kind") == "LLM"
-        ]
-        assert len(llm_spans) == 1
-        model = llm_spans[0]
-        assert model.parent is not None
-        assert model.parent.span_id == judge_span.context.span_id
-        attributes = dict(model.attributes or {})
-        assert attributes["llm.token_count.prompt"] == PROMPT_TOKENS
-        assert attributes["llm.token_count.completion"] == COMPLETION_TOKENS
-        write_span_tree(span_tree_path("judge.json"), spans)
-
-        assert len(local.received) == 1
 
 
 class TestCrossPathValueAgreement:

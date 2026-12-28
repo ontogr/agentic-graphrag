@@ -186,7 +186,6 @@ def suite_environment(suite: dict) -> dict[str, str]:
         "LLM_",
         "AGENT_LLM_",
         "EXTRACTION_LLM_",
-        "EVAL_JUDGE_",
         "OPENAI_",
         "ANTHROPIC_",
         "AZURE_OPENAI_",

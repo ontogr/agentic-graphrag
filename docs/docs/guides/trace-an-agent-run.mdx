@@ -149,7 +149,6 @@ In the block below, `tracer`, `chunks_by_id`, `graph_store`, `schema`, and `chat
 
 ```python
 from agrag.agents.model import build_chat_model
-from agrag.eval.judge import ChatModelJudge
 from agrag.ingestion.extract import (
     BAMLExtractor,
     ExtractionLLMSettings,
@@ -164,8 +163,6 @@ extractor = BAMLExtractor(
 # Local extractor, traced
 primary = GlinerExtractor(tracer=tracer)
 
-# The eval judge
-judge = ChatModelJudge(chat_model, "gpt-4o-mini", tracer=tracer)
 ```
 
 `Graph` passes its tracer to its resolution and merge steps, to the match questions, and to community report generation. A tracer on `Graph.open` does not change the tracer already set on the graph store or embedder.

@@ -9,7 +9,6 @@ _PROVIDER_PREFIXES = (
     "LLM_",
     "AGENT_LLM_",
     "EXTRACTION_LLM_",
-    "EVAL_JUDGE_",
     "OPENAI_",
     "ANTHROPIC_",
     "AZURE_OPENAI_",

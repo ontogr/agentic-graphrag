@@ -167,15 +167,15 @@ The `EXTRACTION_LLM_` settings in [Extraction](#extraction) belong to `Extractio
 
 ## LLM clients
 
-Three roles call an LLM: extraction, the agent, and the evaluation judge. You can set one endpoint for all three with the shared variables, or set a role's own variables.
+Two roles call an LLM: extraction and the agent. You can set one endpoint for both with the shared variables, or set a role's own variables.
 
 ### Shared variables
 
 | Variable | Default | Read by |
 | --- | --- | --- |
-| `LLM_BASE_URL` | none | `from_openai_compatible_env()` of the three roles. Required for extraction. |
-| `LLM_API_KEY` | none | The same three methods. |
-| `LLM_MODEL_NAME` | none | The same three methods. Required for extraction and for the judge. |
+| `LLM_BASE_URL` | none | `from_openai_compatible_env()` of the two roles. Required for extraction. |
+| `LLM_API_KEY` | none | The same two methods. |
+| `LLM_MODEL_NAME` | none | The same two methods. Required for extraction. |
 
 ### Extraction
 
@@ -221,18 +221,6 @@ The agent always calls the first client in `AGENT_LLM_CLIENTS` as its primary mo
 | `round_robin` | Sends each model call to the next client in the list, starting with the first, and wraps around. |
 
 With one client, all three strategies behave the same way. `from_openai_compatible_env()` always builds one client with `single`. For more than one client, set `AGENT_LLM_CLIENTS` and `AGENT_LLM_STRATEGY`, or pass `AgentLLMSettings(clients=[...], strategy="fallback")` to `build_agent`. With `fallback` or `round_robin`, every client must use one of the four agent providers.
-
-### Evaluation judge
-
-Class: `EvalJudgeSettings`. Prefix: `EVAL_JUDGE_`.
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `EVAL_JUDGE_CLIENT` | required | A JSON client object. Only direct construction reads it. |
-| `EVAL_JUDGE_TEMPERATURE` | `0.0` | The sampling temperature. An empty value sends none. |
-| `EVAL_JUDGE_BASE_URL` | `LLM_BASE_URL` | Read by `from_openai_compatible_env()`. |
-| `EVAL_JUDGE_API_KEY` | `LLM_API_KEY` | Read by `from_openai_compatible_env()`. |
-| `EVAL_JUDGE_MODEL_NAME` | `LLM_MODEL_NAME` | Read by `from_openai_compatible_env()`. There is no default model. |
 
 ### Client object
 
