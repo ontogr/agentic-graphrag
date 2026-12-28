@@ -1,0 +1,104 @@
+---
+sidebar_position: 91
+title: Upgrade from 0.0.10
+description: Change your install, settings, Python calls and MCP client for the breaking changes since agentic-graphrag 0.0.10.
+---
+
+An upgrade from agentic-graphrag 0.0.10 needs a new graph. A graph that 0.0.10 wrote with entity mentions is refused on open, and the upgrade does not convert it. The release also adds the `agrag_` prefix to every MCP tool name, removes the candidate and evaluation code, adds MCP tool profiles, and removes or changes several settings.
+
+| Setting or surface | 0.0.10 | Now |
+| --- | --- | --- |
+| Graph written by 0.0.10 | Opens | Refused on open and on MCP writes when it holds an entity mention. Build a new graph. |
+| MCP tool names | No prefix, such as `search_evidence` | `agrag_` prefix, such as `agrag_search` |
+| MCP evidence and candidate tools | Registered | Removed. See [Replace the removed MCP tools](#replace-the-removed-mcp-tools). |
+| `eval` extra and `agrag.eval` | Metric functions and judge settings | Removed |
+| `EVAL_JUDGE_*` settings | Judge model settings | Removed |
+| `EXTRACTION_CANDIDATES_ENABLED` | `true` | Removed. Rejected relations and band spans are counted as dropped. |
+| `MCP_MAX_SNIPPET_CHARS`, `MCP_MAX_FETCH_CHARS`, `MCP_MAX_FETCH_IDS` | Snippet and fetch limits | Removed |
+| `MCP_MAX_RESPONSE_CHARS` | `60000` | `1000000` |
+| `MCP_MAX_REPLY_BYTES` | Not set | New. Default `20000`, at least `4000`. Limits replies of the retrieval tools. |
+| `MCP_PROFILE` | Not set | New. Default `full`. |
+| `MCP_REQUEST_DEADLINE_SECONDS` | Limit on each tool operation | Default `30.0`, unchanged. For the retrieval tools, it applies to each store read. |
+| `AGENT_MAX_RESULT_CHARACTERS` | Limit on the text of one evidence fetch | Limit on completed step results in the agent prompt. Default `12000`, unchanged. |
+| Direct dependencies | Include `rapidfuzz`, `scipy` and `jsonschema` | No longer include them |
+| Python names | As in 0.0.10 | Removed or no longer exported. See [Update Python code](#update-python-code). |
+
+## Add documents to a new graph
+
+`Graph.open` runs a check after it connects. The check looks for an entity mention whose entity has no extraction id. Version 0.0.10 writes no extraction ids, so a 0.0.10 graph with a mention fails the check. `Graph.open` then raises `agrag.ingestion.errors.GraphNeedsRebuildError`. The MCP server refuses writes to that graph with the same text:
+
+```text
+this graph was built by an older version and cannot be opened; build a new graph from its documents and keep this one unchanged
+```
+
+The check runs on whichever store you open. Point reads and writes at the new graph, and keep the old one unchanged.
+
+Build a new graph with these steps.
+
+1. Choose a new location. For Relate, set `RELATE_GRAPH_DIR` to a new folder. Without that setting, Relate uses the nearest existing `.agrag` folder, so move the old folder aside first. For Neo4j or FalkorDB, point the `NEO4J_*` or `FALKORDB_*` settings at a new database.
+2. Add each document again with `agrag_add_document` or `agrag_add_file`. In Python, call `Graph.add`.
+3. If you add through MCP, submit the extraction results. In the default `llm` mode the server makes no model call, so the add queues extraction work for your agent. Call `agrag_list_pending_work` with `kind` set to `extraction`, then send the results with `agrag_submit_work_results`. Both tools need the `*` document scope. [Extract with your agent](./extract-with-your-agent.mdx) shows the flow.
+
+## Remove the eval extra and the removed settings
+
+The `eval` extra no longer exists. Remove `eval` from install commands and dependency lists. For example, change `agentic-graphrag[eval,neo4j]` to `agentic-graphrag[neo4j]`. Write your evaluation code outside the package, because `agrag.eval` is removed.
+
+Remove `EVAL_JUDGE_*`, `EXTRACTION_CANDIDATES_ENABLED`, `MCP_MAX_SNIPPET_CHARS`, `MCP_MAX_FETCH_CHARS`, and `MCP_MAX_FETCH_IDS` from `.env`, your shell, and the `env` block of each MCP client entry. The package no longer reads them, so a leftover value has no effect.
+
+`MCP_MAX_RESPONSE_CHARS` now defaults to `1000000`. Set it to `60000` in the `env` block to restore the 0.0.10 default.
+
+The package no longer depends directly on `scipy`, `rapidfuzz`, or `jsonschema`. If your own code imports one of them, add it to your project.
+
+## Rename MCP tool calls
+
+Each MCP tool name in 0.0.10 gained the `agrag_` prefix. The new name is the old name with the prefix. For example, `get_task` is now `agrag_get_task`, and `guide` is now `agrag_guide`. Update tool calls, client allowlists, and workflow prompts.
+
+The `description_merge` kind of `agrag_list_pending_work` is removed. The kinds are now `extraction`, `match_verification`, and `community_report`.
+
+## Replace the removed MCP tools
+
+These 0.0.10 tools are no longer registered. Call the replacement in the second column. The arguments of a replacement differ from the old arguments. The [tools reference](../reference/tools.mdx#mcp-retrieval-tools) lists each one.
+
+| 0.0.10 tool | Now |
+| --- | --- |
+| `search_evidence` | `agrag_search` with `target` set to `passages`. |
+| `fetch_evidence` | `agrag_open` with the ids. The `max_chars` argument is removed. |
+| `entity_search` | `agrag_search` with `target` set to `entities`. |
+| `explore_relationships` | `agrag_list_neighbors` with `kind` set to `relationships`, or `agrag_find_path` for the chains between two entities. |
+| `navigate_document_tree` with `previous` or `next` | `agrag_open` with `scope` set to `previous` or `next` for a passage. |
+| `navigate_document_tree` with `parent`, `children`, `siblings`, or `table_context` | No replacement. |
+| `check_citations` | No replacement on MCP. The Python function `agrag.evidence.check_citations` is unchanged. |
+| `list_candidates`, `build_candidate_patch`, `review_candidates`, `convert_candidates`, `prune_candidates` | No replacement. Candidate review is removed. |
+| `apply_schema_patch` | `agrag_apply_schema_additions` for additions, or `agrag_replace_schema` for removals and tightening. |
+
+## Choose an MCP tool profile
+
+The server registers the tools of one profile. `full` is the default and registers every tool. `ingestion` registers the tools that add, update, and maintain documents, the schema, and the graph. `retrieval-memory` registers the retrieval tools and the task and decision tools. The [MCP server guide](./run-the-mcp-server.mdx#choose-a-tool-profile) lists the tools of each profile.
+
+Set the profile with `MCP_PROFILE`, or pass `--profile` after `agrag-mcp` in the client entry. `agrag-mcp setup claude --profile retrieval-memory` writes the flag into the Claude entry. An unknown profile stops the server at startup.
+
+A client that needs every tool keeps the default. A profile limits the tool list. It is not authorization, so set `MCP_READ_ONLY=true` to refuse writes.
+
+Run `agrag-mcp install-skills` in each project to write the workflow guides for this version.
+
+## Update Python code
+
+- `agrag.eval` is removed, with the `eval` extra.
+- `agrag.candidates` is removed, with the modules `agrag.common.data_models.candidate` and `agrag.common.data_models.candidate_review`. `Graph.convert_candidates` and `Graph.apply_patch` are removed.
+- `Graph.open` no longer accepts `max_llm_pairs`.
+- `fetch_evidence` no longer accepts `max_chars`.
+- `agrag.evidence` no longer exports `entity_search`, `explore_relationships`, or `navigate_document_tree`.
+- `agrag.ingestion.resolve` no longer exports `Resolver`, `Comparator`, `ComparisonResult`, `ComparisonVerdict`, `CandidateSource`, `PersistedCandidateSource`, `ExactMatch`, `FuzzyMatch`, `LLMVerify`, `ResolvedMatch`, `ResolutionResult`, `resolve_among`, `resolve_persisted`, `resolve_created`, `persisted_candidate_indices`, `fetch_persisted_neighbors`, or `build_relation_neighbors`. `ResolutionGroup` remains.
+- `agrag.ingestion.reports` no longer exports `ApplyReport` or `ConversionReport`.
+- `agrag.loaders` no longer exports `IngestResult`.
+- `agrag.agents` no longer exports `Ledger`.
+- `agrag.common.data_models` no longer exports `SearchResult`.
+
+`search_evidence` takes a new optional `cursor` argument. `Graph.add`, `Graph.update`, `build_agent`, `build_server`, and `check_citations` keep their signatures. The top-level `agrag` package exports did not change.
+
+## Check the upgrade
+
+1. Start the MCP server with the graph location and the settings you chose.
+2. Add one document with `agrag_add_document`, then run `agrag_get_job` until the job reports `done`.
+3. Submit the extraction results as described in [Add documents to a new graph](#add-documents-to-a-new-graph).
+4. Call `agrag_search` with `query` set to a distinctive word from the document and `target` set to `passages`. The reply includes the passage that holds the word, which confirms that the server reads the new graph.

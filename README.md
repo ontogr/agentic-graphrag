@@ -181,7 +181,7 @@ result = await agent.ainvoke({
 })
 ```
 
-To store the graph in Neo4j or FalkorDB, install the `neo4j` or `falkordb` extra and call `build_graph_store("neo4j")` or `build_graph_store("falkordb")`. [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends) lists the connection settings, and the [full quickstart](https://ontogr.github.io/agentic-graphrag/stable/get-started/quickstart) inspects the graph after the add. If you used 0.0.9, follow the [upgrade guide](https://ontogr.github.io/agentic-graphrag/stable/guides/upgrade-from-0-0-9) first.
+To store the graph in Neo4j or FalkorDB, install the `neo4j` or `falkordb` extra and call `build_graph_store("neo4j")` or `build_graph_store("falkordb")`. [Configure storage backends](https://ontogr.github.io/agentic-graphrag/stable/guides/configure-storage-backends) lists the connection settings, and the [full quickstart](https://ontogr.github.io/agentic-graphrag/stable/get-started/quickstart) inspects the graph after the add. If you used 0.0.10, follow the [upgrade guide](https://ontogr.github.io/agentic-graphrag/stable/guides/upgrade-from-0-0-10) first.
 
 ## Features
 

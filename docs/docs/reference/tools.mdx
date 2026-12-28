@@ -83,7 +83,7 @@ The profile sets which MCP tools the server registers. A tool call cannot widen 
 
 ## MCP retrieval tools
 
-The five retrieval tools answer questions from the graph. The `retrieval` profile registers only these tools, and the `full` profile registers them with the rest. Each tool reads only the documents in `MCP_SCOPE_DOCUMENT_KEYS`. [Run the MCP server](../guides/run-the-mcp-server.mdx#choose-a-tool-profile) explains the profiles.
+The five retrieval tools answer questions from the graph. The `retrieval-memory` profile registers them with the task and decision tools, and the `full` profile registers them with the rest. Each tool reads only the documents in `MCP_SCOPE_DOCUMENT_KEYS`. [Run the MCP server](../guides/run-the-mcp-server.mdx#choose-a-tool-profile) explains the profiles.
 
 ### Reply statuses
 
@@ -160,7 +160,7 @@ Finds the shortest chains of stored relationships between two entities. Each arr
 
 ## MCP server tools
 
-The **On the agent** column shows which MCP tools the built-in agent also offers. The `full` profile registers every tool in this table, and the `retrieval` profile registers only the retrieval tools. `tools/list` does not change between connections of the same profile.
+The **On the agent** column shows which MCP tools the built-in agent also offers. The `full` profile registers every tool in this table, and the `retrieval-memory` and `ingestion` profiles each register part of it. `tools/list` does not change between connections of the same profile.
 
 | Tool | Group | On the agent | Notes |
 | --- | --- | --- | --- |

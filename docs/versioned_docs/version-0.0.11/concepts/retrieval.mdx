@@ -1,0 +1,219 @@
+---
+sidebar_position: 11
+title: Retrieval
+description: How Agentic GraphRAG finds passages, entities, and relations, how the strategies differ, and which tool to call for a question.
+---
+
+import Diagram from '@site/src/components/Diagram';
+
+# Retrieval
+
+Retrieval finds the parts of your documents that answer a question, and it lets an answer point back to the exact text it came from. The evidence tools in `agrag.evidence` search your documents, return the exact text of a passage, and check the citations in an answer. The built-in agent uses all of them. The MCP server offers five read tools that search, open, and link records. [Run the MCP server](../guides/run-the-mcp-server.mdx) lists them.
+
+No single search finds everything. A name lookup finds "Ada Lovelace" and misses "the main themes in this corpus". A lexical search finds an exact contract term but not its paraphrase. A semantic search finds the paraphrase but can rank a similar wrong passage first.
+
+<Diagram name="retrieval" ext="svg" alt="A question goes to passage search, graph search, or theme search, inside the documents you allow. Each returns evidence ids. Fetch returns the exact text for an id, and open with previous or next returns neighboring passages. The citation check compares cited ids with the ids that were read, and only then is the cited answer returned." />
+
+## How a question becomes a cited answer
+
+An answer is built only from passages that the system read, and each claim in it points to the passage it came from. To see how, follow one question through the three steps, using the notes in [Set up the example](../tools/example-setup.mdx). The question is "How soon is customer data erased?". The output blocks on this page come from a real run, and your ids differ.
+
+### Step 1. Search
+
+A search returns the best matches. This is the output of a hybrid [passage search](../tools/passage-search.mdx) for the question:
+
+```text
+ok
+0.0328  ev1:c:f24b301d...d7c4d6ef  ['lexical', 'semantic']
+    Data retention  Robot logs are kept for 30 days and then deleted. A cu
+0.0320  ev1:c:f24b301d...3e66aa77  ['lexical', 'semantic']
+    Acme Robotics engineering notes  Route planning  Maria Chen works for
+0.0161  ev1:c:f24b301d...12cd16fb  ['semantic']
+    | Component | Owner | Purpose | | --- | --- | --- | | Orion Planner |
+```
+
+Each pair of lines is one match. The number is a score that puts the matches in order. The text under it is the start of the passage. A hit carries the whole passage, and this output prints only its first characters. The id on the first line is an evidence id. It points to one passage in one version of one document, so it keeps pointing to the same text after the document changes. The first match looks right, but it is not citable until a fetch returns it with status `ok`.
+
+### Step 2. Read
+
+[Fetch evidence](../tools/fetch-evidence.mdx) returns the text named by an id, subject to scope. A complete fetch for the first match looks like this:
+
+```text
+ok current Acme Robotics engineering notes
+Data retention
+
+Robot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 10 business days.
+```
+
+The first line has three parts. `ok` is the status of the fetch, and it means the text is complete. `current` is the version of the document, and it means the document has not changed since this id was made. After an edit, the old id returns the old text marked `superseded`. The last part is the document title, and the passage follows on the next lines.
+
+The passage answers the question: the data is deleted within 10 business days. A complete fetch is required before citing the id, even when the search hit already contains the whole passage.
+
+### Step 3. Answer and check
+
+The answer cites the id in square brackets. [Check citations](../tools/check-citations.mdx) compares each cited id with the ids that were read. Here the answer cites three ids, and only the first was read:
+
+```text
+ev1:c:f24b301d...d7c4d6ef    valid
+ev1:c:f24b301d...12cd16fb    not_fetched
+ev1:c:oops                   malformed
+```
+
+The second id points to a real passage that nobody read. The third is not an id at all. A `valid` verdict shows that the passage was read. [Evidence ids and citations](./evidence-and-citations.mdx) explains what the verdict does not show. A valid citation then becomes a numbered reference:
+
+```text
+Customer data is deleted within 10 business days. [1]
+
+### Sources
+
+[1] Acme Robotics engineering notes
+```
+
+### Choose which documents can be read
+
+You give the tools a list of documents that they may read. The list is called the scope. The tools never read outside it, and the model cannot change it. An id from a document outside the scope behaves as if the document does not exist.
+
+## Retrieval strategies
+
+### Lexical search
+
+Lexical search matches the words of the query against chunk text with the graph full-text index. [Passage search](../tools/passage-search.mdx) runs it in `lexical` mode.
+
+Main features:
+
+- Finds exact words, identifiers, defined terms, and names.
+- Does not find synonyms or paraphrases.
+- Treats the query as plain words. Quotes, `AND`, and `-` have no effect.
+
+### Semantic search
+
+Semantic search embeds the query and finds the chunks with the nearest embeddings. [Passage search](../tools/passage-search.mdx) runs it in `semantic` mode.
+
+Main features:
+
+- Finds a passage that says the same thing in different words.
+- Always returns the nearest chunks, even when none of them answers the question.
+- Needs the same embedding model that ingestion used.
+
+### Hybrid search
+
+Hybrid search runs lexical search and semantic search, then fuses the two ranked lists with reciprocal rank fusion. It is the default mode of [passage search](../tools/passage-search.mdx).
+
+Main features:
+
+- Keeps the hits that either search finds.
+- Ranks a chunk higher when both searches rank it well.
+- Reports `partial` when one of the two searches fails.
+
+When a reranker is configured, hybrid search also reorders its top hits with a cross-encoder model and marks the result `reranked`. With an external vector store, the store itself performs the hybrid fusion of dense and lexical results, and the graph full-text index is not searched in this mode. The `lexical` mode always searches the graph full-text index, on every backend.
+
+### Graph search
+
+Graph search finds the records of your graph, such as entities, relationships, and claims, by name or by meaning. The [`agrag_search`](../reference/tools.mdx#agrag_search) tool returns each kind in its own group with its own status and cursor. The reader then lists the stored links of a record with [`agrag_list_neighbors`](../reference/tools.mdx#agrag_list_neighbors), and it finds the chains between two entities with [`agrag_find_path`](../reference/tools.mdx#agrag_find_path).
+
+Main features:
+
+- Finds an entity even when the question spells its name differently.
+- Returns each group with its status, so a failed group does not hide the others.
+- Lists the stored links of a record one step away, with the arrow of each relationship.
+- Returns the shortest chains of stored relationships between two entities. A chain alone does not establish cause.
+
+### Theme search
+
+`search_themes` finds the community themes whose member passages match a query, and returns each theme with the passages that support it.
+
+Main features:
+
+- Matches the query against the community report embeddings of the last `detect_communities` run, so a theme matches by meaning.
+- Returns up to five member entity names and up to `support_limit` visible in-scope passages per theme, each passage with its evidence id.
+- Never returns community report text, because community nodes carry no document scope.
+- Returns no theme before the first `detect_communities` run, and leaves documents added after that run out until the next run.
+
+## How each technique works
+
+### How passage search runs
+
+Passage search reads the text of chunks, using the full-text index for lexical mode and the vector index for semantic mode. Hybrid mode fuses the two ranked lists with reciprocal rank fusion, using the constant 60, and a reranker, when one is set up, reorders the top 30 fused chunks. Each search asks its index for up to 1000 candidates, whatever the limit is, so hidden chunks and chunks outside the scope do not use result slots. The result is a list of hits, each with an evidence id, the whole passage, a score, and a status for the call, and `limit` sets how many hits return, with a default of 10. A rerank that runs past 5 seconds keeps the fused order. [How passage search works](./how-passage-search-works.mdx) covers the steps and the arithmetic.
+
+### How graph search runs
+
+Graph search reads the entity, relationship, and claim records of the graph, and the reader keeps one group for each kind. Each group reads only the documents in scope, and a record is listed only when a passage in scope states it. A group that could not be read says so in its status, and the other groups still return. `within` limits a search to one document, and each group has its own cursor when more follows.
+
+### How links and paths are read
+
+Links start from one record, and the reader lists the records one step away. `kind` limits the list to one kind of linked record, and `relation` limits it to one relationship type. A relationship keeps its stored direction. A link from an entity to a passage that states it shows the passage, so you can open it and cite it.
+
+### How theme search runs
+
+Theme search matches the query against the embeddings of community reports, which the last `detect_communities` run wrote. It reads up to three times `limit` candidates, with a cap of 100, and drops each candidate that has no visible passage in scope. Each theme lists up to five member entity names and up to `support_limit` passages as evidence ids, with a default of 3. Themes come back best first, and `truncated` is true when fewer than `limit` themes remain and the candidate read filled its window. The community report text is never returned. [Search themes](../tools/search-themes.mdx) lists the inputs and statuses.
+
+### How fetch evidence reads text
+
+Fetch evidence reads the stored text for each id, either the text of a chunk or the characters of a span, and returns the results in the order of the ids. The agent and the MCP server accept up to 20 ids in one call. Each text is returned whole, so the outcome is `partial` only when part of the asked range is covered by no chunk. An id from an earlier version of a document still returns its text, labeled `superseded` in `version_status`, and only status `ok` makes an id citable. A missing id and an id outside the scope both return `unavailable`. [Fetch evidence](../tools/fetch-evidence.mdx) lists the statuses and result fields.
+
+### How previous and next passages are read
+
+`agrag_open` with `scope` set to `previous` or `next` reads the passage that comes before or after a passage you already have, in reading order within the same document version. It returns the passage text, and a neighbor that it returns can be cited.
+
+### How the citation check decides
+
+The citation check compares the ids that an answer cites with the ids that a fetch returned, and it reads no document text. It returns one verdict for each cited id, in the order given. A chunk id is `valid` when a fetch returned it and its document is in scope, and a span id is also `valid` when its range lies inside a fetched span of the same document and content hash. A cited id that was not fetched is `not_fetched`, including a span that reaches past the fetched range, and a document outside the scope is `unavailable` even when it was fetched earlier. A `valid` verdict does not show that the text supports the claim, and [Check citations](../tools/check-citations.mdx) lists the verdicts.
+
+## How retrieval uses the schema
+
+Only some retrieval operations read names from the graph schema. Passage search reads chunks, which are internal nodes with a fixed label, and it does not use the schema at all. Graph search reads the entity labels and relation types that the schema declares. Theme search, fetch, previous and next passages, and the citation check use only names that the code fixes, such as the chunk and community labels.
+
+The schema rejects a relation type with a reserved name, such as `HAS_PART`, `HAS_CHILD`, or `MENTIONED_IN`, because the graph writes those edges itself. `RESERVED_RELATION_TYPES` in `agrag/common/data_models/graph_schema.py` holds the full list.
+
+The query builders in `agrag/cypher/` pass every value as a query parameter, such as `$k`, `$scope_ids`, and the query vector. Only node labels enter query text, and each one is checked with `validate_identifier` in `agrag/cypher/entities.py` before it is written. `validate_identifier` accepts names that match `^[A-Za-z_][A-Za-z0-9_]*$` and rejects reserved graph labels.
+
+## Which tool to call for a question
+
+| The question | Start with | Then |
+|---|---|---|
+| Contains an exact word, a code, a defined term, or a quoted phrase | `search_evidence` in `lexical` mode | Read the best hits with `fetch_evidence`. |
+| Describes an idea in words the document may not use | `search_evidence` in `semantic` mode | Read the passages you will use with `fetch_evidence`. |
+| Fits neither case, or you are unsure | `search_evidence` in `hybrid` mode, the default | Read the hits you will quote with `fetch_evidence`. |
+| Names a thing and asks about its records or links ("who worked with Babbage") | `agrag_search` with `target` set to `graph` | `agrag_list_neighbors` from the best record, then read the passages that state its links with `agrag_open`. |
+| Needs the text around a passage you already have | `agrag_open` with `scope` set to `previous` or `next` | Read the neighbors you cite with `agrag_open` or `fetch_evidence`. |
+| Asks for the main themes of a corpus | `agrag_search_themes` | Read and cite the supporting passages with `fetch_evidence`. |
+
+The table uses the tool names of the built-in agent. The Python functions in `agrag.evidence` have the same names, except that graph search and links are methods of `EvidenceReader`. The MCP server offers the same read tools under the same names, listed in the [tools reference](../reference/tools.mdx#mcp-retrieval-tools).
+
+Passage search belongs in every sequence that ends in a citation. Graph search depends on extraction, so a fact that extraction missed has no entity, and passage search still finds it because it reads the stored text.
+
+## Rules for every evidence tool
+
+- A search finds only the current version of each document. Fetch and previous or next passages can still read an older version, and they label it `superseded`.
+- Every tool limits how many results it returns, and search and MCP responses also limit how much text they return. A result says `truncated` when a limit cut it short. A full page of passage search results is not cut short, and `has_more` reports further passages found after it, which `next_cursor` [reads](../tools/passage-search.mdx#read-the-next-page).
+- A failed search says so. If one half of a hybrid search fails, the status is `partial` and the result names the failed half. An empty list means that the search ran and found nothing.
+- A score orders the matches of one call. You cannot compare scores from different modes or different tools.
+- An empty result does not prove that the answer is missing. It means that no current passage matched this query.
+
+## Where you can use the tools
+
+| Where | Entry point | Scope comes from |
+|---|---|---|
+| Python | The functions in `agrag.evidence`. | The `scope` argument of each call. |
+| Built-in agent | `build_agent` registers the tools for the model. | The `scope` argument of `build_agent`. The model cannot see or change it. |
+| MCP server | `agrag-mcp` registers the tools for any MCP client. | `MCP_SCOPE_DOCUMENT_KEYS`. |
+
+All three read the same graph. Semantic and hybrid search embed the query with the embedder you pass in, and the vectors in the graph come from the embedder that ingestion used, so both must be the same model. The [tools reference](../reference/tools.mdx#tool-names) maps each operation to its function and tool names.
+
+<details>
+<summary>Design choices</summary>
+
+Search returns each passage whole, so a hit shows the same text that a fetch returns. Citation checks still require a fetch with status `ok`.
+
+The scope sits outside the model. A model that can name any document key can read any document, so the caller sets the scope when it builds the agent or starts the server and the tools apply it in the query.
+
+Search and fetch treat versions differently. A search result reflects what the document says now. An id from an earlier run still resolves, so a citation stays checkable after the document changes, and fetch labels that text `superseded`.
+
+</details>
+
+## Related
+
+- [How passage search works](./how-passage-search-works.mdx) describes visibility, the two search legs, and fusion.
+- [Evidence ids and citations](./evidence-and-citations.mdx) describes id formats, versions, and the citation check.
+- [Find and cite evidence](../guides/find-and-cite-evidence.mdx) runs the tools from Python end to end.
+- [Tools reference](../reference/tools.mdx) lists every parameter, default, and limit.

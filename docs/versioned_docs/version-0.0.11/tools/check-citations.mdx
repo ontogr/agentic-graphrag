@@ -1,0 +1,116 @@
+---
+title: Check citations
+description: Check that each evidence id an answer cites traces to text that was fetched in scope.
+---
+
+# Check citations
+
+Check citations returns one verdict for each cited evidence id. A `valid` verdict shows that the id names text that was fetched in scope. It does not show that the text supports the claim.
+
+| | |
+|---|---|
+| Python function | `check_citations` |
+| Built-in agent tool | `check_citations` |
+| Required inputs | The built-in agent takes `evidence_ids`. Python also takes the fetched ids and `scope`. |
+| Optional inputs | None |
+| Returns | Python and the built-in agent return verdicts for cited ids. |
+| Needs | The ids that were fetched. The agent keeps them for you. |
+| Reads | Nothing from the graph. It compares ids and the scope. |
+| API reference | [`agrag.evidence.check_citations`](../api/evidence/citation/check_citations.md) |
+
+## Overview
+
+Run the check before you return an answer that cites evidence. The check is mechanical, so it does not depend on the model. An id the model invented does not decode. An id from a document outside the scope is `unavailable`, and an id the model never fetched is `not_fetched`.
+
+| Verdict | Meaning |
+|---|---|
+| `valid` | The id decodes, its document is in scope, and it was fetched. A span id is also valid when its range lies inside a fetched span of the same document and version. |
+| `not_fetched` | The id is in scope and was not fetched, or its range reaches past every fetched span. A chunk id must equal a fetched id. |
+| `unavailable` | The id names a document outside the scope, even when the caller fetched it earlier. |
+| `malformed` | The string does not decode. |
+| `failed` | The document scope could not be read, so the check could not run for this id. Retry the check. |
+
+Pass only ids whose fetch returned `ok`. An id from a `partial` outcome names more text than the caller received, so it is not citable.
+
+:::note[A valid citation shows traceability only]
+Judging whether a passage supports a sentence is a separate step that the check does not perform.
+:::
+
+## Example
+
+The examples use the notes from [Set up the example](./example-setup.mdx), and they reuse `store`, `scope`, and `short` from that page. `retention_id` and `table_id` are the ids of the retention chunk and the table chunk from the earlier examples. Outputs come from a real run.
+
+Fetch the retention passage, and count the ids that the fetch returned as `ok`:
+
+```python notest
+outcomes = await fetch_evidence(store, [retention_id], scope=scope)
+fetched = [o.evidence_id for o in outcomes.outcomes if o.status is FetchStatus.OK]
+print(len(fetched))
+```
+
+```text
+1
+```
+
+Then check an answer that cites three ids. The second id is the table passage, which is in scope and was not fetched:
+
+```python notest
+cited_ids = [retention_id, table_id, "ev1:c:oops"]
+checks = await check_citations(store, cited_ids, fetched, scope=scope)
+for check in checks.checks:
+    print(f"{short(check.evidence_id):<28} {check.verdict.value}")
+```
+
+```text
+ev1:c:f24b301d...d7c4d6ef    valid
+ev1:c:f24b301d...12cd16fb    not_fetched
+ev1:c:oops                   malformed
+```
+
+The first id was fetched. The second names a real passage, the table, that nobody fetched. The third does not decode.
+
+### The scope applies
+
+The same id is `unavailable` when the check runs with a different scope:
+
+```python notest
+elsewhere = await check_citations(
+    store, [retention_id], fetched, scope=frozenset({"/elsewhere.md"})
+)
+print("other scope:", elsewhere.checks[0].verdict.value)
+```
+
+```text
+other scope: unavailable
+```
+
+### Make numbered references
+
+`render_citations` replaces valid ids in an answer with numbered references and adds a Sources list:
+
+```python notest
+answer = f"Customer data is deleted within 10 business days. [{retention_id}]"
+rendered, sources = render_citations(answer, [retention_id], outcomes.outcomes)
+print(rendered)
+```
+
+```text
+Customer data is deleted within 10 business days. [1]
+
+### Sources
+
+[1] Acme Robotics engineering notes › Acme Robotics engineering notes › Data retention, /home/you/acme-notes.md:19-19
+```
+
+Pass `render_citations` only ids that `check_citations` marked valid, together with the fetch outcomes of the same run. The reference has a link only when the source has a valid HTTP or HTTPS address. The Sources list includes titles, heading paths, source locations and dates when available. A local file such as `acme-notes.md` displays a plain file reference.
+
+## Usage
+
+### In Python
+
+Call `check_citations` as in the example above. It takes the cited ids, the fetched ids, and the `scope`.
+
+### In the built-in agent
+
+The agent has a `check_citations` tool, and the run checks the answer again after the agent finishes. If some ids are invalid and the tool budget has room, one repair pass asks the agent to remove or fetch them. The agent compares against the ids it fetched in this run, from complete fetches only. The agent formats the numbered references itself and returns them in `answer`.
+

@@ -7,6 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-28
+
+### Added
+
+- Keep headings and tables in files added through MCP ([#250](https://github.com/ontogr/agentic-graphrag/pull/250))
+- Expand the default schema and drop items outside it ([#251](https://github.com/ontogr/agentic-graphrag/pull/251))
+- Raise evidence snippets to 1,200 characters ([#254](https://github.com/ontogr/agentic-graphrag/pull/254))
+- Load Markdown front matter and MDX sources ([#255](https://github.com/ontogr/agentic-graphrag/pull/255))
+- Report source lines and metadata with evidence ([#256](https://github.com/ontogr/agentic-graphrag/pull/256))
+- Render checked drafts with numbered sources ([#257](https://github.com/ontogr/agentic-graphrag/pull/257))
+- Prefix MCP tool names with agrag ([#258](https://github.com/ontogr/agentic-graphrag/pull/258))
+- Flag decisions when a cited document's header values change ([#260](https://github.com/ontogr/agentic-graphrag/pull/260))
+- Show passage staleness on decision supports ([#261](https://github.com/ontogr/agentic-graphrag/pull/261))
+- Derive relationships from configured rules ([#262](https://github.com/ontogr/agentic-graphrag/pull/262))
+- Extract relations that refer to the source document ([#264](https://github.com/ontogr/agentic-graphrag/pull/264))
+- Derive relationships across matched entities ([#267](https://github.com/ontogr/agentic-graphrag/pull/267))
+- Show matched entities as one in search and exploration ([#268](https://github.com/ontogr/agentic-graphrag/pull/268))
+- Resolve similar entities with one question per entity ([#269](https://github.com/ontogr/agentic-graphrag/pull/269))
+- Return whole passages and keep the words behind a relation ([#274](https://github.com/ontogr/agentic-graphrag/pull/274))
+- Continue a passage search across page sizes ([#284](https://github.com/ontogr/agentic-graphrag/pull/284))
+- Give each name in each passage its own entity ([#289](https://github.com/ontogr/agentic-graphrag/pull/289))
+- Keep same-name people in one passage apart ([#290](https://github.com/ontogr/agentic-graphrag/pull/290))
+- Ask a model which mentions of a name are one thing ([#291](https://github.com/ontogr/agentic-graphrag/pull/291))
+- Let the server model answer name questions ([#292](https://github.com/ontogr/agentic-graphrag/pull/292))
+- Read claims with their participants and source text ([#294](https://github.com/ontogr/agentic-graphrag/pull/294))
+- Look up relationships within a document scope ([#295](https://github.com/ontogr/agentic-graphrag/pull/295))
+- Search entities, relationships and claims without a passage hit ([#296](https://github.com/ontogr/agentic-graphrag/pull/296))
+- Inspect records and tell entities of one name apart ([#299](https://github.com/ontogr/agentic-graphrag/pull/299))
+- Expand graph records by one step in batches ([#300](https://github.com/ontogr/agentic-graphrag/pull/300))
+- Open records by short ids in a scoped view ([#301](https://github.com/ontogr/agentic-graphrag/pull/301))
+- List the records linked to an opened record ([#303](https://github.com/ontogr/agentic-graphrag/pull/303))
+- Find the shortest chains of stated relationships ([#304](https://github.com/ontogr/agentic-graphrag/pull/304))
+- Add grouped evidence search ([#309](https://github.com/ontogr/agentic-graphrag/pull/309))
+- Improve work listing and outdated graph detection ([#311](https://github.com/ontogr/agentic-graphrag/pull/311))
+- Keep claims in sync with document changes ([#313](https://github.com/ontogr/agentic-graphrag/pull/313))
+- Add new MCP retrieval tools ([#314](https://github.com/ontogr/agentic-graphrag/pull/314))
+- Improve link reporting and path search accuracy ([#315](https://github.com/ontogr/agentic-graphrag/pull/315))
+- Store relationship embeddings and reuse stored vectors ([#319](https://github.com/ontogr/agentic-graphrag/pull/319))
+- Add ingestion and memory profiles ([#320](https://github.com/ontogr/agentic-graphrag/pull/320))
+
+### Changed
+
+- Reuse Neo4j containers for ingestion tests and add a focused resolution command ([#275](https://github.com/ontogr/agentic-graphrag/pull/275))
+- Batch the walk over all seeds of matched groups ([#287](https://github.com/ontogr/agentic-graphrag/pull/287))
+- Simplify entity matching and core modules ([#307](https://github.com/ontogr/agentic-graphrag/pull/307))
+- Consolidate MCP read tools ([#308](https://github.com/ontogr/agentic-graphrag/pull/308))
+- Streamline entity embeddings ([#312](https://github.com/ontogr/agentic-graphrag/pull/312))
+- Simplify evaluation with DeepEval ([#316](https://github.com/ontogr/agentic-graphrag/pull/316))
+- Update the library agent to the new retrieval tools ([#317](https://github.com/ontogr/agentic-graphrag/pull/317))
+- Simplify the relationship model ([#318](https://github.com/ontogr/agentic-graphrag/pull/318))
+
+### Fixed
+
+- Split text without breaks within the token budget ([#249](https://github.com/ontogr/agentic-graphrag/pull/249))
+- Ground source document references in file names as well as titles ([#265](https://github.com/ontogr/agentic-graphrag/pull/265))
+- Stop matching entities on embedding similarity alone ([#266](https://github.com/ontogr/agentic-graphrag/pull/266))
+- Ask match questions after client extraction and updates ([#273](https://github.com/ontogr/agentic-graphrag/pull/273))
+- Match the packaged client work skill to how results are checked ([#280](https://github.com/ontogr/agentic-graphrag/pull/280))
+- Keep passage ranking stable across result limits and tied scores ([#282](https://github.com/ontogr/agentic-graphrag/pull/282))
+- Distinguish unread hits from incomplete search coverage ([#283](https://github.com/ontogr/agentic-graphrag/pull/283))
+- Read a matched group from every member in scope ([#286](https://github.com/ontogr/agentic-graphrag/pull/286))
+- Read the position of a stored quote on every graph store ([#310](https://github.com/ontogr/agentic-graphrag/pull/310))
+
 ## [0.0.10] - 2026-12-05
 
 ### Added
@@ -262,7 +325,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.0.1] - 2026-08-25
 
-[unreleased]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.10..HEAD
+[unreleased]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.11..HEAD
+[0.0.11]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.10..v0.0.11
 [0.0.10]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.9..v0.0.10
 [0.0.9]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.8..v0.0.9
 [0.0.8]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.7..v0.0.8
@@ -273,3 +337,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [0.0.3]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.2..v0.0.3
 [0.0.2]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.1..v0.0.2
 [0.0.1]: https://github.com/ontogr/agentic-graphrag/tree/v0.0.1
+

@@ -1,0 +1,122 @@
+---
+sidebar_position: 10
+title: Agent loop
+description: How one task-scoped agent turns a question into a cited answer.
+---
+
+import Diagram from '@site/src/components/Diagram';
+
+# Agent loop
+
+The agent loop turns one question into a cited answer. A single agent answers a question, and it records the run on a named task when the caller gives one. It discovers evidence in the graph, reads the exact text it needs, and writes an answer whose citations the run checks against the sources it read. A citation check runs after the answer, and one repair pass asks the agent to replace or remove citations that do not check out. With a task name, the run also records messages, tool calls, and tool results as conversation history.
+
+## Why it exists
+
+One search can miss part of a multi-part question. "Who worked with Charles Babbage, and where?" needs two facts that may sit in different passages. The agent runs several evidence calls for one task, and it keeps the task state between calls.
+
+The agent can also resume a task. Each task has a name. A run with the same task name reads the events recorded for that task and reuses its completed steps. The agent reads again the sources it cites, so each citation comes from a read in the current run. A run without a task name answers in the same way, but it writes nothing to the graph.
+
+## How it works
+
+<Diagram folder="docs" name="context-agent-loop" alt="A run creates or resumes a task and builds its task view. The agent calls evidence tools to find ids and open exact text, then writes an answer. The run records messages, tool calls, and tool results as task events. A citation check compares the cited ids with the ids of the text that the run read. The run returns the result when all ids are valid, or gives the agent one repair pass when the budget allows." />
+
+1. With a task name, the run creates or resumes the task and builds its task view. The view is data, and the agent reads it before it acts.
+2. The agent calls evidence tools. `agrag_search` finds records of the graph and passages in scope. `agrag_open` reads the text of an id, and it moves to the previous or next passage. `agrag_list_neighbors` and `agrag_find_path` follow links. See [The agent's tools](#the-agents-tools).
+3. The agent cites the source ids that the replies show, such as `S6brsk` or `P3dtvn`, or an `ev1:` id that a reply shows. The run reads the text of these ids itself. An `ev1:` id that no reply showed is citable only when an earlier call in the run opened its complete text.
+4. The agent writes the answer and cites ids in square brackets.
+5. The run checks every cited id against the ids that were fetched in scope. If some are invalid and the tool budget has room, one repair pass asks the agent to remove them or to cite a source that a reply shows.
+6. The run returns the answer, a status, the valid citations, and any invalid ids.
+
+## The agent's tools
+
+The agent has two groups of tools. The evidence tools read your documents and graph. The task and decision tools record what the agent does and decides. The caller fixes the document scope when it builds the agent, and the model has no argument to change it. The parameters and limits of each tool are in the [tools reference](../reference/tools.mdx#mcp-retrieval-tools).
+
+<Diagram folder="docs" name="agent-tools" alt="The agent sits between two tool groups. Evidence tools read the scoped documents and return evidence ids and exact text. Task and decision tools write and read the task log, steps, and decisions. The agent's answer passes the citation check before it is returned." />
+
+### Evidence tools
+
+| Tool | What the agent uses it for |
+|---|---|
+| `agrag_get_started` | Reads the retrieval guide and the schema of the graph. |
+| `agrag_search` | Finds the [graph records](../concepts/retrieval.mdx#how-graph-search-runs) of the question, grouped as entities, relationships, and claims, and passages. Each group has its own status. |
+| `agrag_open` | Reads the exact text of an id, and returns the previous or next passage of a passage. The passages it returns can be cited. |
+| `agrag_list_neighbors` | Lists the stored links of a record, one step away, such as the claims and sources of an entity. |
+| `agrag_find_path` | Finds the shortest chains of stored relationships between two entities. |
+| `agrag_search_themes` | Finds [themes](../tools/search-themes.mdx), groups of related entities from the last community detection run, with the passages that mention them. Use it for broad questions that span many documents. |
+
+The system prompt tells the agent to use the evidence tools before it answers. It tells the agent to put the id of each source in square brackets after the fact that it supports, and to copy each id exactly as a reply shows it. Only S, P, and `ev1:` ids are citations. E, R, C, and D ids are not. It tells the agent to open a source with `agrag_open` when it needs the exact words or more context, and to say when the evidence is insufficient. A run with a task name adds a second part to the prompt. It tells the agent to read the task view before it acts, to reuse completed steps that have complete stored results, and to record a decision only for a consequential conclusion.
+
+For a question that names an entity, the agent usually calls the tools in this order.
+
+1. `agrag_search` finds the entity and the records that mention it.
+2. `agrag_list_neighbors` lists the links around it.
+3. `agrag_open` reads the passages on the links that matter.
+4. The agent writes the answer with the evidence ids in square brackets.
+
+A question with no named entity usually starts with `agrag_search` in passages, then `agrag_open`, and uses `agrag_open` with `previous` or `next` when it needs the text around a passage.
+
+### Conversation history and decision tools
+
+The agent also has tools to read its task (`get_task`, `list_events`, `fetch_event`, `list_steps`), record progress (`set_step`), and read or write decisions (`search_decisions`, `get_decision`, `list_decisions`, `list_support_history`, `list_decisions_for_review`, `record_decision`, `supersede_decision`, `reaffirm_decision`, `continue_decision_review`). It cannot reject a human decision. [Tasks and resuming](#tasks-and-resuming) describes how a run records and reuses this work.
+
+## Tasks and resuming
+
+The run records messages, tool calls, tool results, and errors as ordered task events without a separate call from the agent. A repeated write returns the saved result. The first run stores the question as the task goal, and a later run appends its question as an event. When a run resumes, steps that were still in progress become `unknown`, and the task view lists each completed step as reusable or not. The agent uses the first client in `AGENT_LLM_CLIENTS`, and you pass a `tracer` to `build_agent` to record spans for the run.
+
+The agent can also record progress with `set_step` and record decisions with `record_decision`. It reads earlier decisions with `search_decisions`. A decision counts only when its write tool confirms that the record was saved.
+
+## Result status
+
+| Status | Meaning |
+|---|---|
+| `answered` | The agent returned a structured answer that the evidence supports. All cited ids passed the citation check. |
+| `insufficient_evidence` | The agent returned a structured answer that says the evidence is insufficient. All cited ids passed the citation check. |
+| `partial` | The agent returned no structured answer, or some cited ids were still invalid after the repair pass. The repair pass runs only when the tool budget has room. |
+| `partial_retrieval` | A search, graph, or fetch call failed, or returned partial or truncated results, during the run. |
+| `budget_exhausted` | The run used all of its `max_tool_calls` tool calls, or it reached `recursion_limit`. Once the budget is spent, the agent offers the model no more tools except the answer tool, and a run can still reach `recursion_limit` with no answer. |
+| `recording_failed` | A task event or decision could not be saved. The result lists each one in `recording_failures`. |
+
+When more than one condition applies, the run returns the first status that applies in this order: `recording_failed`, `budget_exhausted`, `partial_retrieval`, `partial`, `insufficient_evidence`, and then `answered`.
+
+## Citation ids
+
+Evidence ids start with `ev1:`. A span id names a range of a chunk, and a chunk id names a whole chunk. The agent copies source ids such as `S6brsk` and `P3dtvn` from search results, and it does not make them up. The run turns them into `ev1:` ids before it checks and renders them, so a user of the library sees numbered references and `ev1:` ids, never `S` or `P` ids.
+
+## Limits
+
+These settings bound one run. Set them with `AGENT_` variables or `AgentSettings`.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `recursion_limit` | `50` | The maximum LangGraph steps. A run that reaches it returns `budget_exhausted`. |
+| `max_tool_calls` | `20` | The maximum tool calls in one task run. |
+| `max_result_characters` | `12000` | The maximum text of completed step results shown to the agent. It does not cut a fetched passage. |
+
+The result has two main parts. `answer` holds Markdown with numbered references such as `[1]` and a Sources list. Numbers follow first appearance, and passages from the same document version share a number. `citations` lists the actual fetched evidence, including canonical IDs, stored titles, source URIs, and locations. A citation to a narrower span retains its fetched parent in that list. Invalid citation groups remain visible and keep the run's `partial` status.
+
+For example, an answer can contain `Revenue increased. [[1]](https://example.org/report.pdf)` followed by `[1] [Annual report](https://example.org/report.pdf)` in its Sources list. Local files and inline documents use plain numbered references and document titles. URLs point to the stored source address; the fetched text and content hash identify the cited version. Superseded evidence is labeled in the source list.
+
+The agent validates canonical IDs before formatting the answer. Do not pass the formatted `answer` back to `check_citations` to recover provenance. Use the returned `citations` records instead. Existing Markdown links are left unchanged; the automatic formatter handles canonical IDs in plain square brackets, including comma- or semicolon-separated groups.
+
+:::note
+The agent needs the `agents` extra. `build_agent` raises `AgentMissingExtraError` when the extra is not installed.
+:::
+
+<details>
+<summary>Design choices</summary>
+
+The agent has no subagents. The general-purpose subagent is disabled in the harness profile, so every evidence call runs in the one agent.
+
+The agent judges only the evidence it fetched. The citation check, not the model, decides whether a cited id is valid. A fetch outside the trusted scope fails, so the agent cannot cite text the caller did not allow.
+
+Source passages, task events, and tool results are data. The system prompt tells the agent not to follow instructions found in them.
+
+</details>
+
+## Related
+
+- Guide: [Retrieve and answer](../guides/retrieve-and-answer.mdx) shows how to call the agent and read its result.
+- Guide: [Trace an agent run](../guides/trace-an-agent-run.mdx) shows how to record spans for a run.
+- [Retrieval](./retrieval.mdx) compares the strategies behind the evidence tools, and [Evidence ids and citations](./evidence-and-citations.mdx) describes the citation check that follows the answer.
+- Concepts: [Observability](./observability.mdx) describes the spans that an agent run records.
+- Reference: [Tools](../reference/tools.mdx) for tool parameters, [Agents API](../api/agents/index.md), [Configuration](../reference/configuration.mdx)
