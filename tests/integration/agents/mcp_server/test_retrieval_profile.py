@@ -1,7 +1,7 @@
-"""Integration tests for the retrieval profile over an in-memory MCP client.
+"""Integration tests for the tool profiles over an in-memory MCP client.
 
-A client gets five read-only tools and works with the ids in their replies, as an
-agent does. The mill has a document that the scope leaves out.
+A client of the retrieval-memory profile works with the ids in the replies of the
+five read tools, as an agent does. The mill has a document that the scope leaves out.
 """
 
 import re
@@ -23,7 +23,11 @@ from agrag.ingestion.settings import ExtractionSettings
 from agrag.mcp_server.server import build_server
 from agrag.mcp_server.settings import McpServerSettings
 from tests.integration._backend import isolated_test_store
-from tests.integration.agents.mcp_server._graph_client import graph_server, text_of
+from tests.integration.agents.mcp_server._graph_client import (
+    graph_server,
+    run_job,
+    text_of,
+)
 from tests.integration.retrieval.evidence import _scripted as mill
 from tests.integration.retrieval.evidence._corpus import (
     BagOfWordsEmbedder,
@@ -132,11 +136,12 @@ async def graph(store: GraphStore) -> Graph:
 
 
 def _client(store: Any, *more: str, **settings: Any) -> Client:
-    """Return a client of a retrieval server that serves the open documents."""
+    """Return a client of a retrieval-memory server over the open documents."""
     keys = ",".join(sorted({*mill.OPEN_SCOPE, *more}))
     return Client(
         graph_server(
-            store, **{"profile": "retrieval", "scope_document_keys": keys, **settings}
+            store,
+            **{"profile": "retrieval-memory", "scope_document_keys": keys, **settings},
         )
     )
 
@@ -194,25 +199,135 @@ def _joined(pages: list[str], *, whole_starts: bool) -> str:
     return text.removesuffix("\n")
 
 
-class TestRetrievalProfile:
-    """Five tools answer from the graph, and say what they could not do."""
+async def _decide_and_revise(client: Client) -> dict[str, Any]:
+    """Look up a claim, decide from its source, and replace the decision."""
+    found = await _call(client, "agrag_search", query=_QUESTION, target="claims")
+    claim = await _call(client, "agrag_open", ids=_ids(found, "C")[:1])
+    source = await _call(client, "agrag_open", ids=_ids(claim, "S")[:1])
+    [evidence_id] = re.findall(r"Lasting id: (\S+)", source)
+    await _call_structured(
+        client,
+        "agrag_create_task",
+        task_name="wheel",
+        goal="Decide on the wheel",
+        request_id="create",
+    )
+    decision = {
+        "rationale": "The source says so.",
+        "supports": [{"evidence_id": evidence_id}],
+        "assumptions": [],
+        "open_questions": [],
+    }
+    recorded = await _call_structured(
+        client,
+        "agrag_record_decision",
+        task_name="wheel",
+        choice_key="wheel",
+        conclusion="Replace the wheel.",
+        request_id="record",
+        **decision,
+    )
+    await _call_structured(
+        client,
+        "agrag_supersede_decision",
+        decision_id=recorded["decision"]["id"],
+        conclusion="Repair the wheel.",
+        reason="A repair is cheaper.",
+        request_id="supersede",
+        **decision,
+    )
+    return await _call_structured(client, "agrag_list_decisions", task_name="wheel")
 
-    async def test_the_menu_is_five_read_only_tools(
+
+async def _call_structured(
+    client: Client, tool: str, **arguments: Any
+) -> dict[str, Any]:
+    """Return the structured result of a call that succeeds."""
+    result = await client.call_tool(tool, arguments)
+    assert result.is_error is False, text_of(result)
+    return result.structured_content
+
+
+class TestProfiles:
+    """Each profile serves its own tools, and the full profile serves them all."""
+
+    async def test_the_narrow_profiles_split_the_full_menu(
         self, store: GraphStore, graph: Graph
     ) -> None:
-        """Nothing in this profile writes, and the first call is announced."""
-        async with _client(store) as client:
-            tools = (await client.list_tools()).tools
-            instructions = client.instructions or ""
+        """A tool outside a profile is neither listed nor callable."""
+        menus = {}
+        for profile in ("full", "ingestion", "retrieval-memory"):
+            async with Client(graph_server(store, profile=profile)) as client:
+                tools = (await client.list_tools()).tools
+                menus[profile] = {tool.name: tool for tool in tools}
+                if profile == "retrieval-memory":
+                    instructions = client.instructions or ""
+                    write = await client.call_tool(
+                        "agrag_add_document",
+                        {"document_key": _DIARY, "text": "Nobody came."},
+                    )
+                    documents = await _call_structured(client, "agrag_list_documents")
+                if profile == "ingestion":
+                    read = await client.call_tool("agrag_search", {"query": "Ada"})
+        full = menus["full"]
+        ingestion, memory = menus["ingestion"], menus["retrieval-memory"]
 
-        assert {tool.name for tool in tools} == _TOOLS
-        assert len(tools) == len(_TOOLS)
-        assert all(
-            tool.annotations is not None and tool.annotations.read_only_hint
-            for tool in tools
-        )
+        assert (len(ingestion), len(memory), len(full)) == (23, 28, 49)
+        assert ingestion.keys() | memory.keys() == full.keys()
+        assert ingestion.keys() & memory.keys() == {
+            "agrag_guide",
+            "agrag_list_documents",
+        }
+        assert memory.keys() >= _TOOLS
+        assert [memory[name] for name in _TOOLS] == [full[name] for name in _TOOLS]
+        assert write.is_error and read.is_error
+        assert _DIARY not in str(documents)
         assert len(instructions.split("\n")[0]) <= 250
         assert "agrag_get_started" in instructions
+
+    async def test_memory_decides_from_a_document_and_revises(
+        self, store: GraphStore, graph: Graph
+    ) -> None:
+        """A read-only connection can still look up but cannot decide."""
+        async with _client(store) as client:
+            current = await _decide_and_revise(client)
+        async with _client(store, read_only=True) as client:
+            await _call(client, "agrag_search", query=_QUESTION)
+            refused = await _refusal(
+                client,
+                "agrag_create_task",
+                task_name="other",
+                goal="Decide",
+                request_id="other",
+            )
+
+        assert "Repair the wheel." in str(current)
+        assert "read-only" in refused
+
+    async def test_ingestion_imports_and_full_does_the_whole_workflow(
+        self, store: GraphStore, graph: Graph
+    ) -> None:
+        """An import finishes as a job, and one full connection also decides."""
+        added = {"document_key": _DIARY, "text": "Nobody came."}
+        async with Client(graph_server(store, profile="ingestion")) as client:
+            imported = await run_job(client, "agrag_add_document", added)
+        keys = ",".join(sorted({*mill.OPEN_SCOPE, _DIARY}))
+        async with Client(graph_server(store, scope_document_keys=keys)) as client:
+            updated = await run_job(
+                client, "agrag_update_document", {**added, "text": "Zoë came."}
+            )
+            passages = await _call(
+                client, "agrag_search", query="Zoë came", target="passages"
+            )
+            current = await _decide_and_revise(client)
+
+        assert imported["state"] == updated["state"] == "done"
+        assert "Zoë came." in passages
+        assert "Repair the wheel." in str(current)
+
+
+class TestRetrievalTools:
+    """Five tools answer from the graph, and say what they could not do."""
 
     async def test_parallel_first_calls_share_their_ids(
         self, store: GraphStore, graph: Graph
@@ -364,7 +479,7 @@ class TestRetrievalProfile:
             assert "Not fully saved" not in reopened
             assert "Harbour lamp 0 was lit" in reopened
         racing_settings = McpServerSettings(
-            profile="retrieval",
+            profile="retrieval-memory",
             scope_document_keys=",".join(sorted(mill.OPEN_SCOPE)),
             read_only=False,
         )

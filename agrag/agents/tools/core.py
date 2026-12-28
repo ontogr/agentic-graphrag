@@ -18,6 +18,7 @@ from agrag.common.data_models.task import (
     StepKind,
     StepResultBasis,
     StepState,
+    TaskView,
 )
 from agrag.decisions import DecisionTraces
 from agrag.history import ConversationHistory
@@ -38,6 +39,9 @@ def _refusal_message(error: str | None) -> str | None:
     if error is None:
         return None
     return _SUPPORT_REFUSAL_MESSAGES.get(error)
+
+
+_READ_REFUSED = "This history could not be read safely. Read it again."
 
 
 async def note_decision_read(
@@ -67,14 +71,42 @@ async def _note_source_reads(
     history: ConversationHistory,
     task_name: str,
     supports: Sequence[SupportInput],
-) -> None:
-    """Give the task the document scope of history content it received."""
+) -> bool:
+    """Give the task the document scope of history content it received.
+
+    Returns:
+        False when the scope was not recorded, so the content must be withheld.
+    """
     if not supports:
-        return
+        return True
     try:
-        await history.record_source_reads(task_name, supports)
+        return await history.record_source_reads(task_name, supports)
     except Exception as exc:  # noqa: BLE001 - a store error must flag the run
         run_state.fail_recording(f"source reads: {exc!r}")
+        return False
+
+
+async def note_conflict_reads(
+    run_state: RunState,
+    history: ConversationHistory,
+    task_name: str,
+    view: TaskView,
+) -> bool:
+    """Give the task the document scope of the conflicts that its view shows.
+
+    Returns:
+        False when the scope was not recorded, so the conflicts must be withheld.
+    """
+    return await _note_source_reads(
+        run_state,
+        history,
+        task_name,
+        [
+            DecisionSupportInput(decision_id=str(decision.id))
+            for group in view.conflicts
+            for decision in group.decisions
+        ],
+    )
 
 
 def make_core_tools(  # noqa: PLR0915
@@ -92,6 +124,10 @@ def make_core_tools(  # noqa: PLR0915
         """Read this task's bounded resume view."""
         lookup = await history.get_task(task_name)
         if lookup.view is not None:
+            if not await note_conflict_reads(
+                run_state, history, bound_task_name, lookup.view
+            ):
+                return _READ_REFUSED
             await note_decision_read(
                 run_state, history, bound_task_name, lookup.view.decision_ids()
             )
@@ -235,13 +271,7 @@ def make_core_tools(  # noqa: PLR0915
             if hit.decision.review_state.value == "clear"
             and all(support.current for support in hit.decision.supports)
         ]
-        await note_decision_read(
-            run_state,
-            history,
-            bound_task_name,
-            [str(hit["decision"]["id"]) for hit in usable],
-        )
-        await _note_source_reads(
+        if not await _note_source_reads(
             run_state,
             history,
             bound_task_name,
@@ -249,6 +279,13 @@ def make_core_tools(  # noqa: PLR0915
                 DecisionSupportInput(decision_id=str(item["decision"]["id"]))
                 for item in usable
             ],
+        ):
+            return _READ_REFUSED
+        await note_decision_read(
+            run_state,
+            history,
+            bound_task_name,
+            [str(hit["decision"]["id"]) for hit in usable],
         )
         return json.dumps(usable)
 
@@ -256,13 +293,13 @@ def make_core_tools(  # noqa: PLR0915
     async def fetch_event(task_name: str, sequence: int) -> str:
         """Read one event by its task name and sequence number."""
         lookup = await history.fetch_event(task_name, sequence)
-        if lookup.event is not None:
-            await _note_source_reads(
-                run_state,
-                history,
-                bound_task_name,
-                [EventSupportInput(task_name=task_name, sequence=sequence)],
-            )
+        if lookup.event is not None and not await _note_source_reads(
+            run_state,
+            history,
+            bound_task_name,
+            [EventSupportInput(task_name=task_name, sequence=sequence)],
+        ):
+            return _READ_REFUSED
         return lookup.model_dump_json()
 
     @tool
@@ -276,7 +313,7 @@ def make_core_tools(  # noqa: PLR0915
             task_name, after_sequence=after_sequence, limit=limit
         )
         # One event stands for its task, whose document list covers them all.
-        await _note_source_reads(
+        if not await _note_source_reads(
             run_state,
             history,
             bound_task_name,
@@ -284,7 +321,8 @@ def make_core_tools(  # noqa: PLR0915
                 EventSupportInput(task_name=task_name, sequence=event.sequence)
                 for event in page.events[:1]
             ],
-        )
+        ):
+            return _READ_REFUSED
         return page.model_dump_json()
 
     @tool
@@ -308,14 +346,15 @@ def make_core_tools(  # noqa: PLR0915
             return "decision_id must be a UUID."
         lookup = await decisions.get_decision(parsed_id)
         if lookup.decision is not None:
-            await note_decision_read(
-                run_state, history, bound_task_name, [str(lookup.decision.id)]
-            )
-            await _note_source_reads(
+            if not await _note_source_reads(
                 run_state,
                 history,
                 bound_task_name,
                 [DecisionSupportInput(decision_id=str(parsed_id))],
+            ):
+                return _READ_REFUSED
+            await note_decision_read(
+                run_state, history, bound_task_name, [str(lookup.decision.id)]
             )
         return lookup.model_dump_json()
 
@@ -333,13 +372,13 @@ def make_core_tools(  # noqa: PLR0915
         page = await decisions.list_support_history(
             parsed_id, after_ordinal=after_ordinal, limit=limit
         )
-        if page.supports:
-            await _note_source_reads(
-                run_state,
-                history,
-                bound_task_name,
-                [DecisionSupportInput(decision_id=str(parsed_id))],
-            )
+        if page.supports and not await _note_source_reads(
+            run_state,
+            history,
+            bound_task_name,
+            [DecisionSupportInput(decision_id=str(parsed_id))],
+        ):
+            return _READ_REFUSED
         return page.model_dump_json()
 
     @tool

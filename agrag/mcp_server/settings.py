@@ -17,7 +17,7 @@ from agrag.evidence.contract import (
 from agrag.graphdb import DEFAULT_GRAPH_STORE, GraphStoreName
 
 
-McpProfile = Literal["full", "retrieval"]
+McpProfile = Literal["full", "ingestion", "retrieval-memory"]
 
 
 class McpServerSettings(BaseSettings):
@@ -29,8 +29,10 @@ class McpServerSettings(BaseSettings):
     enabled.
 
     Attributes:
-        profile: ``full`` serves every tool. ``retrieval`` serves the five
-            read-only tools for answering questions and nothing else. Env:
+        profile: ``full`` serves every tool. ``ingestion`` serves the tools that
+            import and maintain documents, the schema and the graph.
+            ``retrieval-memory`` serves the tools that answer questions and keep
+            tasks and decisions. Both of the narrow profiles accept writes. Env:
             ``MCP_PROFILE``.
         graph_store: The graph store the server reads and writes. Choose
             ``neo4j``, ``falkordb``, or ``relate``. Env: ``MCP_GRAPH_STORE``.

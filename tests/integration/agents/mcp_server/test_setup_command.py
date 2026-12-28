@@ -86,6 +86,18 @@ class TestSetupCodex:
         }
         assert after_second == after_first
 
+    def test_registers_the_chosen_profile(
+        self, codex_home: Path, tool_bin: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The registered entry starts the server with the profile."""
+        run_setup("codex", monkeypatch, "--profile", "ingestion")
+
+        servers = json.loads((codex_home / "mcp.json").read_text(encoding="utf-8"))
+        assert servers["agrag"] == {
+            "command": str(tool_bin / "agrag-mcp"),
+            "args": ["--profile", "ingestion"],
+        }
+
     def test_registers_bare_name_when_uv_does_not_report_the_bin_directory(
         self, codex_home: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -151,6 +163,24 @@ class TestSetupClaude:
             "env": {},
         }
         assert after_second == after_first
+
+    def test_registers_the_chosen_profile(
+        self,
+        fake_bin: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The registered entry starts the server with the profile."""
+        config_dir = tmp_path / "claude-config"
+        config_dir.mkdir()
+        state = config_dir / ".claude.json"
+        state.write_text("{}", encoding="utf-8")
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
+
+        run_setup("claude", monkeypatch, "--profile", "retrieval-memory")
+
+        servers = json.loads(state.read_text(encoding="utf-8"))["mcpServers"]
+        assert servers["agrag"]["args"] == ["--profile", "retrieval-memory"]
 
 
 class TestHelp:

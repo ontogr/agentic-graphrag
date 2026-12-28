@@ -80,6 +80,9 @@ class SessionState:
         read_task_names: Names of the tasks whose events, steps or resume view
             this session delivered. Every task write of the session records the
             documents behind them on its task.
+        read_documents_unknown: Whether a history read delivered content whose
+            documents are not known. The task writes of the session then leave
+            their tasks without a document list.
         fetched_evidence: Complete fetch outcomes used by history and decision
             citation checks. Original text that ``agrag_open`` delivered whole
             adds its outcomes here.
@@ -102,6 +105,7 @@ class SessionState:
     read_document_keys: set[str] = field(default_factory=set)
     read_decision_ids: set[str] = field(default_factory=set)
     read_task_names: set[str] = field(default_factory=set)
+    read_documents_unknown: bool = False
     fetched_evidence: dict[str, Any] = field(default_factory=dict)
     consulted_evidence: dict[tuple[str, int | None], FetchOutcome] = field(
         default_factory=dict

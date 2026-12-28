@@ -390,7 +390,7 @@ Set `RELATE_GRAPH_DIR` when the client starts the server outside your project fo
 
 ### Access
 
-The server reads all documents and allows writes by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to exact document keys or folder prefixes ending in `/`, and set `MCP_READ_ONLY=true` to refuse writes. Set `MCP_PROFILE=retrieval` to offer only the five read tools. Destructive tools ask for confirmation.
+The server reads all documents and allows writes by default. Set `MCP_SCOPE_DOCUMENT_KEYS` to exact document keys or folder prefixes ending in `/`, and set `MCP_READ_ONLY=true` to refuse writes. Set `MCP_PROFILE=retrieval-memory` to offer only the tools that answer questions and keep tasks and decisions, or `MCP_PROFILE=ingestion` to offer only the tools that import and maintain documents. Both accept writes. Destructive tools ask for confirmation.
 
 A Python script cannot open a project's `.agrag` folder while the MCP owner process holds it, because Relate allows one writer per graph.
 

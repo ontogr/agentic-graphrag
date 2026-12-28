@@ -31,6 +31,8 @@ from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from agrag.mcp_server.owner.layout import file_lock, owner_layout
 from agrag.mcp_server.owner.proxy import DEFAULT_OWNER_COMMAND
+from agrag.mcp_server.sessions import OWNER_SESSION_HEADER, encode_declaration
+from agrag.mcp_server.settings import McpServerSettings
 from agrag.schema.loader import load_schema
 from tests.integration._backend import (
     build_test_store,
@@ -1192,8 +1194,65 @@ class TestOwnerElicitation:
         return visible
 
 
-class TestRetrievalProfile:
-    """One owner serves both profiles, and each session has its own ids."""
+def _switch_profile(
+    discovery: dict[str, Any], opened: str, changed: str
+) -> tuple[int, int]:
+    """Open an owner session, then use it again under another profile.
+
+    Returns:
+        The status of a request under the opening profile, and under the other.
+    """
+
+    def headers(profile: str) -> dict[str, str]:
+        settings = McpServerSettings(_env_file=None, profile=profile)
+        return {
+            "Authorization": f"Bearer {discovery['bearer']}",
+            "Accept": "application/json, text/event-stream",
+            OWNER_SESSION_HEADER: encode_declaration(settings, Path.cwd()),
+        }
+
+    start = {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "switch", "version": "1"},
+    }
+    with httpx.Client(trust_env=False) as plain:
+
+        def post(profile: str, message: dict[str, Any], session: str | None) -> Any:
+            extra = {} if session is None else {"mcp-session-id": session}
+            return plain.post(
+                discovery["endpoint"],
+                headers={**headers(profile), **extra},
+                json={"jsonrpc": "2.0", **message},
+            )
+
+        first = post(opened, {"id": 1, "method": "initialize", "params": start}, None)
+        session = first.headers["mcp-session-id"]
+        post(opened, {"method": "notifications/initialized"}, session)
+        same = post(opened, {"id": 2, "method": "tools/list"}, session)
+        other = post(changed, {"id": 3, "method": "tools/list"}, session)
+    return same.status_code, other.status_code
+
+
+class TestProfiles:
+    """One owner serves every profile, and each session has its own ids."""
+
+    @pytest.mark.parametrize(
+        "arguments", [["--profile", "ingestion"], ["--profile=ingestion"]]
+    )
+    async def test_the_profile_argument_takes_the_place_of_the_setting(
+        self, arguments: list[str], owned_graph: tuple[dict[str, str], Path]
+    ) -> None:
+        """Both forms of the argument serve the named profile."""
+        environment, runtime = owned_graph
+        parameters = _proxy_parameters(environment, runtime, MCP_PROFILE="full")
+        parameters.args = [str(_ENTRY), "cli", *arguments]
+
+        async with Client(parameters) as client:
+            names = {tool.name for tool in (await client.list_tools()).tools}
+
+        assert "agrag_add_document" in names
+        assert "agrag_search" not in names
 
     async def test_sessions_keep_their_profile_scope_and_ids(
         self, owned_graph: tuple[dict[str, str], Path]
@@ -1206,8 +1265,9 @@ class TestRetrievalProfile:
         def session(**extra: str) -> StdioServerParameters:
             return _proxy_parameters(environment, runtime, **extra)
 
-        staff = session(MCP_PROFILE="retrieval", MCP_SCOPE_DOCUMENT_KEYS=mill.NOTES)
-        minutes = session(MCP_PROFILE="retrieval", MCP_SCOPE_DOCUMENT_KEYS=mill.LEDGER)
+        profile = "retrieval-memory"
+        staff = session(MCP_PROFILE=profile, MCP_SCOPE_DOCUMENT_KEYS=mill.NOTES)
+        minutes = session(MCP_PROFILE=profile, MCP_SCOPE_DOCUMENT_KEYS=mill.LEDGER)
         query = {"query": "Ada Brook"}
         async with (
             Client(session()) as full,
@@ -1216,7 +1276,15 @@ class TestRetrievalProfile:
         ):
             menu = {tool.name for tool in (await full.list_tools()).tools}
             small = {tool.name for tool in (await first.list_tools()).tools}
-            refused = await first.call_tool("agrag_list_documents", {})
+            refused = await first.call_tool("agrag_get_schema", {})
+            async with Client(session(MCP_PROFILE="ingestion")) as ingest:
+                imported = await run_job(
+                    ingest,
+                    "agrag_add_document",
+                    {"document_key": "mill://late", "text": "Nobody came."},
+                )
+            endpoint = _read_discovery(runtime)
+            switched = _switch_profile(endpoint, profile, "full")
             found = text_of(await first.call_tool("agrag_search", query))
             other = text_of(await second.call_tool("agrag_search", query))
             ids = re.findall(r"^[ERCP]\d+[a-z]+", found, re.MULTILINE)
@@ -1227,7 +1295,9 @@ class TestRetrievalProfile:
             await later.call_tool("agrag_search", query)
             restarted = text_of(await later.call_tool("agrag_open", {"ids": ids}))
 
-        assert len(small) == 5
+        assert imported["state"] == "done"
+        assert switched == (200, 404)
+        assert len(small) == 28
         assert small <= menu
         assert "agrag_add_document" in menu
         assert refused.is_error

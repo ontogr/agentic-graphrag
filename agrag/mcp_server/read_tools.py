@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -271,7 +271,9 @@ def register_history_read_tools(  # noqa: PLR0915
         )
         response = bounded_value(settings.max_response_chars, page)
         if page.events:
-            state.read_task_names.add(task_name)
+            await _await_with_deadline(
+                settings, _remember_sources(state, task_names=[task_name])
+            )
         return response
 
     @server.tool(
@@ -292,7 +294,9 @@ def register_history_read_tools(  # noqa: PLR0915
         )
         response = bounded_value(settings.max_response_chars, lookup)
         if lookup.event is not None:
-            state.read_task_names.add(task_name)
+            await _await_with_deadline(
+                settings, _remember_sources(state, task_names=[task_name])
+            )
         return response
 
     @server.tool(
@@ -318,7 +322,9 @@ def register_history_read_tools(  # noqa: PLR0915
         )
         response = bounded_value(settings.max_response_chars, page)
         if page.steps:
-            session.read_task_names.add(task_name)
+            await _await_with_deadline(
+                settings, _remember_sources(session, task_names=[task_name])
+            )
         return response
 
     @server.tool(
@@ -408,7 +414,9 @@ def register_history_read_tools(  # noqa: PLR0915
         )
         response = bounded_value(settings.max_response_chars, page)
         if page.supports:
-            state.read_decision_ids.add(str(decision_id))
+            await _await_with_deadline(
+                settings, _remember_sources(state, decision_ids=[str(decision_id)])
+            )
         return response
 
     @server.tool(
@@ -829,14 +837,46 @@ async def _bounded_decision_read(
                     _without_passage_texts(to_jsonable_python(value, by_alias=True)),
                 )
             decision_ids = delivered_decision_ids(value)
-            state.read_decision_ids.update(decision_ids)
-            if isinstance(value, TaskLookup) and value.found and task_name:
-                state.read_task_names.add(task_name)
+            found = isinstance(value, TaskLookup) and value.found
+            await _remember_sources(
+                state,
+                task_names=[task_name] if found and task_name else [],
+                decision_ids=decision_ids,
+            )
             if not settings.read_only:
                 await attribute_decision_read(state.history, task_name, decision_ids)
     except TimeoutError:
         raise ToolError("tool operation deadline exceeded") from None
     return response
+
+
+async def _remember_sources(
+    state: SessionState,
+    *,
+    task_names: Sequence[str] = (),
+    decision_ids: Sequence[str] = (),
+) -> None:
+    """Remember what a history read delivers, with the documents behind it.
+
+    The documents are read before the reply goes out, so the session keeps them
+    after a source is deleted.
+
+    Raises:
+        ToolError: A source was deleted after the read, so it is not delivered.
+    """
+    if not task_names and not decision_ids:
+        return
+    keys, missing = await state.history.read_source_documents(
+        task_names=task_names, decision_ids=decision_ids
+    )
+    if missing:
+        raise ToolError("the history changed during this read; read it again")
+    state.read_task_names.update(task_names)
+    state.read_decision_ids.update(decision_ids)
+    if keys is None:
+        state.read_documents_unknown = True
+    else:
+        state.read_document_keys.update(keys)
 
 
 def _without_passage_texts(node: Any) -> Any:

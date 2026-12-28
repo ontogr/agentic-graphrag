@@ -5,7 +5,10 @@ description: "Read before a destructive MCP call. Lists the destructive tools an
 
 # Destructive changes
 
-Read this guide before a call that deletes, replaces or redacts stored data. On this server those tools are `agrag_delete_task`, `agrag_redact_event`, `agrag_reject_decision`, `agrag_delete_document`, `agrag_replace_schema`, `agrag_deactivate_match`, `agrag_lift_keep_apart`, `agrag_apply_communities`, `agrag_consolidate_entities`, `agrag_reevaluate_matches`, `agrag_prune_vectors`.
+Read this guide before a call that deletes, replaces or redacts stored data. Which of these tools the server has depends on its profile:
+
+- `full` and `retrieval-memory`: `agrag_delete_task`, `agrag_redact_event`, `agrag_reject_decision`.
+- `full` and `ingestion`: `agrag_delete_document`, `agrag_replace_schema`, `agrag_deactivate_match`, `agrag_lift_keep_apart`, `agrag_apply_communities`, `agrag_consolidate_entities`, `agrag_reevaluate_matches`, `agrag_prune_vectors`.
 
 The server shows a preview before it changes anything. If your client supports form elicitation, it asks the user to confirm. The change is applied only after the user agrees.
 

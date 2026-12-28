@@ -650,20 +650,21 @@ def support_source_read_keys_query() -> str:
 
     Returns:
         Parameterized Cypher expecting ``$project_id``, ``$task_names`` and
-        ``$decision_ids``. Each row holds ``keys``.
+        ``$decision_ids``. Each row holds ``keys`` and ``source``, the task name or
+        decision id that it answers. A source that does not exist has no row.
     """
     task_leg = (
         "UNWIND $task_names AS task_name "
         f"MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         "project_id: $project_id, name: task_name}) "
-        "RETURN DISTINCT owner.read_document_keys AS keys"
+        "RETURN DISTINCT task_name AS source, owner.read_document_keys AS keys"
     )
     decision_leg = (
         "UNWIND $decision_ids AS decision_id "
         f"MATCH (owner:{_TASK} {{{HISTORY_RECORD_PROPERTY}: true, "
         f"project_id: $project_id}})-[:{_MADE}]->"
         f"(d:{_DECISION} {{{HISTORY_RECORD_PROPERTY}: true, id: decision_id}}) "
-        "RETURN DISTINCT owner.read_document_keys AS keys"
+        "RETURN DISTINCT decision_id AS source, owner.read_document_keys AS keys"
     )
     return f"{task_leg} UNION {decision_leg}"
 

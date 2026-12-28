@@ -1111,6 +1111,93 @@ class TestMcpScopeAttribution:
 
         assert hidden_from_task.structured_content["found"] is False
 
+    @pytest.mark.parametrize("read", ["task", "decision"])
+    async def test_task_from_a_deleted_source_hides_from_narrow_scope(
+        self,
+        evidence_env: EvidenceEnv,
+        history_identity: tuple[str, str],
+        read: str,
+    ) -> None:
+        """A task written after its source was deleted still hides.
+
+        The session reads a task or a decision that rests on a harbor document,
+        another session deletes the source task, and the first session then
+        creates a task.
+        """
+        project_id, agent_id = history_identity
+        shared = {"project_id": project_id, "agent_id": agent_id, "read_only": False}
+        wide = McpServerSettings(
+            scope_document_keys=f"{evidence_env.keep},{evidence_env.harbor}", **shared
+        )
+        narrow = McpServerSettings(scope_document_keys=evidence_env.keep, **shared)
+
+        def client_for(settings: McpServerSettings) -> Client:
+            server = build_server(evidence_env.store, BagOfWordsEmbedder(), settings)
+            return Client(server)
+
+        start = HARBOR_TEXT.index(HARBOR_SENTENCE)
+        harbor_id = span_evidence_id(
+            evidence_env.harbor, HARBOR_TEXT, start, start + len(HARBOR_SENTENCE)
+        )
+        async with client_for(wide) as client:
+            await client.call_tool(
+                "agrag_create_task",
+                {
+                    "task_name": "source",
+                    "goal": "Log the harbor",
+                    "request_id": "source-create",
+                },
+            )
+            opened = await client.call_tool("agrag_open", {"ids": [harbor_id]})
+            printed = re.findall(r"ev1:[^\s\]]+", text_of(opened))
+            decided = await client.call_tool(
+                "agrag_record_decision",
+                {
+                    "task_name": "source",
+                    "choice_key": "harbor-log",
+                    "conclusion": "Keep the harbor log.",
+                    "rationale": "The harbor log says so.",
+                    "supports": [{"evidence_id": printed[0]}],
+                    "request_id": "source-decision",
+                    "assumptions": [],
+                    "open_questions": [],
+                },
+            )
+            decision_id = decided.structured_content["decision"]["id"]
+
+        async with client_for(wide) as reader:
+            if read == "task":
+                seen = await reader.call_tool("agrag_get_task", {"task_name": "source"})
+            else:
+                seen = await reader.call_tool(
+                    "agrag_get_decision", {"decision_id": decision_id}
+                )
+            assert seen.structured_content["found"] is True
+
+            async with client_for(wide) as deleter:
+                arguments = {"task_name": "source", "request_id": "source-delete"}
+                preview = await deleter.call_tool("agrag_delete_task", arguments)
+                token = preview.structured_content["confirmation_token"]
+                removed = await deleter.call_tool(
+                    "agrag_delete_task", {**arguments, "confirmation_token": token}
+                )
+                assert removed.structured_content["recorded"] is True
+
+            created = await reader.call_tool(
+                "agrag_create_task",
+                {
+                    "task_name": "derived",
+                    "goal": "Act on the harbor log",
+                    "request_id": "derived-create",
+                },
+            )
+            assert created.structured_content["recorded"] is True
+
+        async with client_for(narrow) as client:
+            hidden = await client.call_tool("agrag_get_task", {"task_name": "derived"})
+
+        assert hidden.structured_content["found"] is False
+
     async def test_task_from_an_entity_row_of_two_documents_hides_from_one(
         self, mill: tuple[GraphStore, Graph]
     ) -> None:
