@@ -30,7 +30,7 @@ const pillars = [
   {
     tone: 'violet',
     title: 'Fits your stack',
-    text: 'Use it from Python, run the built-in agent, or connect your own agent through MCP. It runs on Neo4j or FalkorDB, and vectors can live in the graph or in Qdrant, Milvus, or Weaviate.',
+    text: 'Use it from Python, run the built-in agent, or connect your own agent through MCP. It runs on an embedded Relate database, Neo4j, or FalkorDB, and vectors can live in the graph or in Qdrant, Milvus, or Weaviate.',
   },
 ];
 
@@ -62,6 +62,7 @@ const mcpCode = `{
     "agrag": {
       "command": "agrag-mcp",
       "env": {
+        "MCP_GRAPH_STORE": "neo4j",
         "NEO4J_URI": "bolt://localhost:7687",
         "NEO4J_USERNAME": "neo4j",
         "NEO4J_PASSWORD": "your-neo4j-password",

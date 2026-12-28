@@ -57,7 +57,7 @@ An environment variable or `.env` value counts as a session value. When it diffe
 | --- | --- |
 | `[extraction]` | `Graph.open` uses the file when the caller leaves out `extractor`. |
 | `[embedding]` | `Graph.open` uses the file to build a FastEmbed embedder when the caller leaves out `embedder`. An injected embedder keeps its own configuration. The MCP owner builds its embedder from session settings. |
-| `[retrieval]` | `build_agent` uses the file to configure reranking for Relate. An injected reranker keeps its own model. |
+| `[retrieval]` | `build_agent` and the MCP server use the file to configure reranking for Relate. An injected reranker keeps its own model. |
 
 The `.agrag` folder contains a `.gitignore` that ignores everything in it except `config.toml`. Graph data stays local, and the settings file can be committed so the team shares it.
 
@@ -193,7 +193,7 @@ Each client also receives `request_timeout_ms` as its HTTP request timeout, and 
 
 `Graph` falls back to the same shared variables when `EXTRACTION_LLM_CLIENTS` is not set. The default `llm` mode sends every chunk to the configured extraction model. Set `EXTRACTION_MODE=gliner` to keep extraction local.
 
-`ExtractionLLMSettings` also configures the LLM calls that summarize merged descriptions, verify entity matches, and write community reports. All of them read the same clients, strategy and retry values.
+`ExtractionLLMSettings` also configures the LLM calls that verify entity matches and write community reports. All of them read the same clients, strategy and retry values.
 
 ### Agent
 
@@ -288,7 +288,7 @@ Class: `McpServerSettings`. Prefix: `MCP_`. The `agrag-mcp` server reads these v
 | `RELATE_GRAPH_DIR` | discovered | The graph directory for Relate. Python and MCP use the same setting. |
 | `MCP_VECTOR_STORE` | none | The external vector store the server reads: `qdrant`, `milvus`, or `weaviate`. Unset selects graph-native placement. It must match the placement used at ingestion. |
 | `MCP_PROFILE` | `full` | The tools the server registers: `full`, `ingestion`, or `retrieval-memory`. [Choose a tool profile](../guides/run-the-mcp-server.mdx#choose-a-tool-profile) lists the tools of each. |
-| `MCP_MAX_HITS` | `10` | The most hits one search returns. |
+| `MCP_MAX_HITS` | `10` | The most hits `agrag_search_themes` and `agrag_search_decisions` return. `agrag_search` returns a fixed number of rows. |
 | `MCP_MAX_REPLY_BYTES` | `20000` | The size limit of one reply from the read tools, at least 4000. The read tools also stay within `MCP_MAX_RESPONSE_CHARS`, but that limit never sets a reply below 4000 bytes. The status lines of the reply count toward the limit. A longer result ends with a cursor. |
 | `MCP_MAX_RESPONSE_CHARS` | `1000000` | The size limit of one result from the MCP tools other than the read tools. Their results count the UTF-8 bytes of one JSON copy, although the result arrives both as structured content and as text, so it can take about twice the limit. Their results are not cut, so a result over the cap returns an error. |
 | `MCP_REQUEST_DEADLINE_SECONDS` | `30.0` | The most seconds one store read may take in each of the five read tools, and the most seconds one operation may take in the other tools. Must be greater than zero. An operation of another tool that runs longer returns the error `tool operation deadline exceeded`. The field name is `request_deadline_seconds`. |

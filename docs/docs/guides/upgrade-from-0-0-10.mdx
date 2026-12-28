@@ -9,7 +9,7 @@ An upgrade from agentic-graphrag 0.0.10 needs a new graph. A graph that 0.0.10 w
 | Setting or surface | 0.0.10 | Now |
 | --- | --- | --- |
 | Graph written by 0.0.10 | Opens | Refused on open and on MCP writes when it holds an entity mention. Build a new graph. |
-| MCP tool names | No prefix, such as `search_evidence` | `agrag_` prefix, such as `agrag_search` |
+| MCP tool names | No prefix, such as `get_task` | `agrag_` prefix, such as `agrag_get_task` |
 | MCP evidence and candidate tools | Registered | Removed. See [Replace the removed MCP tools](#replace-the-removed-mcp-tools). |
 | `eval` extra and `agrag.eval` | Metric functions and judge settings | Removed |
 | `EVAL_JUDGE_*` settings | Judge model settings | Removed |
@@ -51,7 +51,7 @@ The package no longer depends directly on `scipy`, `rapidfuzz`, or `jsonschema`.
 
 ## Rename MCP tool calls
 
-Each MCP tool name in 0.0.10 gained the `agrag_` prefix. The new name is the old name with the prefix. For example, `get_task` is now `agrag_get_task`, and `guide` is now `agrag_guide`. Update tool calls, client allowlists, and workflow prompts.
+Each MCP tool that remains from 0.0.10 gained the `agrag_` prefix. The new name is the old name with the prefix. For example, `get_task` is now `agrag_get_task`, and `guide` is now `agrag_guide`. Update tool calls, client allowlists, and workflow prompts.
 
 The `description_merge` kind of `agrag_list_pending_work` is removed. The kinds are now `extraction`, `match_verification`, and `community_report`.
 

@@ -321,8 +321,8 @@ Each value is the string that is stored and returned.
 | `FetchStatus` | `malformed` | The id does not decode. |
 | `FetchStatus` | `index_not_ready` | An index the operation needs is not ready. |
 | `FetchStatus` | `failed` | The store failed while reading the evidence. |
-| `VersionStatus` | `current` | The text is from the document's current version. |
-| `VersionStatus` | `superseded` | The document changed after the text was written. The text is returned but is not searchable. |
+| `VersionStatus` | `latest_ingest` | The text is from the latest ingest of the document. |
+| `VersionStatus` | `earlier_ingest` | The text is from an earlier ingest of the document. It is returned but is not searchable. |
 | `CitationVerdict` | `valid` | The id decodes, is in scope, and was fetched, or lies inside a fetched span. |
 | `CitationVerdict` | `not_fetched` | The id is in scope but was not fetched, or it extends past every fetched span. |
 | `CitationVerdict` | `unavailable` | The id names a document outside the scope. |
@@ -384,6 +384,7 @@ Each write returns one of these codes in its `error` field. The `WriteErrorCode`
 | `support_decision_not_found` | The cited decision is not in the project. |
 | `decision_not_found` | The decision id does not exist in the project. |
 | `decision_not_active` | The decision is rejected or superseded, so the operation does not apply. |
+| `revision_changed` | The decision changed after you read it. Read it again, then retry. |
 | `support_decision_not_active` | A decision support names a decision that is not active. |
 | `cannot_revalidate` | `reaffirm_decision` cannot confirm the decision, because a cited document is not live or has no current fetch, the review is incomplete, a dependency is not clear, or the evidence cites other documents. |
 
@@ -397,6 +398,7 @@ Each write returns one of these codes in its `error` field. The `WriteErrorCode`
 | `task_not_found` | The task does not exist in the project. |
 | `request_id_reused` | The request id was used with different arguments. |
 | `invalid_request_id` | The request id is empty or longer than 64 characters. |
+| `revision_changed` | The event or task changed after you read it. Read it again, then retry. |
 
 ## Exceptions
 

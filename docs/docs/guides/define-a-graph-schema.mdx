@@ -163,7 +163,7 @@ except ValueError as error:
     print(error)
 
 try:
-    EntityType(label="Person", description="A named person.", properties={"text": PropertySpec(type="string")})
+    EntityType(label="Person", description="A named person.", properties={"name": PropertySpec(type="string")})
 except ValueError as error:
     print(error)
 ```

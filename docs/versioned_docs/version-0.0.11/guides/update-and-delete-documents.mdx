@@ -9,7 +9,7 @@ import Diagram from '@site/src/components/Diagram';
 
 Use `Graph.update` to replace a document that changed. Use `Graph.delete_document` to remove a document from search. Both work on a document key, which is the identity of a document across edits.
 
-<Diagram folder="docs" name="document-lifecycle" alt="Graph.add makes a document searchable. Graph.update closes the links of the old version and makes the new version searchable, while old evidence ids stay readable as superseded. Graph.delete_document removes the document from search and keeps its text and history. Graph.purge_document removes the text of every version, so old evidence ids become unavailable. Update, delete, and purge flag the decisions that cite the document." />
+<Diagram folder="docs" name="document-lifecycle" alt="Graph.add makes a document searchable. Graph.update closes the links of the old version and makes the new version searchable, while old evidence ids stay readable and are marked as from an earlier ingest. Graph.delete_document removes the document from search and keeps its text and history. Graph.purge_document removes the text of every version, so old evidence ids become unavailable. Update, delete, and purge flag the decisions that cite the document." />
 
 ## Before you start
 
@@ -98,7 +98,7 @@ delete -> False 2
 
 ## Update a document
 
-Call `Graph.update` with the key and the new content. Give exactly one of `text`, `source`, or `document`. A `source` must be a single file.
+Call `Graph.update` with the key and the new content. Give exactly one of `text`, `sources`, or `document`. `sources` must name a single file.
 
 ```python notest
 result = await graph.update("apollo-notes", text="New text")

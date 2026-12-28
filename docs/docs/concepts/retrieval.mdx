@@ -8,7 +8,7 @@ import Diagram from '@site/src/components/Diagram';
 
 # Retrieval
 
-Retrieval finds the parts of your documents that answer a question, and it lets an answer point back to the exact text it came from. The evidence tools in `agrag.evidence` search your documents, return the exact text of a passage, and check the citations in an answer. The built-in agent uses all of them. The MCP server offers five read tools that search, open, and link records. [Run the MCP server](../guides/run-the-mcp-server.mdx) lists them.
+Retrieval finds the parts of your documents that answer a question, and it lets an answer point back to the exact text it came from. The evidence tools in `agrag.evidence` search your documents, return the exact text of a passage, and check the citations in an answer. The built-in agent searches and reads with its own tools, and its run checks the citations in the answer. The MCP server offers five read tools that search, open, and link records. [Run the MCP server](../guides/run-the-mcp-server.mdx) lists them.
 
 No single search finds everything. A name lookup finds "Ada Lovelace" and misses "the main themes in this corpus". A lexical search finds an exact contract term but not its paraphrase. A semantic search finds the paraphrase but can rank a similar wrong passage first.
 
@@ -39,13 +39,13 @@ Each pair of lines is one match. The number is a score that puts the matches in 
 [Fetch evidence](../tools/fetch-evidence.mdx) returns the text named by an id, subject to scope. A complete fetch for the first match looks like this:
 
 ```text
-ok current Acme Robotics engineering notes
+ok latest_ingest Acme Robotics engineering notes
 Data retention
 
 Robot logs are kept for 30 days and then deleted. A customer can ask Acme Robotics to erase their delivery data. After the request is verified, the data is deleted within 10 business days.
 ```
 
-The first line has three parts. `ok` is the status of the fetch, and it means the text is complete. `current` is the version of the document, and it means the document has not changed since this id was made. After an edit, the old id returns the old text marked `superseded`. The last part is the document title, and the passage follows on the next lines.
+The first line has three parts. `ok` is the status of the fetch, and it means the text is complete. `latest_ingest` is the version status, and it means the id points at the latest ingest of the document. After an edit, the old id returns the old text with the status `earlier_ingest`. The last part is the document title, and the passage follows on the next lines.
 
 The passage answers the question: the data is deleted within 10 business days. A complete fetch is required before citing the id, even when the search hit already contains the whole passage.
 
@@ -149,7 +149,7 @@ Theme search matches the query against the embeddings of community reports, whic
 
 ### How fetch evidence reads text
 
-Fetch evidence reads the stored text for each id, either the text of a chunk or the characters of a span, and returns the results in the order of the ids. The agent and the MCP server accept up to 20 ids in one call. Each text is returned whole, so the outcome is `partial` only when part of the asked range is covered by no chunk. An id from an earlier version of a document still returns its text, labeled `superseded` in `version_status`, and only status `ok` makes an id citable. A missing id and an id outside the scope both return `unavailable`. [Fetch evidence](../tools/fetch-evidence.mdx) lists the statuses and result fields.
+Fetch evidence reads the stored text for each id, either the text of a chunk or the characters of a span, and returns the results in the order of the ids. Each text is returned whole, so the outcome is `partial` only when part of the asked range is covered by no chunk. An id from an earlier version of a document still returns its text, with `version_status` set to `earlier_ingest`, and only status `ok` makes an id citable. A missing id and an id outside the scope both return `unavailable`. [Fetch evidence](../tools/fetch-evidence.mdx) lists the statuses and result fields.
 
 ### How previous and next passages are read
 
@@ -165,26 +165,24 @@ Only some retrieval operations read names from the graph schema. Passage search 
 
 The schema rejects a relation type with a reserved name, such as `HAS_PART`, `HAS_CHILD`, or `MENTIONED_IN`, because the graph writes those edges itself. `RESERVED_RELATION_TYPES` in `agrag/common/data_models/graph_schema.py` holds the full list.
 
-The query builders in `agrag/cypher/` pass every value as a query parameter, such as `$k`, `$scope_ids`, and the query vector. Only node labels enter query text, and each one is checked with `validate_identifier` in `agrag/cypher/entities.py` before it is written. `validate_identifier` accepts names that match `^[A-Za-z_][A-Za-z0-9_]*$` and rejects reserved graph labels.
+The query builders in `agrag/cypher/` pass every value as a query parameter, such as `$k`, `$scope_ids`, and the query vector. Only node labels enter query text, and each one is checked with `validate_identifier` in `agrag/cypher/entities.py` before it is written. `validate_identifier` accepts names that match `^[A-Za-z_][A-Za-z0-9_]*$`.
 
 ## Which tool to call for a question
 
 | The question | Start with | Then |
 |---|---|---|
-| Contains an exact word, a code, a defined term, or a quoted phrase | `search_evidence` in `lexical` mode | Read the best hits with `fetch_evidence`. |
-| Describes an idea in words the document may not use | `search_evidence` in `semantic` mode | Read the passages you will use with `fetch_evidence`. |
-| Fits neither case, or you are unsure | `search_evidence` in `hybrid` mode, the default | Read the hits you will quote with `fetch_evidence`. |
+| Is answered by the text of a passage, or you are unsure | `agrag_search` with `target` set to `passages` | Read the hits you will quote with `agrag_open`. |
 | Names a thing and asks about its records or links ("who worked with Babbage") | `agrag_search` with `target` set to `graph` | `agrag_list_neighbors` from the best record, then read the passages that state its links with `agrag_open`. |
-| Needs the text around a passage you already have | `agrag_open` with `scope` set to `previous` or `next` | Read the neighbors you cite with `agrag_open` or `fetch_evidence`. |
-| Asks for the main themes of a corpus | `agrag_search_themes` | Read and cite the supporting passages with `fetch_evidence`. |
+| Needs the text around a passage you already have | `agrag_open` with `scope` set to `previous` or `next` | Read the neighbors you cite with `agrag_open`. |
+| Asks for the main themes of a corpus | `agrag_search_themes` | Read and cite the supporting passages with `agrag_open`. |
 
-The table uses the tool names of the built-in agent. The Python functions in `agrag.evidence` have the same names, except that graph search and links are methods of `EvidenceReader`. The MCP server offers the same read tools under the same names, listed in the [tools reference](../reference/tools.mdx#mcp-retrieval-tools).
+The table uses the tool names of the built-in agent. In Python, call `search_evidence`, which also takes a `mode`: `lexical` for an exact word, code or quoted phrase, `semantic` for an idea in other words, and `hybrid`, the default. The MCP server offers the same retrieval tools under the same names, listed in the [tools reference](../reference/tools.mdx#mcp-retrieval-tools).
 
 Passage search belongs in every sequence that ends in a citation. Graph search depends on extraction, so a fact that extraction missed has no entity, and passage search still finds it because it reads the stored text.
 
 ## Rules for every evidence tool
 
-- A search finds only the current version of each document. Fetch and previous or next passages can still read an older version, and they label it `superseded`.
+- A search finds only the current version of each document. Fetch and previous or next passages can still read an older version, and they mark it as earlier.
 - Every tool limits how many results it returns, and search and MCP responses also limit how much text they return. A result says `truncated` when a limit cut it short. A full page of passage search results is not cut short, and `has_more` reports further passages found after it, which `next_cursor` [reads](../tools/passage-search.mdx#read-the-next-page).
 - A failed search says so. If one half of a hybrid search fails, the status is `partial` and the result names the failed half. An empty list means that the search ran and found nothing.
 - A score orders the matches of one call. You cannot compare scores from different modes or different tools.
@@ -207,7 +205,7 @@ Search returns each passage whole, so a hit shows the same text that a fetch ret
 
 The scope sits outside the model. A model that can name any document key can read any document, so the caller sets the scope when it builds the agent or starts the server and the tools apply it in the query.
 
-Search and fetch treat versions differently. A search result reflects what the document says now. An id from an earlier run still resolves, so a citation stays checkable after the document changes, and fetch labels that text `superseded`.
+Search and fetch treat versions differently. A search result reflects what the document says now. An id from an earlier run still resolves, so a citation stays checkable after the document changes, and fetch gives that text the version status `earlier_ingest`.
 
 </details>
 

@@ -10,9 +10,9 @@ Passage search finds the chunks of your documents that match a query and returns
 | | |
 |---|---|
 | Python function | `search_evidence` |
-| Built-in agent tool | `search_evidence` |
+| Built-in agent tool | `agrag_search` with `target` set to `passages` |
 | Required inputs | `query`. Python also requires `store`, `embedder`, and `scope`. |
-| Optional inputs | `mode` (default `hybrid`), `limit`, and `cursor`. `limit` defaults to 10. In Python, also `timeout`. |
+| Optional inputs | In Python: `mode` (default `hybrid`), `limit` (default 10), `cursor`, and `timeout`. The agent tool takes `cursor` and `within`, but no `mode` or `limit`. |
 | Returns | An `EvidenceSearchResult` with ranked `hits`. Each hit has an evidence id and the whole passage text. |
 | Needs | The full-text index and the vector index on chunks. An embedder for `semantic` and `hybrid`. |
 | Reads | The current versions of the documents in scope |
@@ -96,7 +96,7 @@ Call `search_evidence` as in the example above. Python needs the connected `stor
 
 ### In the built-in agent
 
-The agent calls `search_evidence` on its own when it needs passages. You do not call it. You set the documents the agent can read with the `scope` argument of `build_agent`.
+The agent calls `agrag_search` with `target` set to `passages` when it needs passages. You do not call it. You set the documents the agent can read with the `scope` argument of `build_agent`.
 
 ### Read the next page
 
@@ -115,7 +115,7 @@ while page.has_more:
 
 Each page runs the search again, so a later page costs the same as the first. A cursor is not a durable reference to a passage. Keep the [evidence id](./fetch-evidence.mdx) for that.
 
-Python raises `SearchCursorError`, imported from `agrag.evidence`, when it refuses a cursor. The built-in agent tool returns a tool error with the same message. In an agent run, a refused cursor gives the run the status `partial_retrieval`, also when a later search succeeds. Search again without a cursor to start over.
+Python raises `SearchCursorError`, imported from `agrag.evidence`, when it refuses a cursor. Search again without a cursor to start over.
 
 | `reason` | Cause |
 |---|---|

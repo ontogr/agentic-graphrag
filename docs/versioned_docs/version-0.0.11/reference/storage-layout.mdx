@@ -40,7 +40,7 @@ When `relate-version` names an older stable version than the installed engine, a
 
 ## config.toml {/* #config-toml */}
 
-Relate reads `config.toml` from the graph directory when `Graph.open` runs. Neo4j and FalkorDB stores do not read the file. The file pins values for one graph, so every session that opens the graph uses them.
+Relate reads `config.toml` from the graph directory when `Graph.open` runs, and `build_agent` and the MCP server read it too. Neo4j and FalkorDB stores do not read the file. The file pins values for one graph, so every session that opens the graph uses them.
 
 ```toml
 [extraction]
@@ -60,12 +60,12 @@ Every key is optional. Unknown tables and keys are rejected.
 | Key | Type | Default when omitted | Environment variable | Effect |
 | --- | --- | --- | --- | --- |
 | `[extraction] mode` | `"gliner"`, `"hybrid"`, or `"llm"` | `llm` | `EXTRACTION_MODE` | Sets the extraction mode when `Graph.open` builds the extraction settings. This happens only when the call passes no `extractor`. |
-| `[embedding] model` | String | `ibm-granite/granite-embedding-small-english-r2` | `EMBEDDING_MODEL_NAME` | Checked against the session value. The file does not select the embedder. |
-| `[embedding] cache_folder` | String | None, which uses the model cache path | `EMBEDDING_CACHE_FOLDER` | Checked against the session value. The file does not change the cache folder. |
-| `[retrieval] rerank_enabled` | Boolean | `false` | `RETRIEVAL_RERANK_ENABLED` | Checked against the session value. The file does not change reranking. |
-| `[retrieval] cross_encoder_model` | String | `awinml/ettin-reranker-17m-v1-ONNX` | `RETRIEVAL_CROSS_ENCODER_MODEL` | Checked against the session value. The file does not select the reranker. |
+| `[embedding] model` | String | `ibm-granite/granite-embedding-small-english-r2` | `EMBEDDING_MODEL_NAME` | `Graph.open` builds a FastEmbed embedder with this model when the call passes no `embedder`. |
+| `[embedding] cache_folder` | String | None, which uses the model cache path | `EMBEDDING_CACHE_FOLDER` | `Graph.open` uses this folder for the embedder it builds. |
+| `[retrieval] rerank_enabled` | Boolean | `false` | `RETRIEVAL_RERANK_ENABLED` | `build_agent` and the MCP server use it to turn reranking on or off. |
+| `[retrieval] cross_encoder_model` | String | `awinml/ettin-reranker-17m-v1-ONNX` | `RETRIEVAL_CROSS_ENCODER_MODEL` | `build_agent` and the MCP server use it to select the reranker. |
 
-The `[embedding]` and `[retrieval]` keys do not change behavior on their own. They only stop a session from using a different value for the same setting. The embedder and the search read their values from the environment or from the settings you pass in code. See [Embeddings](./configuration.mdx#embeddings) and [Retrieval](./configuration.mdx#retrieval) for those settings.
+A session that sets a different value for one of these settings raises `ProjectSettingsConflictError`. An embedder or reranker that you pass in code keeps its own configuration. The MCP server builds its embedder from session settings. See [Embeddings](./configuration.mdx#embeddings) and [Retrieval](./configuration.mdx#retrieval) for those settings.
 
 ### Precedence
 

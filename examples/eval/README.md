@@ -1,6 +1,6 @@
 # Score agrag on your own questions
 
-`score_agrag.py` ingests a folder of documents into an embedded Relate graph, answers each question with the agrag agent, and scores the answers with DeepEval. Only the agent and the judge call a model. The graph runs on your machine, so no database server is needed.
+`score_agrag.py` ingests a folder of documents into an embedded Relate graph, answers each question with the agrag agent, and scores the answers with DeepEval. The agent and the judge call a model. If `LLM_*` settings are also set, ingestion calls that model to compare similar names. The graph runs on your machine, so no database server is needed.
 
 ## Prerequisites
 

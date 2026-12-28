@@ -256,7 +256,7 @@ Resolution uses the schema and the embedder that you pass. The resolution stats 
 
 ## Consolidate the whole graph
 
-`consolidate()` searches for similar entities of each type and builds questions about them. A dry run writes nothing and calls no model. An apply run stores the questions, and a server LLM answers all open questions when LLM settings exist. Pairs blocked by a keep apart block are not asked about. Run a dry run first, then apply:
+`consolidate()` searches for similar entities of each type and builds questions about them. A dry run writes nothing and calls no LLM. An apply run stores the questions, and a server LLM answers all open questions when LLM settings exist. Pairs blocked by a keep apart block are not asked about. Run a dry run first, then apply:
 
 ```python
 import asyncio

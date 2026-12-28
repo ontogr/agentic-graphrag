@@ -43,7 +43,8 @@ class McpServerSettings(BaseSettings):
             for every document. Env: ``MCP_SCOPE_DOCUMENT_KEYS``.
         ingest_roots: Comma-separated directories outside the working directory
             that file tools may read. Env: ``MCP_INGEST_ROOTS``.
-        max_hits: The most hits one search returns. Env: ``MCP_MAX_HITS``.
+        max_hits: The most hits a theme search or decision search returns. Env:
+            ``MCP_MAX_HITS``.
         max_reply_bytes: The most bytes of one text reply of the retrieval
             tools, as JSON sends it. A longer answer comes in several replies.
             Env: ``MCP_MAX_REPLY_BYTES``.

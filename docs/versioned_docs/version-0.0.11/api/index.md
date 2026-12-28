@@ -15,7 +15,7 @@ The top-level `agrag` package exports only `__version__`. Import each other name
 | Object | Import | Role |
 | --- | --- | --- |
 | `Graph` | `from agrag.ingestion import Graph` | Opens a graph. Adds, updates, and deletes documents. Consolidates duplicates and detects communities. See [agrag.ingestion](ingestion/index.md). |
-| `GraphSchema`, `DEFAULT_SCHEMA`, `OPERATIONS`, `LEGAL` | `from agrag.common.data_models import DEFAULT_SCHEMA, GraphSchema, LEGAL, OPERATIONS` | The entity types, relation types, and valid patterns of a graph. `DEFAULT_SCHEMA` has nine entity types and eight relation types. `OPERATIONS` and `LEGAL` add entity types to it. See [agrag.common](common/index.md). |
+| `GraphSchema`, `DEFAULT_SCHEMA`, `OPERATIONS`, `LEGAL` | `from agrag.common.data_models import DEFAULT_SCHEMA, GraphSchema, LEGAL, OPERATIONS` | The entity types, relation types, and valid patterns of a graph. `DEFAULT_SCHEMA` has 14 entity types and 21 relation types. `OPERATIONS` and `LEGAL` add entity types to it. See [agrag.common](common/index.md). |
 | `Neo4jGraphStore` | `from agrag.graphdb import Neo4jGraphStore, build_graph_store` | The graph store. It reads the `NEO4J_*` settings. See [agrag.graphdb](graphdb/index.md). |
 | `build_embedder` | `from agrag.embedding import build_embedder` | Builds a dense embedder from a model name. See [agrag.embedding](embedding/index.md). |
 | Extractors | `from agrag.ingestion import GlinerExtractor, BAMLExtractor` | Read one chunk and return entities and relations. GLiNER runs locally. BAML calls an LLM. `Graph` selects extractors by mode and can build an LLM extractor from environment settings. See [Choose an extraction mode](../guides/choose-an-extraction-mode.mdx). |

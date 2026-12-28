@@ -4,7 +4,7 @@ title: Run statistics
 
 # Run statistics
 
-`Graph.add` returns an `AddResult`. `Graph.update` returns an `UpdateResult` whose `add_result` contains the same summaries. See the [Python API](../api/index.md) for the types.
+`Graph.add` returns an `AddResult`. `Graph.update` returns an `UpdateResult` whose `add_result` contains the same summaries, or is `None` when nothing changed. See the [Python API](../api/index.md) for the types.
 
 ## Add result
 
@@ -17,7 +17,7 @@ title: Run statistics
 | `resolution` | `ResolutionStats` | `exact_match_hits`, the mentions already stored with the same name, passage and extraction. |
 | `merge` | `MergeStats` | `nodes_created`, `nodes_updated`, `conflicts_resolved`, `dropped`, and the failure fields. |
 | `report` | `ExtractionReport` | The counts in [Extraction report](#extraction-report). |
-| `storage` | `StorageStats` | `nodes_written`, `relationships_written`, and the failure fields. |
+| `storage` | `StorageStats` | `nodes_written`, `relationships_written`, `claims_written`, and the failure fields. `nodes_written` includes the claim nodes. |
 | `chunks` | list of `Chunk` | Every chunk the call produced. Empty unless you pass `return_chunks=True`. |
 
 ## Failure records
@@ -40,9 +40,9 @@ Each record in `failures` is a `StageFailure`.
 
 | Field | Meaning |
 | --- | --- |
-| `mode` | The effective extraction mode. A run with no LLM extractor reports `gliner`. |
+| `mode` | The effective extraction mode. A run with no LLM extractor reports `gliner`. `client` means an MCP client reads the chunks. |
 | `total` | The chunks the run extracted from. |
-| `eligible` | The chunks whose first result was weak enough to escalate. Zero in `llm` mode. |
+| `eligible` | The chunks whose first result was weak enough to escalate. Zero in Python `llm` mode. |
 | `escalated` | The chunks the LLM extractor was called on. |
 | `left_for_gliner` | The eligible chunks that kept the first result because the budget ran out. |
 | `lowest_score_left` | The lowest span score among those chunks, or `None`. |
@@ -56,6 +56,8 @@ Each record in `failures` is a `StageFailure`.
 
 | Field | Meaning |
 | --- | --- |
+| `chunks_processed` | The chunks the extraction stage processed. |
+| `entities_extracted`, `relations_extracted`, `claims_extracted` | The entities, relations, and claims the extractor returned. |
 | `dropped` | `DroppedCount` entries for items extraction removed. Each entry has `kind`, `label`, `reason` and `count`. These are run counts of removed items. |
 
 ## Merge statistics
@@ -72,7 +74,7 @@ Each record in `failures` is a `StageFailure`.
 | `relations_saved` | Extracted relations that were kept. Relations that the merge stage dropped are excluded. |
 | `entities_removed` | Extracted entities that were removed. |
 | `relations_removed` | Extracted relations that were removed. |
-| `removed_by_reason` | The number of removed items for each reason, across entities, relations, and properties. See [Drop reasons](#drop-reasons). |
+| `removed_by_reason` | The number of removed items for each reason, across entities, relations, properties, and claims. See [Drop reasons](#drop-reasons). |
 | `top_removed_labels` | Up to five entity and relation labels with the most removed items, most common first. A removed entity counts under the label it was reported with, which is its entity type when its text is not in the chunk. |
 
 The counts are of extracted items, not graph nodes or edges. They cannot include anything the model left out of its output, so a low removed count does not mean the model found everything. A fixed schema removes what it does not declare, so the report shows what the schema left out. The report holds counts and labels, never example texts.
@@ -84,17 +86,22 @@ The counts are of extracted items, not graph nodes or edges. They cannot include
 | `off_pattern` | relation | The relation label is declared, but the schema allows no pattern for its endpoint types. |
 | `below_relation_cut` | relation | The relation score is below its threshold. |
 | `unresolved_endpoint` | relation | An endpoint does not match a kept entity span. |
-| `bad_ref` | relation | An endpoint `ref` names no kept entity or several, or an entity with a different name. |
+| `bad_ref` | relation, claim | An endpoint or claim `ref` names no kept entity or several, or an entity with a different name. |
 | `ambiguous_endpoint` | entity, relation | A relation name fits two entities that have refs, or an entity lacks a `ref` while another with the same name has one. |
 | `ungrounded_alias` | property | An alias is not in the chunk text. The entity is kept. |
 | `entity_band` | entity | The entity score is between the band floor and entity threshold. This reason is absent when the mode is `llm`. |
 | `property` | property | The LLM returned a property key that the entity type does not declare. |
 | `schema_validation` | entity, relation | Schema validation removed an undeclared entity or an invalid relation. |
 | `not_in_text` | entity, relation | An entity or endpoint is missing from the chunk and does not qualify as a [source document reference](../concepts/extraction.mdx#references-to-the-source-document). |
-| `missing_field` | entity, relation | A reported item has no name, or a relation lacks an endpoint. |
+| `missing_field` | entity, relation, claim | A reported item has no name, a relation lacks an endpoint, or a claim has no text or sentence numbers. |
 | `unknown_label` | entity, relation | The reported type is not declared in the schema. |
 | `unmapped_endpoint` | relation | A relation endpoint has no merged entity. This reason appears in `merge.dropped`. |
 | `merged_self_loop` | relation | Both relation endpoints became one entity. This reason appears in `merge.dropped`. |
+| `bad_sentence` | claim | A claim names a sentence number outside its chunk. |
+| `missing_about` | claim | A claim names no entity. |
+| `bad_value` | claim | A claim has a missing or unknown polarity or modality. |
+| `dropped_entity` | claim, relation | A claim or relation refers to an entity that was removed. |
+| `escalation_rejected` | claim | The LLM result for an escalated chunk was rejected, so its claims were not kept. |
 
 Property conflicts are counted in `merge.conflicts_resolved`, not in `merge.dropped`.
 

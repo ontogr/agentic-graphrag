@@ -98,7 +98,7 @@ Lower `CUTOVER_JOB_LEASE_TTL_SECONDS` only if a crashed job blocks a document fo
 | `the server is read-only` | The server runs in read-only mode. | Start the server with write access. |
 | `Schema change refused; pass replace_schema=True: <changes>` | `agrag_apply_schema_additions` adds types only. The new schema removes or tightens a stored type or property. The job fails with this message. | Call `agrag_replace_schema` with the new schema. It returns a preview that lists the removals and tightening, and the client confirms it before the job runs. |
 
-`agrag_apply_schema_additions` does not accept `agrag_replace_schema`. Any change that removes or tightens the stored schema must go through `agrag_replace_schema`.
+`agrag_apply_schema_additions` has no replace option, so it cannot pass `replace_schema=True`. Any change that removes or tightens the stored schema must go through `agrag_replace_schema`.
 
 A schema job that fails shows its error in `agrag_get_job`. The error text is cut at 500 characters, so read the full message from the owner log if a long change list is cut off.
 

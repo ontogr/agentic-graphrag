@@ -11,7 +11,7 @@ See [Chunking](../concepts/chunking.mdx) for how the chunker works.
 
 ## See the default settings
 
-A `Graph` holds one `Chunker`. Its settings are `size`, `min_size`, `tokenizer`, `splitter` and `tables`.
+A `Graph` holds one `Chunker`. Its settings are `size`, `min_size`, `tokenizer`, `splitter`, `tables` and `packing`.
 
 ```python
 from agrag.chunking import Chunker
@@ -28,6 +28,7 @@ print(chunker.fingerprint)
 | `tokenizer` | `o200k_base` | The tokenizer that counts tokens. |
 | `splitter` | `chonkie-<installed version>` | The version of the installed splitter package that cuts text. The value depends on your environment. |
 | `tables` | `1` | The version of the table rendering rules. |
+| `packing` | `3` | The version of the rules that pack text into chunks. |
 
 `size` and `min_size` count the tokens of each unit plus the blank lines that join them. The chunker adds those counts, so a chunk can hold a few tokens more than `size`. `min_size` must be smaller than `size`, and `min_size=0` turns merging off.
 

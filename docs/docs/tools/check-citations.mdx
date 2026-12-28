@@ -10,11 +10,11 @@ Check citations returns one verdict for each cited evidence id. A `valid` verdic
 | | |
 |---|---|
 | Python function | `check_citations` |
-| Built-in agent tool | `check_citations` |
-| Required inputs | The built-in agent takes `evidence_ids`. Python also takes the fetched ids and `scope`. |
+| Built-in agent tool | None. The run checks the citations in the answer itself. |
+| Required inputs | `evidence_ids`, the fetched ids, and `scope`. |
 | Optional inputs | None |
-| Returns | Python and the built-in agent return verdicts for cited ids. |
-| Needs | The ids that were fetched. The agent keeps them for you. |
+| Returns | A verdict for each cited id. |
+| Needs | The ids that were fetched. The built-in agent's run keeps them for you. |
 | Reads | Nothing from the graph. It compares ids and the scope. |
 | API reference | [`agrag.evidence.check_citations`](../api/evidence/citation/check_citations.md) |
 
@@ -112,5 +112,5 @@ Call `check_citations` as in the example above. It takes the cited ids, the fetc
 
 ### In the built-in agent
 
-The agent has a `check_citations` tool, and the run checks the answer again after the agent finishes. If some ids are invalid and the tool budget has room, one repair pass asks the agent to remove or fetch them. The agent compares against the ids it fetched in this run, from complete fetches only. The agent formats the numbered references itself and returns them in `answer`.
+The agent has no citation tool. The run checks the citations after the agent finishes, with the same comparison as `check_citations`. An id counts as fetched when the run can read its whole text and the agent opened that text with `agrag_open` or a tool reply showed it. If some ids are invalid and the tool budget has room, one repair pass asks the agent to remove or open them. The run formats the numbered references and returns them in `answer`.
 

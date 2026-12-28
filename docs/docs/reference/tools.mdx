@@ -14,7 +14,7 @@ The MCP server prefixes each tool name with `agrag_`. The built-in agent uses th
 
 ### Evidence tools
 
-| Operation | Python function and agent tool | MCP tool |
+| Operation | Python | MCP and built-in agent tool |
 |---|---|---|
 | Passage search | `search_evidence` | `agrag_search` with `target` set to `passages` |
 | Fetch exact text | `fetch_evidence` | `agrag_open` |
@@ -220,7 +220,7 @@ The **On the agent** column shows which MCP tools the built-in agent also offers
 
 `agrag_add_document`, `agrag_add_file`, and `agrag_update_document` store a document under a document key and run as jobs. A graph write needs a writable server and a document key inside the configured scope. `agrag_update_document` also needs a stored schema. An add on a graph with no stored schema publishes the default schema before it writes. The job result names that schema in `schema` and `version`, or the stored schema when one already existed. A write that finds another schema published first fails instead of replacing that schema.
 
-Graph writes run without a provider call. In the default `llm` extraction mode, the server queues extraction work for the client model. The `gliner` and `hybrid` modes run the local GLiNER model, which needs the `extract` extra. When merged entities carry different descriptions, the server joins the descriptions locally instead of asking a model to summarize them.
+Graph writes run without a provider call. In the default `llm` extraction mode, the server queues extraction work for the client model. The `gliner` and `hybrid` modes run the local GLiNER model, which needs the `extract` extra. When merged entities carry different descriptions, the server joins the descriptions without a model call.
 
 ## File ingestion roots
 
@@ -240,7 +240,7 @@ Searches the text of current document versions in scope and returns ranked passa
 |---|---|---|---|
 | `query` | string | required | Plain words. Query syntax has no effect. |
 | `mode` | `lexical`, `semantic`, or `hybrid` | `hybrid` | `hybrid` runs both searches and fuses them. |
-| `limit` | integer | 10 | Agent 1 to 50. Python any positive integer. |
+| `limit` | integer | 10 | Any positive integer. The agent tool has no `limit` or `mode`. |
 | `cursor` | string | none | The `next_cursor` of an earlier result with the same query, mode, and scope. `limit` can differ. A [refused cursor](../tools/passage-search.mdx#read-the-next-page) is an error. |
 
 Returns an `EvidenceSearchResult` with `status`, `hits`, `has_more`, `next_cursor`, `coverage`, `truncated`, `index_state`, and `failures`. A hit has `evidence_id`, `document_key`, `title`, `content_hash`, `version_id`, `location`, `text`, `score`, and `legs`. `text` is the whole passage.
@@ -251,7 +251,7 @@ Returns the exact stored text for evidence ids. Only a complete fetch makes an i
 
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
-| `evidence_ids` | list of strings | required | At most 20 ids per call on the agent. |
+| `evidence_ids` | list of strings | required | Ids from earlier results. |
 
 Returns one outcome for each id, in order. An outcome has `status`, `text`, `title`, `uri`, `location`, `content_hash`, `version_id`, `version_status`, `partial`, and `citation_markdown`.
 
@@ -269,7 +269,7 @@ Python takes these as keyword arguments of `search_themes`, and raises `ValueErr
 
 ### Citation check
 
-The Python function `check_citations` and the built-in agent check a list of evidence ids against the ids that were fetched. Both return a `CitationResult` with one verdict for each cited id, in the order given. [Check citations](../tools/check-citations.mdx) describes both calls.
+The Python function `check_citations` checks a list of evidence ids against the ids that were fetched. It returns a `CitationResult` with one verdict for each cited id, in the order given. The built-in agent has no tool for this check. Its run calls the same function on the answer. [Check citations](../tools/check-citations.mdx) describes both.
 
 | Parameter | Type | Default | Range and notes |
 |---|---|---|---|
@@ -314,7 +314,7 @@ These MCP tools read graph state without writing or calling a model. They take n
 | `agrag_preview_communities` | `resolution` | number | 1.0 | Greater than 0 and at most 2. |
 | `agrag_get_schema` | `schema_format` | `canonical`, `json_schema`, `jsonld`, `shacl` | `canonical` | Returns `schema_format` and `schema`. SHACL is Turtle text; the others are JSON objects. |
 
-`agrag_preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `agrag_preview_schema_source` accepts a shipped schema name or in-memory JSON, never a file path.
+`agrag_preview_communities` returns the communities a detection run would write with `applied` set to false; it needs the `community` extra only when the graph has relations to cluster. `agrag_preview_schema_source` accepts a shipped schema name, in-memory JSON, or OWL or RDFS Turtle text, never a file path.
 
 ## Task and decision tools
 

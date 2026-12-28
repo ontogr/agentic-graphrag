@@ -27,7 +27,7 @@ Copy ids from tool results and do not build them by hand.
 
 ## Versions and deleted documents
 
-Search returns the current version only, and fetch can read earlier text. An id from an earlier version of an updated document still returns its text, and the outcome is labeled `superseded` while the source stays live and its history is retained. Soft deletion hides all text for a source, and a purge removes it. An answer that cites a superseded id keeps working, and a reader sees that the text is out of date. [Update and delete documents](../guides/update-and-delete-documents.mdx) describes both operations.
+Search returns the current version only, and fetch can read earlier text. An id from an earlier version of an updated document still returns its text, and the outcome has `version_status` set to `earlier_ingest` while the source stays live and its history is retained. Soft deletion hides all text for a source, and a purge removes it. An answer that cites an earlier id keeps working, and a reader sees that the text is out of date. [Update and delete documents](../guides/update-and-delete-documents.mdx) describes both operations.
 
 ## What makes an id citable
 
@@ -42,13 +42,13 @@ A missing id gets the same answer as an unreadable id. A different answer for ea
 | Where | The fetched ids | When the check runs |
 |---|---|---|
 | Python | The list you pass in. | When you call it. |
-| Built-in agent | The ids the agent fetched in this run, from complete fetches only. | As the `check_citations` tool, and again after the answer. If some ids are invalid and the tool budget has room, one repair pass runs. |
+| Built-in agent | The ids of text that the agent opened, or that a tool reply showed, when the run can read the whole text. | After the answer. If some ids are invalid and the tool budget has room, one repair pass runs. |
 
 A `valid` verdict is weaker than "supports the claim". The check only compares ids, and it catches invented, unread, and out-of-scope citations. Whether a passage supports a sentence is a separate question.
 
 ## Numbered references
 
-`render_citations` replaces valid ids in an answer with numbered references and adds a Sources list. Numbers follow first appearance, and passages of the same document version share a number. A source with a valid HTTP or HTTPS address becomes a link. A local file or an inline document appears as a plain numbered reference with its title. A superseded source is labeled "superseded version".
+`render_citations` replaces valid ids in an answer with numbered references and adds a Sources list. Numbers follow first appearance, and passages of the same document version share a number. A source with a valid HTTP or HTTPS address becomes a link. A local file or an inline document appears as a plain numbered reference with its title. The reference to a passage from an earlier version includes "earlier ingest".
 
 ## Related
 
