@@ -45,8 +45,9 @@ The check runs on whichever store you open. Point reads and writes at the new gr
 Build a new graph with these steps.
 
 1. Choose a new location. For Relate, set `RELATE_GRAPH_DIR` to a new folder. Without that setting, Relate uses the nearest existing `.agrag` folder, so move the old folder aside first. For Neo4j or FalkorDB, point the `NEO4J_*` or `FALKORDB_*` settings at a new database.
-2. Add each document again with `agrag_add_document` or `agrag_add_file`. In Python, call `Graph.add`.
-3. If you add through MCP, submit the extraction results. In the default `llm` mode the server makes no model call, so the add queues extraction work for your agent. Call `agrag_list_pending_work` with `kind` set to `extraction`, then send the results with `agrag_submit_work_results`. Both tools need the `*` document scope. [Extract with your agent](./extract-with-your-agent.mdx) shows the flow.
+2. If the old graph used a schema other than the default, install it before you add documents. A new graph does not take the schema of the old one. Through MCP, call `agrag_apply_schema_additions` with that schema, then run `agrag_get_job` until the job reports `done`. The call needs the `*` document scope. Without this step, the first add publishes the default schema. In Python, pass the schema to `Graph.open`.
+3. Add each document again with `agrag_add_document` or `agrag_add_file`. In Python, call `Graph.add`.
+4. If you add through MCP, submit the extraction results. In the default `llm` mode the server makes no model call, so the add queues extraction work for your agent. Call `agrag_list_pending_work` with `kind` set to `extraction`, then send the results with `agrag_submit_work_results`. Both tools need the `*` document scope. [Extract with your agent](./extract-with-your-agent.mdx) shows the flow.
 
 ## Remove the eval extra and the removed settings
 

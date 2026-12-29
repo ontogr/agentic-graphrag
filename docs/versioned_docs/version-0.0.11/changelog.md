@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.0.11] - 2026-12-28
+## [0.0.11] - 2026-12-29
 
 ### Added
 
@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Distinguish unread hits from incomplete search coverage ([#283](https://github.com/ontogr/agentic-graphrag/pull/283))
 - Read a matched group from every member in scope ([#286](https://github.com/ontogr/agentic-graphrag/pull/286))
 - Read the position of a stored quote on every graph store ([#310](https://github.com/ontogr/agentic-graphrag/pull/310))
+- Reject trailing newlines in identifiers and simplify filter_clause ([#297](https://github.com/ontogr/agentic-graphrag/pull/297))
 
 ## [0.0.10] - 2026-12-05
 
