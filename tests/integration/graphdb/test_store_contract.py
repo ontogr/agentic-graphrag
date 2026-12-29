@@ -250,8 +250,11 @@ class TestStoreContract:
         assert by_name["orthogonal"].score == pytest.approx(0.5, abs=0.02)
         assert "embedding" not in by_name["same"].payload
 
+    @pytest.mark.parametrize(
+        ("wanted", "matches"), [("b", ["b", "b"]), (["b", "c"], ["b", "c"])]
+    )
     async def test_vector_search_applies_a_filter_to_the_candidates(
-        self, store: GraphStore
+        self, store: GraphStore, wanted: str | list[str], matches: list[str]
     ) -> None:
         """A filter that rejects the nearest nodes still returns the others."""
         label = _label("Filt")
@@ -262,8 +265,8 @@ class TestStoreContract:
             distance=Distance.COSINE,
         )
         nodes = [
-            _node(label, kind="a" if index < 6 else "b", embedding=[1.0, index / 10])
-            for index in range(8)
+            _node(label, kind=kind, embedding=[1.0, index / 10])
+            for index, kind in enumerate(["a"] * 6 + matches)
         ]
         await store.upsert_nodes(label, nodes)
 
@@ -272,11 +275,10 @@ class TestStoreContract:
             vector_property="embedding",
             query_vector=[1.0, 0.0],
             limit=2,
-            filters={"kind": "b"},
+            filters={"kind": wanted},
         )
 
-        assert len(hits) == 2
-        assert {hit.payload["kind"] for hit in hits} == {"b"}
+        assert sorted(hit.payload["kind"] for hit in hits) == matches
 
     async def test_a_vector_index_rejects_a_different_dimension(
         self, store: GraphStore
