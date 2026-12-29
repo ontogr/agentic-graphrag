@@ -10,8 +10,8 @@ Fetch evidence returns the exact stored text for each evidence id you give it, i
 | | |
 |---|---|
 | Python function | `fetch_evidence` |
-| Built-in agent tool | `fetch_evidence` |
-| Required inputs | `evidence_ids`. Python also needs `store` and `scope`. |
+| Built-in agent tool | `agrag_open` |
+| Required inputs | `agrag_open` takes `ids`. Python takes `evidence_ids`, `store`, and `scope`. |
 | Optional inputs | None |
 | Returns | One `FetchOutcome` per id |
 | Needs | Evidence ids from a search, an entity hit, or a navigation result |
@@ -122,7 +122,7 @@ Call `fetch_evidence` as in the example above. Python needs the connected `store
 
 ### In the built-in agent
 
-The agent calls `fetch_evidence` on its own, with at most 20 ids per call. It can cite an id only after a fetch returned the id in full.
+The agent reads passages with `agrag_open`. It can cite an id only after the run has read its whole text.
 
 ## Result
 

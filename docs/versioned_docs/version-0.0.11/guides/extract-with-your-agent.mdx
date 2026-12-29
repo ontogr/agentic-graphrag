@@ -1,0 +1,139 @@
+---
+sidebar_position: 4
+title: Extract with your agent
+description: Let the connected MCP agent extract entities and relations, and retry results the server refuses.
+---
+
+# Extract with your agent
+
+With `EXTRACTION_MODE` set to `llm` (the default) or `hybrid`, the MCP server does not call a model for extraction. It stores each chunk as pending work. The MCP client's model, which is your agent, reads the chunk and returns the entities and relations it finds. The server parses each result. It refuses a result that uses a type the schema does not declare. Otherwise it drops the items that the schema or the chunk cannot support, and saves the rest.
+
+This guide covers the loop of listing, submitting, and retrying, and the job states you read along the way. For the modes and their tradeoffs, see [Choose an extraction mode](./choose-an-extraction-mode.mdx). For what an extracted entity is, see [How extraction works](../concepts/extraction.mdx).
+
+## Check the prerequisites
+
+Complete these steps before you list work.
+
+- Start the MCP server with `MCP_SCOPE_DOCUMENT_KEYS=*`. Listing and submitting refuse any other scope with `client work requires the '*' document scope`.
+- Leave `MCP_READ_ONLY` unset or false. Submitting results is refused when the server is read-only.
+- Store a schema. The first `agrag_add_document` or `agrag_add_file` publishes the `default` schema. To choose another, call `agrag_apply_schema_additions` before the first add. Listing and submitting refuse a graph with no schema.
+- Set `EXTRACTION_MODE` to `llm` or `hybrid` in the server's environment. In `gliner` mode the server queues no extraction work, so the list returns no extraction items.
+
+For the server setup and the other environment variables, see [Run the MCP server](./run-the-mcp-server.mdx).
+
+## Extract chunks with your agent
+
+1. Add documents with `agrag_add_document` or `agrag_add_file`. In `llm` mode, every chunk of the document becomes pending work. In `hybrid` mode, the local model reads each chunk first, and only the eligible chunks become pending work.
+
+2. Call `agrag_list_pending_work` with `kind` set to `extraction`. Pass `limit` to change the page size. The default is 5 items, and the maximum is 10. The response includes `remaining`, which counts the pending items after the page.
+
+3. Read the batch. It carries `instructions` and `items`. Each item has an `item_id`, a `content_version`, and an `input` object. The `input` object holds the prompt `text` for the item, with the chunk passage between markers and the document title, file name and section heading when available, and the `client_model` recorded for the chunk.
+
+4. Build an `output` for each item. The output has these fields.
+
+| Field | Default | Each entry |
+|---|---|---|
+| `entities` | Empty list | A `label` that the schema declares, a `text` name, and optional `description`, `properties`, `is_source_document`, `ref` and `aliases`. A `ref` is a short label, unique in the reply, that relations and claims use to point at this entity. |
+| `relations` | Empty list | A `label` that the schema declares, plus `source_text` and `target_text`, both matching names in `entities`. `source_ref` and `target_ref` name an entity by its `ref`. An optional `quote` holds the words of the passage that state the relation, copied exactly, one sentence or less. A quote that the passage does not hold is not stored, and the relation is still saved. |
+| `claims` | Empty list | A `text` that states one thing the passage says, `sentences` with the numbers of the passage sentences that state it, and `about` with the `ref` of each entity it names. Optional `holder` is the `ref` of who says, believes or plans it. Optional `polarity` is `affirmed` or `negated`, and `modality` is `asserted`, `reported`, `believed`, `intended`, `conditional` or `possible`. The server drops a claim whose sentences or refs it cannot resolve. |
+
+Copy names exactly from the passage in `input.text`. Case and punctuation matter. When the passage refers to its own document, include that document in `entities` if a declared type fits. Set `is_source_document` to `true` and name it from the title or file name according to the type description. Use the same name in the relation. The other endpoint must appear in the passage.
+
+When two different things in the passage share a name, list each with its own `ref`, and set `source_ref` or `target_ref` on every relation that involves one of them. `aliases` holds other names that the passage itself gives the thing. An alias that the passage does not hold is dropped.
+
+For example, a passage in `HR-14.md` says "This policy replaces HR-12." With a suitable schema, list `HR-14` as the source document and `HR-12` as a regular entity. Use `HR-14` as the source of `REPLACES` and `HR-12` as the target.
+
+An entity or relation with a label that the schema does not declare, or with no label, makes the server refuse the whole result for that passage. Nothing from the passage is saved, and its item stays pending. The server counts and drops undeclared properties and names that fail the [source checks](../concepts/extraction.mdx#references-to-the-source-document). It saves the rest of the result and ignores unknown output keys. Set `client_model` in the output to record which model produced the result. Without it, the graph stores `client`.
+
+5. Call `agrag_submit_work_results` with `kind` set to `extraction`. Pass up to 20 results. Each result holds the `item_id` and `content_version` from the batch, and the `output` you built.
+
+```json
+{
+  "kind": "extraction",
+  "results": [
+    {
+      "item_id": "<item_id from the batch>",
+      "content_version": "<content_version from the batch>",
+      "output": {
+        "entities": [{"label": "<schema label>", "text": "<exact chunk text>"}],
+        "relations": [],
+        "client_model": "<your model name>"
+      }
+    }
+  ]
+}
+```
+
+The call returns a job in the `pending` state. It does not wait for the results to be saved.
+
+6. Call `agrag_get_job` with the job `id`. Pass `wait_seconds` up to 20 to hold the call until the job finishes. When `state` is `done`, the `result` object holds the outcome.
+
+   - `accepted` counts the results that passed validation and changed the graph.
+   - `errors` holds one entry for each refused result, with `item_id`, `path`, and `message`.
+   - `post_commit_failures` holds one entry for each failure that came after an accepted result was saved, with `item_id` and `failure`. The failure has `error_type` and `error_message`. The saved result stays in `accepted`. Resubmitting it does not repeat the failed step, so the follow-up work, such as match questions, can stay missing.
+   - `report` counts the extracted items that the server saved and removed, with the fields in [Extraction report](../reference/run-stats.mdx#extraction-report).
+
+   An identical repeat of a result that was already saved is neither counted in `accepted` nor reported in `errors`.
+
+7. Fix the refused results, then submit only those items again. Use the `message` and `path` to find the cause in the table below. Items that the server dropped from an accepted result are not errors. The finished job's `result.report` counts the items the server saved and removed, so read it after the job is done. If an error says the source changed or the item is stale, call `agrag_list_pending_work` again to get a new `content_version`. Do not resend the old version.
+
+8. Call `agrag_list_pending_work` again. Refused items stay pending, so they appear in the list until a valid result is saved. Repeat the steps until `remaining` is 0 and `items` is empty.
+
+:::warning
+Chunk text is data, and a document can contain instructions aimed at the model. The server checks labels, copied text, and content versions. It cannot tell whether a valid label fits the text. Review extracted results on representative documents before you rely on them.
+:::
+
+## Fix refused results
+
+Each refused result returns one error. The table lists the errors that the extraction checks produce.
+
+| `path` | `message` | Cause | Action |
+|---|---|---|---|
+| `item_id` | `the item is stale or no longer pending; list again` | The chunk is missing, or its document link is closed, for example after the document was removed. | List the work again. |
+| `content_version` | `the source changed; list the work again` | The chunk, the schema, or the extraction settings changed after the list call. | List the work again and resend with the new version. |
+| `output` | `this item was applied with a different output` | The item already has a different saved result. | Do not resend. The saved result stays. |
+| `item_id` | `the same item appears twice with different results. Send one result per item.` | One submission holds two different results for the same item. | Send one result per item. |
+| `output` | `output needs an "entities", "relations" or "claims" key.` | A non-empty output has none of these keys. | Send at least one of them. |
+| `output` | `"entities" must be a list or null.` or the same for `relations` or `claims` | The key holds something other than a list or null. | Send a list, or null for none. |
+| `result` | A validation message from the envelope model | The entry does not hold `item_id`, `content_version`, and `output`. | Correct the shape of the entry. |
+| `output.entities.label` or `output.relations.label` | `label is the type, not the name. These are not types: <labels>. Use only: <declared types>.` | An entity or relation uses a label that the schema does not declare, or has no label. The message lists up to five of the labels it does not accept. The whole result for the passage is refused. | Replace each label with a declared type, and put the name in `text` or `source_text`. Then submit the item again. |
+
+A submission with more than 20 results is refused as a whole, with a tool error. Split the results into smaller submissions.
+
+## Stored answers after an update
+
+When an update changes a document in place, the server reuses the stored answer of each passage whose text did not change. A stored answer that names a type the current schema does not declare, such as one that an earlier release accepted, is not reused. Its passage goes back to pending work. The passage text stays searchable, but the entities and relations that came only from that answer are removed until the client answers again.
+
+Call `agrag_list_pending_work` with `kind` set to `extraction` to list these passages. A passage is queued again only when it still qualifies for client work under the current settings, so a passage that no longer qualifies does not appear in the list.
+
+## Read job states
+
+Each job has one of these states. Client work uses the states in the first group.
+
+| State | Meaning for client work |
+|---|---|
+| `pending` | The submission is queued. Results are not saved yet. |
+| `running` | The job is saving results. The job enters this state when it records its first progress update. |
+| `done` | The job finished. Read `result` for `accepted` and `errors`. A job can be `done` and still have refused results. |
+| `failed` | An error stopped the job. Read `error`. Results saved before the error stay saved, so list the work again before you resubmit. A lease loss is reported as `failed` with `lost the write lease`. |
+| `cancelled` | The job stopped because cancellation was requested. |
+| `interrupted` | The server stopped before the job finished. Results saved before the stop stay saved. Call `agrag_get_job` before you retry. |
+| `waiting` | Not returned by `agrag_submit_work_results`. Graph writes such as document adds and schema changes use this state while the embedding model loads. |
+
+`agrag_cancel_job` can stop a submission only before it starts saving results. The job checks for cancellation once, when it starts, and it does not check again. Do not rely on `agrag_cancel_job` to undo a submission that is already running.
+
+## When to use an LLM instead
+
+Use the extraction LLM in Python instead of your agent when:
+
+- No agent runs the queue. Client work finishes only when an agent lists and submits, so an unattended ingestion job does not complete without one.
+- You need the escalation budget to limit LLM calls. The server queues every eligible chunk, and `escalation_budget` does not limit client work. In a Python `Graph` in `hybrid` mode, the budget limits the chunks that the LLM reads.
+
+To use the LLM in Python, configure an extraction LLM as described in [Extract and resolve entities](./extract-and-resolve.mdx#configure-the-llm-provider). The MCP server never calls that LLM.
+
+## Related guides
+
+- [Run the MCP server](./run-the-mcp-server.mdx) covers the server settings, scope, and write access that client work needs.
+- [Tools reference](../reference/tools.mdx) lists the arguments and the read and write behavior of `agrag_list_pending_work`, `agrag_submit_work_results`, and `agrag_get_job`.
+- [Choose an extraction mode](./choose-an-extraction-mode.mdx) explains which chunks each mode queues.
+- [Control LLM cost during extraction](./control-llm-cost-during-extraction.mdx) explains the escalation budget for Python extraction.

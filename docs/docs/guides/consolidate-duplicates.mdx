@@ -67,7 +67,7 @@ Each `add` prints a resolution summary with `exact_match_hits`, the mentions tha
 
 ## 2. Preview and apply the matches
 
-`Graph.consolidate()` is a dry run. It writes nothing and calls no model, and it reports how many entities have similar entities to ask about. `Graph.consolidate(apply=True)` stores the questions and has the server LLM answer every open question, including questions about equal names.
+`Graph.consolidate()` is a dry run. It writes nothing and calls no LLM, and it reports how many entities have similar entities to ask about. `Graph.consolidate(apply=True)` stores the questions and has the server LLM answer every open question, including questions about equal names.
 
 Names alone never join two entities. Pairs blocked by a keep apart block are not asked about.
 

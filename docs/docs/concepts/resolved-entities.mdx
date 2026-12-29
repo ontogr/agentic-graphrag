@@ -14,7 +14,7 @@ When resolution decides that entities match, Agentic GraphRAG records the decisi
 
 A merge that rewrites or deletes nodes is hard to undo. A later run can learn that two names belong to two different people. If the nodes were merged, their facts are already mixed.
 
-For a judgment call, Agentic GraphRAG adds a link rather than rewriting an entity. It derives one summary node from the linked group, while each link retains its decision evidence. A later re-evaluation can deactivate a link. An undone link keeps its pair apart until you allow it again. The cost of this reversible model is extra nodes and edges, and relations remain on member entities rather than moving to the summary.
+For a judgment call, Agentic GraphRAG adds a link rather than rewriting an entity. It derives one summary node from the linked group, while each link retains its decision evidence. A later re-evaluation can deactivate a link. When you deactivate a link yourself, its pair stays apart until you allow it again. The cost of this reversible model is extra nodes and edges, and relations remain on member entities rather than moving to the summary.
 
 Each name in each passage is its own entity, and entities with equal names are joined by the same kind of match as other entities.
 
@@ -37,7 +37,7 @@ The name is the member name with the most passages, counted over all members tha
 
 Search and exploration show the same name, and list the other member names in `other_names`.
 
-For the description, Agentic GraphRAG asks an LLM to write one summary of all different descriptions. If no LLM is available, or the call fails, Agentic GraphRAG joins the descriptions with " | ". No description is dropped.
+For the description, Agentic GraphRAG joins the different descriptions with " | ", up to 2,000 characters, without an LLM call. A description that would pass that limit is left out.
 
 ## Example
 

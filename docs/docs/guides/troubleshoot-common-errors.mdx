@@ -109,7 +109,7 @@ To start over, delete every node in the database and drop the vector indexes. Th
 
 ## Another job holds the document lease
 
-`CutoverJobLeaseError` means that another live job holds the lease on the document. A job renews a lease of 60 seconds, and another process can take the document over only after the lease runs out. Wait for the other call to finish, or for the lease to expire, and run the call again. `CUTOVER_JOB_LEASE_TTL_SECONDS` sets the lease length.
+`CutoverJobLeaseError` means that another live job holds the lease on the document. A job renews a lease of 60 seconds. Another process can take the document over after the lease runs out, or at once when the process that holds it has exited on the same host. Otherwise, wait for the other call to finish, or for the lease to expire, and run the call again. `CUTOVER_JOB_LEASE_TTL_SECONDS` sets the lease length.
 
 ## A package extra is missing
 
@@ -189,11 +189,11 @@ Value error, Relation 'TREATS' pattern target 'Condition' is not a declared enti
 ```
 
 ```text
-Value error, Entity type 'Drug' declares reserved property name(s) ['name']; ['_pending_job_id', 'alias_keys', 'created_at', 'embedding', 'extracted_aliases', 'extraction_id', 'id', 'match_searched', 'merge_count', 'merge_key', 'merge_write_id', 'name', 'name_key', 'occurrence', 'source_chunk_ids'] are keys that the graph writes itself. Rename or remove those property names in the schema.
+Value error, Entity type 'Drug' declares reserved property name(s) ['name']; ['_pending_job_id', 'alias_keys', 'created_at', 'embedding', 'extracted_aliases', 'extraction_id', 'id', 'label', 'match_searched', 'merge_count', 'merge_key', 'merge_write_id', 'name', 'name_key', 'occurrence', 'source_chunk_ids'] are keys that the graph writes itself. Rename or remove those property names in the schema.
 ```
 
 ```text
-Value error, Relation type 'MEMBER_OF' uses a reserved relationship type; the graph writes its own edges with ['EVIDENCED_BY', 'HAS_CHILD', 'HAS_DOCUMENT', 'HAS_PART', 'MATCHES', 'MEMBER_OF', 'MENTIONED_IN', 'NEXT_CHUNK', 'RESOLVED_AS', 'SOURCE', 'TARGET']. Rename the relation type, for example 'BELONGS_TO' for 'MEMBER_OF'.
+Value error, Relation type 'MEMBER_OF' uses a reserved relationship type; the graph writes its own edges with ['CLAIM_ABOUT', 'HAS_ACTIVATION', 'HAS_CHILD', 'HAS_CLAIM', 'HAS_DOCUMENT', 'HAS_PART', 'KEEP_APART', 'MATCHES', 'MEMBER_OF', 'MENTIONED_IN', 'NEXT_CHUNK', 'RESOLVED_AS', 'UNVERIFIED_MATCH']. Rename the relation type, for example 'BELONGS_TO' for 'MEMBER_OF'.
 ```
 
 ```text
@@ -208,7 +208,7 @@ Value error, Entity type parents form a cycle: A -> B -> A. Remove one parent li
 Value error, enum value(s) ['many'] are not valid for type 'integer'. An integer value looks like 12 or -3.
 ```
 
-Every relation pattern must name entity types that the schema declares. An entity property cannot be named `label`, `text`, `id`, `name`, `merge_key`, `name_key`, `merge_count`, `merge_write_id`, `occurrence`, `extracted_aliases`, `alias_keys`, `extraction_id`, `match_searched`, `source_chunk_ids`, `created_at` or `embedding`, because the graph writes those keys itself. A relation type cannot use the name of an edge that the graph writes itself, such as `MEMBER_OF`, `MENTIONED_IN` or `NEXT_CHUNK`. Each `enum` value of a property must match the property type. Every parent must be a declared entity type, and the parents must not form a cycle. A label can be declared only once, for entity types and for relation types.
+Every relation pattern must name entity types that the schema declares. An entity property cannot be named `label`, `id`, `name`, `merge_key`, `name_key`, `merge_count`, `merge_write_id`, `occurrence`, `extracted_aliases`, `alias_keys`, `extraction_id`, `match_searched`, `source_chunk_ids`, `created_at` or `embedding`, because the graph writes those keys itself. A relation type cannot use the name of an edge that the graph writes itself, such as `MEMBER_OF`, `MENTIONED_IN` or `NEXT_CHUNK`. Each `enum` value of a property must match the property type. Every parent must be a declared entity type, and the parents must not form a cycle. A label can be declared only once, for entity types and for relation types.
 
 Declare each entity type, then write the pattern. This schema passes:
 

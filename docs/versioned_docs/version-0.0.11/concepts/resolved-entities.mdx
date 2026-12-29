@@ -1,0 +1,73 @@
+---
+sidebar_position: 8
+title: Matching and resolved entities
+description: How Agentic GraphRAG records a match without changing the matched entities, and derives one resolved entity per group.
+---
+
+import Diagram from '@site/src/components/Diagram';
+
+# Matching and resolved entities
+
+When resolution decides that entities match, Agentic GraphRAG records the decision and derives a resolved entity for the connected group. The original entities and their relations stay in the graph, so a match can be reconsidered without reconstructing discarded facts.
+
+## Why it exists
+
+A merge that rewrites or deletes nodes is hard to undo. A later run can learn that two names belong to two different people. If the nodes were merged, their facts are already mixed.
+
+For a judgment call, Agentic GraphRAG adds a link rather than rewriting an entity. It derives one summary node from the linked group, while each link retains its decision evidence. A later re-evaluation can deactivate a link. When you deactivate a link yourself, its pair stays apart until you allow it again. The cost of this reversible model is extra nodes and edges, and relations remain on member entities rather than moving to the summary.
+
+Each name in each passage is its own entity, and entities with equal names are joined by the same kind of match as other entities.
+
+## How it works
+
+<Diagram folder="docs" name="resolved-entities" alt="Three entities that name the same person are joined by MATCHES links. Each entity has a RESOLVED_AS link to one ResolvedEntity that groups them. No entity changes, and the relations stay on the members." />
+
+*A match adds links and one derived node. It changes no existing entity.*
+
+1. An answer to a [question](./resolution.mdx) says that two entities match. The match records its comparator: `llm` for an answer from the server LLM, or `client` for an answer from a client.
+2. A `MATCHES` edge is written between the two `Entity` nodes. The edge keeps the comparator and the time of the decision. A match from `reevaluate` also keeps its score.
+3. The connected group is collected. If A matches B and B matches C, then A, B, and C are one group.
+4. One `ResolvedEntity` is computed for the group. The next section explains how.
+5. The `ResolvedEntity` node is written, with one `RESOLVED_AS` edge from each member to it.
+6. Graph search and the link tools read each group through its members. A group appears once, and the relations of every member are shown on it. The relations of a member do not move; they stay on the member.
+
+## How the group gets its name and properties
+
+The name is the member name with the most passages, counted over all members that carry it. Ties go to the longer name, then to the member with more passages, and then to the lower entity id, so the same members always give the same name. Other properties keep the first value that Agentic GraphRAG sees when the members are read in id order.
+
+Search and exploration show the same name, and list the other member names in `other_names`.
+
+For the description, Agentic GraphRAG joins the different descriptions with " | ", up to 2,000 characters, without an LLM call. A description that would pass that limit is left out.
+
+## Example
+
+Three entities come from three documents: two "Charles Babbage" entities and one "C. Babbage".
+
+| Link | Decided by |
+| --- | --- |
+| The two Charles Babbage entities | Question about an equal name, answered by the server LLM (`llm`) |
+| C. Babbage and Charles Babbage | Question about similar names, answered by a client (`client`) |
+
+The result is one `ResolvedEntity` with three `RESOLVED_AS` edges, named "Charles Babbage" because that name has the most passages.
+
+<details>
+<summary>Design choices</summary>
+
+Agentic GraphRAG does not rewrite or delete the nodes, so a wrong match needs no repair. The original entities and their relations are still there.
+
+The node is derived rather than picked as a winner, because no member is the truth. The group can grow or shrink when a link changes, and Agentic GraphRAG recomputes the node from the current members each time.
+
+Each `MATCHES` link keeps its comparator and decision time, so you can audit a match.
+
+The name comes from a fixed order, so the same members give the same name each time the node is recomputed. It is not chosen as the best name. Search and exploration use the same order, so a reader sees the name that the node carries. If a name matters to you, read the members and choose one in your own code.
+
+Entities with equal names stay separate nodes, because two different things can share a name.
+
+</details>
+
+## Related
+
+- Guide: [Consolidate duplicates](../guides/consolidate-duplicates.mdx) shows how to resolve duplicates that already exist in a graph.
+- Previous: [Entity resolution](./resolution.mdx). Next: [Communities](./communities.mdx)
+- Concept: [Knowledge graph](./knowledge-graph.mdx) describes what the graph holds.
+- Reference: [Ingestion API](../api/ingestion/index.md) lists the ingestion classes and functions.

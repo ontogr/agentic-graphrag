@@ -21,7 +21,7 @@ import Diagram from '@site/src/components/Diagram';
 - [Docling](https://github.com/docling-project/docling) reads Markdown, HTML, AsciiDoc, Word, PowerPoint, and Excel files. These formats need no model, so the base install is enough.
 - PDF and image files go through Docling with its layout and table models. They need the optional `docling` install.
 - Each row of a CSV or TSV file, and each record of a JSON or JSON Lines file, becomes its own document. You name the column that holds the identifier.
-- A conversation file is read with one section for each message.
+- With `ChatLoader`, a conversation file is read with one section for each message.
 - Headings, sections, tables, and figures stay in the graph. PDF pages keep their page numbers and positions.
 - The text encoding is detected. Byte-order marks, line endings, and Unicode forms are normalized, and you can change each of these choices.
 - A failing source does not have to stop the run. You choose whether it stops the run, is skipped, or is set aside with the reason.
@@ -75,7 +75,7 @@ See [Extraction](../concepts/extraction.mdx), [Define a graph schema](../guides/
 - Each connected set of matches is grouped under one combined entity that links to its members.
 - A graph-wide pass shows the matches it would make, and it writes them only when you ask.
 - You can re-check the entities you name after new evidence arrives, or turn off a single match.
-- When two entities disagree on a property, the first value is kept. Conflicting descriptions are summarized by an LLM, with a plain join as the fallback.
+- When two entities disagree on a property, the first value is kept. Different descriptions are joined, without an LLM call.
 - An entity and its matches are removed when an update, delete, or purge takes away the last evidence for it.
 
 See [Entity resolution](../concepts/resolution.mdx) and [Consolidate duplicates](../guides/consolidate-duplicates.mdx).
@@ -136,7 +136,7 @@ See [Graph storage](../concepts/graph-storage.mdx).
 ## Cite a specific source version
 
 - Each reference points to one version of one document.
-- An older citation still resolves. It returns its text and is labeled as superseded.
+- An older citation still resolves. It returns its text and is marked as from an earlier ingest.
 - A check confirms that every cited passage was read in scope. It reports the passages that were not read, that belong to another document, or that are malformed.
 - Answers are rendered with numbered references and a Sources list. A source becomes a link when it has a web address.
 
@@ -182,7 +182,7 @@ See [Agent loop](../concepts/agent-loop.mdx).
 - One command starts a local server that talks to your MCP client over standard input and output.
 - Search, reading records by id, and theme search are separate tools. Set `MCP_PROFILE=retrieval-memory` to offer the tools that answer questions and keep tasks and decisions.
 - The conversation history and decision tools read and write task events, steps, and decisions in a configured project.
-- Writing is on by default. Set `MCP_READ_ONLY=true` to refuse writes. Rejecting a decision has its own switch.
+- Writing is on by default. Set `MCP_READ_ONLY=true` to refuse writes. Rejecting a decision asks for confirmation.
 - The documents and the project come from the server configuration, and a tool call cannot change them.
 - A decision can cite only evidence that the same server process fetched in full.
 - Each result has a size limit and a deadline, and the server reports what it left out.

@@ -278,7 +278,7 @@ class EntityType(BaseModel):
         description: Guidance fed to the extractor prompt or schema builder.
         parents: Declared parent labels, nearest parent first.
         properties: Property names mapped to their ``PropertySpec``. Properties
-            are not inherited from parents. ``label``, ``text`` and the keys
+            are not inherited from parents. ``label`` and the keys
             the graph writes itself (``id``, ``name``, ``merge_key``,
             ``merge_count``, ``merge_write_id``, ``match_searched``,
             ``source_chunk_ids``, ``created_at``, ``embedding``) are rejected as

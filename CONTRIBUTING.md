@@ -108,7 +108,7 @@ If you push to `main` with changes under `docs/`, `agrag/`, or `pyproject.toml`,
 | `make test-integration` | Run the Relate integration suite. Pass `SUITE=integration` for every suite, or a named suite and shard to rerun one partition |
 | `make test-e2e` | Run the full E2E suite set with Neo4j |
 | `make test-all` | Run unit, integration, and end-to-end tests |
-| `make dev-services-up` | Start the local Neo4j, FalkorDB, and Weaviate services |
+| `make dev-services-up` | Start the local Neo4j, FalkorDB, Weaviate, Qdrant, and Milvus services |
 | `make dev-services-down` | Stop local services and remove their data |
 | `make lint-check` | Check formatting and lint without modifying files |
 | `make lint-typing` | Type check with `ty` |

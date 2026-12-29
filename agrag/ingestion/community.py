@@ -513,8 +513,7 @@ async def generate_community_reports(  # noqa: PLR0915
 
     A batch call failure does not block other batches: it is recorded as
     one StageFailure per community in that batch, each of which then falls
-    back to the heuristic report, matching the failure-tolerance shape
-    merge.py's description-summarization step already uses. Each reply is
+    back to the heuristic report. Each reply is
     matched to the community whose number it carries. A missing, duplicated
     or out-of-range number leaves that community with the heuristic report,
     and one warning per batch names the communities left out.

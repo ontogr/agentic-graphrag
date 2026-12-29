@@ -108,7 +108,7 @@
 <g class="r-ans"><rect class="focal" x="668" y="284" width="190" height="62" rx="8"/><text class="focal-name" style="font-size:13px" x="680" y="308">Cited answer</text><text class="focal-sub" style="font-size:11px" x="680" y="326">numbered sources</text></g>
 
 <g class="r-note">
-<text class="note" x="24" y="384">An id keeps pointing at the same passage. After an edit, the old id returns the old text marked superseded.</text>
+<text class="note" x="24" y="384">An id keeps pointing at the same passage. After an edit, the old id returns the old text marked as earlier.</text>
 <text class="note" x="24" y="402">A cut-off result or a failed part of a search is reported, never returned as an empty result.</text>
 </g>
 </svg>

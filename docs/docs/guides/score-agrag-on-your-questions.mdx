@@ -8,7 +8,7 @@ sidebar_label: Score on your own questions
 
 Score the answers of Agentic GraphRAG on your own documents and questions with [DeepEval](https://github.com/confident-ai/deepeval). The script `examples/eval/score_agrag.py` ingests your documents into an embedded Relate graph, answers each question with the agent, and scores each answer. The [example README](https://github.com/ontogr/agentic-graphrag/blob/main/examples/eval/README.md) lists the same setup.
 
-The script uses the same setup as the [quickstart](../get-started/quickstart.mdx). The graph runs on your machine, so no database server is needed. Only the agent and the judge call a model.
+The script uses the same setup as the [quickstart](../get-started/quickstart.mdx). The graph runs on your machine, so no database server is needed. The agent and the judge call a model. If `LLM_*` settings are also set, ingestion calls that model to compare similar names.
 
 ## Prerequisites
 

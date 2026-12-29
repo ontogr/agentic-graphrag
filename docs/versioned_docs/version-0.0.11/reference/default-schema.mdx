@@ -1,0 +1,94 @@
+---
+title: Default schema
+description: Entity types, relation types, and presets in DEFAULT_SCHEMA.
+---
+
+import Diagram from '@site/src/components/Diagram';
+
+# Default schema
+
+`DEFAULT_SCHEMA` ships with Agentic GraphRAG. It has fourteen entity types and twenty-one relation types. Import it from `agrag.common.data_models`.
+
+```python
+from agrag.common.data_models import DEFAULT_SCHEMA
+
+print(DEFAULT_SCHEMA.name, DEFAULT_SCHEMA.version)
+```
+
+The exported schema and presets contain mutable models and lists. Do not edit their contents directly. Use `DEFAULT_SCHEMA.model_copy(deep=True)` to customize a schema, or call `Preset.apply` to obtain an independent schema.
+
+The schema is closed. The extractor reports only declared types. It has no catch-all type, catch-all relation, or wildcard pattern.
+
+<Diagram name="default-schema" ext="svg" alt="Fourteen entity types with representative relations from the twenty-one that the default schema declares. People work for and lead organizations, create and own things, and are family of or know each other. Software and projects depend on software or a dataset. Events are located in places and follow conditions. Objects are made of substances, substances affect organisms, methods are used for and cause conditions, and works are about concepts." />
+
+## Entity types
+
+| Type | Description |
+| --- | --- |
+| `Person` | A person, real or fictional, including gods and legendary people. |
+| `Organization` | A company, institution, government, army, family or other group of people. |
+| `Location` | A place, such as a country, town, building, room or river. |
+| `Event` | A happening at a certain time, such as a meeting, war, journey or accident. |
+| `Object` | A physical thing or product, such as a tool, vehicle or device. Not a service or a job. |
+| `Software` | A program, app, library, API or online service. |
+| `Work` | A written or creative work, such as a book, report, policy, song or painting. |
+| `Dataset` | A structured body of data. |
+| `Project` | A planned effort to reach a goal. |
+| `Organism` | An animal, plant, microbe or creature that is not a person. |
+| `Substance` | A material, chemical, food, drink or drug. |
+| `Condition` | A disease, injury, symptom or state of health. |
+| `Method` | A way of doing something, such as a technique, treatment, test or process. |
+| `Concept` | A specific named term, such as a field, theory, belief, rule, service or body part. Not a feeling, a quality or a generic word. |
+
+## Relation types
+
+| Relation | Description | Allowed pairs (source to target) |
+| --- | --- | --- |
+| `FAMILY_OF` | The two people are related by blood, marriage or adoption. | `Person` to `Person` |
+| `KNOWS` | The two people are friends, lovers or colleagues, or meet, talk or write to each other. | `Person` to `Person` |
+| `WORKS_FOR` | The source is employed by, serves or is taught by the target. | `Person` to `Person` or `Organization` |
+| `BELONGS_TO` | The source is a member of the target group. | `Person` to `Organization` |
+| `LEADS` | The source rules, manages or commands the target. | `Person` or `Organization` to `Person`, `Organization`, `Location`, `Event` or `Project` |
+| `LIVES_IN` | The source lives, was born or grew up in the target place. | `Person` or `Organism` to `Location` |
+| `LOCATED_IN` | The source is in, at or near the target place. | `Organization`, `Location`, `Event`, `Object`, `Work`, `Project`, `Organism` or `Substance` to `Location` |
+| `PART_OF` | The source is a part of the target. | Each of `Organization`, `Event`, `Object`, `Software`, `Work`, `Dataset`, `Project`, `Organism`, `Substance`, `Condition`, `Method` and `Concept` to itself |
+| `TYPE_OF` | The source is a kind of the target. | Each of `Organization`, `Location`, `Event`, `Object`, `Software`, `Work`, `Organism`, `Substance`, `Condition`, `Method` and `Concept` to itself |
+| `PARTICIPATED_IN` | The source took part in the target. | `Person`, `Organization`, `Organism` or `Object` to `Event` or `Project` |
+| `FOLLOWS` | The source comes after the target in time or order. | `Event`, `Work`, `Method` or `Person` to itself; `Event` to `Condition` |
+| `CREATED` | The source made, wrote, built, founded or discovered the target. | `Person` or `Organization` to `Object`, `Software`, `Work`, `Dataset`, `Project`, `Organization`, `Location`, `Event`, `Substance`, `Method` or `Concept`; `Organism` to `Object` or `Substance` |
+| `OWNS` | The source owns, carries or keeps the target. | `Person` or `Organization` to `Object`, `Software`, `Work`, `Dataset`, `Project`, `Organization`, `Location`, `Organism` or `Substance` |
+| `USES` | The source uses, wears, eats, practices or follows the target. | `Person`, `Organization`, `Organism`, `Object`, `Software`, `Project` or `Method` to `Object`, `Software`, `Work`, `Dataset`, `Organism`, `Substance`, `Method` or `Concept` |
+| `USED_FOR` | The source is meant for, treats or tests the target. | `Object`, `Software`, `Dataset`, `Organism`, `Substance` or `Method` to `Event`, `Project`, `Condition`, `Method`, `Concept`, `Object`, `Substance` or `Person` |
+| `DEPENDS_ON` | The source needs the target in order to work. | `Software` or `Project` to `Software`, `Dataset` or `Project` |
+| `SUPPLIES` | The source provides or sells the target. | `Person` or `Organization` to `Object`, `Software`, `Dataset` or `Substance` |
+| `MADE_OF` | The source is made of or contains the target. | `Object`, `Location`, `Substance` or `Organism` to `Substance`, `Object` or `Organism` |
+| `CAUSES` | The source brings about the target. | `Person`, `Organization`, `Event`, `Object`, `Software`, `Project`, `Organism`, `Substance`, `Condition`, `Method` or `Concept` to `Event` or `Condition` |
+| `AFFECTS` | The source infects, injures, harms or directly changes the target. | `Person`, `Organization`, `Event`, `Object`, `Software`, `Project`, `Organism`, `Substance`, `Condition`, `Method` or `Concept` to `Person`, `Organization`, `Location`, `Organism`, `Object` or `Condition` |
+| `ABOUT` | The source describes or discusses the target. | `Work`, `Dataset` or `Project` to any type except `Dataset` |
+
+`FAMILY_OF` and `KNOWS` are symmetric, so each of their allowed pairs also accepts the reverse. The extractor drops a relation when its source and target types do not form an allowed pair.
+
+## Presets
+
+A preset adds entity types to a schema. It does not add relations. The default relations do not accept preset types. [Use a preset](../guides/use-a-preset.mdx) shows how to apply one. The [Operations preset](./preset-operations.mdx) and the [Legal preset](./preset-legal.mdx) list each preset's types with their descriptions and show how to add relations for them.
+
+| Preset | Name | Types added |
+| --- | --- | --- |
+| `OPERATIONS` | `operations` | `Facility`, `Service`, `Occupation` |
+| `LEGAL` | `legal` | `Contract`, `Regulation` |
+
+| Type | Description |
+| --- | --- |
+| `Facility` | A place, equipment, or service that supports a specific function. |
+| `Service` | A service provided by an organization, such as delivery or printing. |
+| `Occupation` | A profession, which may need long training or a formal qualification. |
+| `Contract` | An agreement with a lawful object, made by two or more parties. |
+| `Regulation` | A rule with legal force, issued by a legislative body. |
+
+The default schema with both presets has 19 entity types and 21 relation types.
+
+## Related
+
+- [Define a graph schema](../guides/define-a-graph-schema.mdx) shows how to write a schema of your own.
+- [Use a preset](../guides/use-a-preset.mdx) shows how to add the operations or legal types to a graph.
+- [Extraction](../concepts/extraction.mdx) explains how the extractor uses these types and relations.
