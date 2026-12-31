@@ -398,7 +398,7 @@ To extract on your machine instead of through your agent, install `agentic-graph
 
 ## Contributing
 
-We welcome bug fixes, new features, documentation improvements, and other contributions. Please read our [Contributing guide](CONTRIBUTING.md) before submitting a pull request.
+We welcome bug fixes, new features, documentation improvements, and other contributions. Please read our [Contributing guide](https://github.com/ontogr/agentic-graphrag/blob/main/CONTRIBUTING.md) before submitting a pull request.
 
 ## Acknowledgements
 
