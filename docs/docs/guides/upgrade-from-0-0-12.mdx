@@ -1,0 +1,40 @@
+---
+sidebar_position: 90
+title: Upgrade from 0.0.12
+description: Change your tokenizer setting and expect documents to be chunked again after agentic-graphrag moves to Chonkie 2.
+---
+
+The release after agentic-graphrag 0.0.12 moves chunking to [Chonkie](https://github.com/chonkie-inc/chonkie) 2. This is a breaking change: tokenizer names change, and every stored document counts as changed the next time you add or update it.
+
+| Setting or behavior | 0.0.12 | Now |
+| --- | --- | --- |
+| `chonkie` dependency | `chonkie<2` | `chonkie>=2` |
+| Default `Chunker` tokenizer | `o200k_base` | `tokiers/o200k` |
+| `Chunker` tokenizer values | A name that Chonkie 1 accepts, such as `o200k_base`, `cl100k_base`, `gpt2` or `character` | The id of a Hugging Face repository that holds a `tokenizer.json` or `.tokie` file |
+| Chunker fingerprint | Records `chonkie-1.x` | Records `chonkie-2.x`, so it differs for every document |
+
+## Change your tokenizer setting
+
+You need this step only if you pass `tokenizer` to `Chunker`. An old name is not rejected when you create the `Chunker`. It fails at the first token count, with a `chonkie.ChonkieError` that reports a 404 from Hugging Face.
+
+| Old value | New value |
+| --- | --- |
+| `o200k_base` | `tokiers/o200k` |
+| `cl100k_base` | `tokiers/cl100k` |
+| `gpt2` | `tokiers/gpt2` |
+
+The default tokenizer counts the same encoding as before, so you can keep your `size` and `min_size`.
+
+## Download the tokenizer before you work offline
+
+The first token count downloads the tokenizer file from Hugging Face, about 16 MB for the default. The file differs from the one that 0.0.12 cached, so a machine without network access needs one online run after the upgrade. The cache is in `~/.cache/huggingface`.
+
+```bash
+python -c "from agrag.chunking import Chunker; Chunker().count_tokens('warm up')"
+```
+
+## Expect documents to be chunked again
+
+The upgrade does not change your graph, and the graph opens as before. Each stored chunk records the fingerprint of the chunker that made it. The next `Graph.add` or `Graph.update` of a document writes a new version of it, with new chunks, new embeddings and a new extraction, even when its text did not change. [How Agentic GraphRAG decides a document is unchanged](../concepts/ingestion.mdx#how-agentic-graphrag-decides-a-document-is-unchanged) lists what else changes a version.
+
+If you add through MCP in the default `llm` mode, the add queues extraction work for your agent again. [Extract with your agent](./extract-with-your-agent.mdx) shows the flow.

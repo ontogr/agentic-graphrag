@@ -96,7 +96,7 @@ repos:
         entry: "bash -c 'DOCS_GRIPPE2MD=griffe2md DOCS_PYTHON=python make docs-api'"
         # Keep the docs generator and its chunker available in pre-commit.ci.
         language: python
-        additional_dependencies: ["griffe2md==1.5.0", "chonkie==1.7.0"]
+        additional_dependencies: ["griffe2md==1.5.0", "chonkie==2.0.0"]
         pass_filenames: false
         files: '^(agrag/.*\.py|pyproject\.toml|uv\.lock|Makefile|\.github/scripts/docs_api_links\.py|docs/docs/api/(?!index\.md$).*\.md)$'
 

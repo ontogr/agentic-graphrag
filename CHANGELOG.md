@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Require chonkie 2 for chunking. The `Chunker` tokenizer is now a Hugging Face repository id, the default is `tokiers/o200k`, and stored documents are chunked again on their next add or update. See [Upgrade from 0.0.12](https://ontogr.github.io/agentic-graphrag/latest/guides/upgrade-from-0-0-12)
+
+### Fixed
+
+- Wait for a tokenizer download that another process holds instead of failing
+
 ## [0.0.11] - 2026-12-29
 
 ### Added
