@@ -143,7 +143,7 @@ torch-cpu = [
 requires-dist = [
     { name = "baml-py", specifier = ">=0.226.1,<0.227" },
     { name = "charset-normalizer", specifier = ">=3.4" },
-    { name = "chonkie", specifier = ">=1.7" },
+    { name = "chonkie", specifier = ">=1.7,<2" },
     { name = "deepagents", marker = "extra == 'agents'", specifier = ">=0.7.15" },
     { name = "docling", marker = "extra == 'docling'", specifier = ">=2.135" },
     { name = "docling-slim", extras = ["convert-core", "format-markdown", "format-html", "format-docx", "format-pptx", "format-xlsx"], specifier = ">=2.135" },

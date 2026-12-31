@@ -33,11 +33,11 @@ jobs:
       - name: Check distribution metadata
         run: uvx twine@7.0.0 check dist/*
 
-      - name: Verify the wheel imports from a clean environment
+      - name: Start the server from the wheel in a clean environment
         run: |
           uv venv "$RUNNER_TEMP/wheelenv"
           uv pip install --python "$RUNNER_TEMP/wheelenv/bin/python" dist/*.whl
-          cd "$RUNNER_TEMP" && "$RUNNER_TEMP/wheelenv/bin/python" -c "import agrag; print(agrag.__version__)"
+          python3 .github/scripts/mcp_smoke.py "$RUNNER_TEMP/wheelenv/bin/agentic-graphrag"
 
       - name: Publish on PyPI
         run: uv publish --trusted-publishing always

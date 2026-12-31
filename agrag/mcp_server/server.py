@@ -18,6 +18,7 @@ from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent
 
+from agrag import __version__
 from agrag.common.project_settings import (
     load_project_settings,
     resolve_retrieval_settings,
@@ -329,6 +330,7 @@ def build_server(  # noqa: PLR0915
     instructions, menu = _PROFILES[settings.profile]
     server = MCPServer(
         name=_SERVER_NAME,
+        version=__version__,
         instructions=instructions,
         extensions=[SkillsExtension(skills)],
         middleware=[_report_busy_graph, admit_mutations],

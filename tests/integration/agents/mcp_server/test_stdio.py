@@ -17,6 +17,7 @@ import pytest
 from mcp import Client, StdioServerParameters
 from mcp.types import TextContent
 
+import agrag
 from tests.integration._backend import isolated_test_store, selected_backend
 from tests.integration.agents.mcp_server._graph_client import text_of
 from tests.integration.retrieval.evidence._corpus import (
@@ -110,6 +111,9 @@ class TestStdioSession:
                 cwd=os.getcwd(),
             )
             async with Client(parameters, raise_exceptions=False) as client:
+                info = client.server_info
+                assert info is not None
+                assert info.version == agrag.__version__
                 listing = await client.list_tools()
                 assert "agrag_open" in {tool.name for tool in listing.tools}
                 result = await client.call_tool(
@@ -140,6 +144,9 @@ class TestStdioSession:
         await env.store.close()
 
         async with Client(parameters, raise_exceptions=True) as client:
+            info = client.server_info
+            assert info is not None
+            assert info.version == agrag.__version__
             listing = await client.list_tools()
             evidence_id = span_evidence_id(
                 env.keep, KEEP_TEXT, *locate(KEEP_TEXT, GOLD_SENTENCE)
