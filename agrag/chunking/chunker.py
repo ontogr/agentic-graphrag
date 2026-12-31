@@ -47,7 +47,7 @@ SPLITTER_VERSION = f"chonkie-{version('chonkie')}"
 # for edits that leave the output alone.
 TABLE_RENDERING_VERSION = 1
 # Bump this number by hand whenever the packing rules change.
-PACKING_VERSION = 3
+PACKING_VERSION = 4
 CHUNKER_NAME = "section"
 _SEPARATOR = "\n\n"
 # How long to wait for another process to finish downloading a tokenizer.
@@ -124,9 +124,12 @@ def _load_tokenizer(name: str) -> Tokenizer:
         time.sleep(1)
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=8)
 def _recursive_splitter(tokenizer: str, size: int) -> Callable[[str], list[Any]]:
-    """Return a cached splitter for one tokenizer and token budget."""
+    """Return a cached splitter for one tokenizer and token budget.
+
+    Each splitter loads a tokenizer of its own, so the cache is small.
+    """
     return RecursiveChunker(
         tokenizer=_load_tokenizer(tokenizer),
         chunk_size=size,
@@ -514,11 +517,14 @@ class _Run:
                     line_end=unit.line_end,
                 )
             else:
+                # Headings differ in length. Rounding the room they take up to an
+                # eighth of the size keeps the number of splitters small.
+                step = max(1, (size + 7) // 8)
                 pieces = self._split_text(
                     unit.text,
                     section,
                     position,
-                    size=size - lead,
+                    size=size - (lead + step - 1) // step * step,
                     base=unit.char_start,
                     pages=unit.pages,
                     line_start=unit.line_start,

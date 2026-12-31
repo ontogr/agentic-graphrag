@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Wait for a tokenizer download that another process holds instead of failing
+- Reuse text splitters across headings of different lengths. Chunking a document with many headings no longer keeps up to 64 copies of the tokenizer in memory
 
 ## [0.0.11] - 2026-12-29
 

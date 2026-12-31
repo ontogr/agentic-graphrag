@@ -216,7 +216,7 @@ class TestSplit:
         assert [piece.text for piece in pieces] == ["\U0001f9ec", "\U0001f9ec"]
 
 
-class _Download:
+class _FakeDownload:
     """A tokenizer whose first loads fail with the given message."""
 
     def __init__(self, failures: int, message: str) -> None:
@@ -238,7 +238,7 @@ class TestTokenizerDownload:
         chunker_module._load_tokenizer.cache_clear()
         monkeypatch.setattr(chunker_module.time, "sleep", lambda _: None)
 
-    def _serve(self, monkeypatch: pytest.MonkeyPatch, download: _Download) -> None:
+    def _serve(self, monkeypatch: pytest.MonkeyPatch, download: _FakeDownload) -> None:
         tokenizers = SimpleNamespace(pretrained=lambda _: download)
         monkeypatch.setattr(chunker_module, "Tokenizer", tokenizers)
 
@@ -246,7 +246,7 @@ class TestTokenizerDownload:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A download that another process holds is tried again."""
-        self._serve(monkeypatch, _Download(3, "hub: Lock acquisition failed: /x"))
+        self._serve(monkeypatch, _FakeDownload(3, "hub: Lock acquisition failed: /x"))
 
         assert Chunker(tokenizer="org/held").count_tokens("abc") == 3
 
@@ -254,10 +254,45 @@ class TestTokenizerDownload:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Any other download error is raised, not tried again."""
-        self._serve(monkeypatch, _Download(1, "hub: status code 404"))
+        self._serve(monkeypatch, _FakeDownload(1, "hub: status code 404"))
 
         with pytest.raises(ChonkieError, match="404"):
             Chunker(tokenizer="o200k_base").count_tokens("abc")
+
+
+class TestSplitterReuse:
+    """Each splitter holds a tokenizer of its own, so a document needs only a few."""
+
+    def test_headings_of_many_lengths_share_splitters(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Headings of any length that leads text need at most five splitters."""
+        built = []
+        splitter = chunker_module.RecursiveChunker
+
+        def build(**kwargs):
+            built.append(kwargs["chunk_size"])
+            return splitter(**kwargs)
+
+        monkeypatch.setattr(chunker_module, "RecursiveChunker", build)
+        headings = [_words(count, "head") for count in range(1, 200, 5)]
+        document = sectioned_document(
+            [
+                DocumentSection(
+                    heading=heading, depth=1, units=[paragraph(_words(500))]
+                )
+                for heading in headings
+            ]
+        )
+        # No other test uses this size, so none of its splitters is cached.
+        chunker = Chunker(size=416)
+
+        chunks = chunker.chunk(document).chunks
+
+        assert len(built) <= 5
+        assert all(chunker.count_tokens(chunk.text) <= 416 for chunk in chunks)
+        for heading in headings:
+            assert any(chunk.text.startswith(f"{heading}\n\n") for chunk in chunks)
 
 
 class TestPacking:
