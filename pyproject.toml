@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "agentic-graphrag"
-version = "0.0.11"
+version = "0.0.12"
 description = "Agentic GraphRAG is an open source framework that builds a graph connecting your enterprise knowledge to the conversations your agents have and the decisions they make. Each decision links back to the passages and task events behind it, so agents can look up earlier decisions with their evidence, and resume work across sessions."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -20,8 +20,17 @@ maintainers = [
   { name = "Varun Mathur", email = "varunm500@gmail.com" },
 ]
 classifiers = [
+  "Intended Audience :: Developers",
   "Programming Language :: Python",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Libraries :: Application Frameworks",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Topic :: Text Processing :: Linguistic",
 ]
 dependencies = [
   "pydantic>=2.0",
@@ -76,6 +85,7 @@ agrag-mcp = "agrag.mcp_server.__main__:main"
 agentic-graphrag = "agrag.mcp_server.__main__:main"
 
 [project.urls]
+Changelog = "https://github.com/ontogr/agentic-graphrag/blob/main/CHANGELOG.md"
 Documentation = "https://ontogr.github.io/agentic-graphrag/"
 Issues = "https://github.com/ontogr/agentic-graphrag/issues"
 Source = "https://github.com/ontogr/agentic-graphrag"

@@ -69,6 +69,18 @@ class TestPluginBundle:
 
         assert _load_json(_PLUGIN / manifest)["version"] == version
 
+    def test_registry_entry_matches_the_package_and_readme(self) -> None:
+        """The MCP Registry accepts the version and the ownership line it checks."""
+        version = importlib.metadata.version("agentic-graphrag")
+        server = _load_json(_REPO / "server.json")
+        readme = (_REPO / "README.md").read_text(encoding="utf-8")
+        packages = server["packages"]
+        assert isinstance(packages, list)
+        [package] = packages
+
+        assert server["version"] == package["version"] == version
+        assert f"<!-- mcp-name: {server['name']} -->" in readme.splitlines()
+
     def test_both_marketplaces_list_the_plugin_folder(self) -> None:
         """Codex and Claude Code marketplaces resolve to the same plugin folder."""
         codex = _load_json(_REPO / ".agents" / "plugins" / "marketplace.json")

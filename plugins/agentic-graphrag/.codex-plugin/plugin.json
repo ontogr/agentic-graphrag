@@ -1,7 +1,26 @@
 {
   "name": "agentic-graphrag",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "description": "Add documents to a local graph, search cited evidence and record decisions from Codex. No database server is needed.",
+  "author": {
+    "name": "Ontogr",
+    "url": "https://github.com/ontogr"
+  },
+  "homepage": "https://ontogr.github.io/agentic-graphrag/",
+  "repository": "https://github.com/ontogr/agentic-graphrag",
+  "license": "Apache-2.0",
+  "keywords": ["graphrag", "context-graph", "agent-memory", "mcp"],
   "skills": "./skills/",
-  "mcpServers": "./.mcp.json"
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Agentic GraphRAG",
+    "shortDescription": "Local graph with citations",
+    "longDescription": "Add documents to a local graph, search cited evidence and record decisions. No database server is needed.",
+    "developerName": "Ontogr",
+    "category": "Developer Tools",
+    "capabilities": [],
+    "websiteURL": "https://ontogr.github.io/agentic-graphrag/",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/icon.png"
+  }
 }

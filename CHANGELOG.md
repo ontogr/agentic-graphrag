@@ -7,12 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-31
+
+### Added
+
+- Publish releases to the MCP Registry as `io.github.ontogr/agentic-graphrag`
+- Add the plugin icon, listing metadata and PyPI classifiers
+
 ### Changed
 
 - **Breaking:** Require chonkie 2 for chunking. The `Chunker` tokenizer is now a Hugging Face repository id, the default is `tokiers/o200k`, and stored documents are chunked again on their next add or update. See [Upgrade from 0.0.11](https://ontogr.github.io/agentic-graphrag/latest/guides/upgrade-from-0-0-11)
 
 ### Fixed
 
+- Start the MCP server on new installs, which resolved to chonkie 2 and failed on import
+- Report the package version in the MCP `serverInfo`
 - Wait for a tokenizer download that another process holds instead of failing
 - Reuse text splitters across headings of different lengths. Chunking a document with many headings no longer keeps up to 64 copies of the tokenizer in memory
 
@@ -335,7 +344,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.0.1] - 2026-08-25
 
-[unreleased]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.11..HEAD
+[unreleased]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.12..HEAD
+[0.0.12]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.11..v0.0.12
 [0.0.11]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.10..v0.0.11
 [0.0.10]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.9..v0.0.10
 [0.0.9]: https://github.com/ontogr/agentic-graphrag/compare/v0.0.8..v0.0.9
