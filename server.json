@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ontogr/agentic-graphrag",
+  "title": "Agentic GraphRAG",
+  "description": "GraphRAG context graph linking docs, entities, tasks and decisions to cited evidence.",
+  "repository": {
+    "url": "https://github.com/ontogr/agentic-graphrag",
+    "source": "github"
+  },
+  "version": "0.0.12",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "agentic-graphrag",
+      "version": "0.0.12",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

@@ -1,8 +1,11 @@
 {
   "name": "agentic-graphrag",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "description": "Add documents to a local graph, search cited evidence and record decisions from Claude Code. No database server is needed.",
   "author": {
     "name": "Ontogr"
-  }
+  },
+  "homepage": "https://ontogr.github.io/agentic-graphrag/",
+  "repository": "https://github.com/ontogr/agentic-graphrag",
+  "license": "Apache-2.0"
 }

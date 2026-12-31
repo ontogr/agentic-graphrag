@@ -1,0 +1,139 @@
+---
+sidebar_position: 8
+title: Consolidate duplicates
+description: Find entities that name the same thing across the whole graph and join them.
+---
+
+# Consolidate duplicates
+
+Find similar entities across the graph, have the questions about them answered, and apply the matches.
+
+## When to use this guide
+
+`Graph.add` already asks about the entities that each job creates. Run `Graph.consolidate` when you want to ask about every entity in the graph at once.
+
+`consolidate` asks again about pairs whose question is pending, so a run after you add an LLM, or after failed LLM requests, answers them. It does not ask again about an answered pair. To ask about an answered pair again, pass its entities to `Graph.reevaluate`.
+
+## Before you start
+
+- A running Neo4j and the `NEO4J_*` variables, because the examples use Neo4j. [Set up a Neo4j graph store](./configure-storage-backends.mdx#set-up-a-neo4j-graph-store) shows how.
+- The extras for local extraction:
+
+```bash
+uv pip install "agentic-graphrag[neo4j,extract]"
+```
+
+- Optional: an LLM to answer the questions. Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL_NAME`. Without an LLM, each question stays pending, and the entities stay separate until a client answers through the [MCP server](./run-the-mcp-server.mdx).
+
+A server LLM answers the questions of an apply run whenever LLM settings exist. The questions do not depend on `EXTRACTION_MODE`, which only controls extraction.
+
+## 1. Add documents that name one person in three ways
+
+```python fixture:clean_neo4j
+import asyncio
+
+from agrag.common.data_models import DEFAULT_SCHEMA
+from agrag.embedding import build_embedder
+from agrag.graphdb import build_graph_store
+from agrag.ingestion import ExtractionSettings, GlinerExtractor, Graph
+
+DOCUMENTS = [
+    "Charles Babbage designed the Analytical Engine in London.",
+    "Babbage Charles taught mathematics at Cambridge.",
+    "C. Babbage proposed the Difference Engine.",
+]
+
+
+async def main() -> None:
+    graph_store = build_graph_store("neo4j")
+    graph = await Graph.open(
+        schema=DEFAULT_SCHEMA,
+        graph_store=graph_store,
+        embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
+    )
+    try:
+        for text in DOCUMENTS:
+            result = await graph.add(text=text)
+            print(result.resolution)
+    finally:
+        await graph_store.close()
+
+
+asyncio.run(main())
+```
+
+Each `add` prints a resolution summary with `exact_match_hits`, the mentions that are already stored. After each commit, questions about equal and similar names are built. Without LLM settings or a client, every name in every passage stays a separate entity.
+
+## 2. Preview and apply the matches
+
+`Graph.consolidate()` is a dry run. It writes nothing and calls no LLM, and it reports how many entities have similar entities to ask about. `Graph.consolidate(apply=True)` stores the questions and has the server LLM answer every open question, including questions about equal names.
+
+Names alone never join two entities. Pairs blocked by a keep apart block are not asked about.
+
+```python
+import asyncio
+
+from agrag.common.data_models import DEFAULT_SCHEMA
+from agrag.embedding import build_embedder
+from agrag.graphdb import build_graph_store
+from agrag.ingestion import ExtractionSettings, GlinerExtractor, Graph
+
+
+async def main() -> None:
+    graph_store = build_graph_store("neo4j")
+    graph = await Graph.open(
+        schema=DEFAULT_SCHEMA,
+        graph_store=graph_store,
+        embedder=build_embedder("ibm-granite/granite-embedding-small-english-r2"),
+        extractor=GlinerExtractor(settings=ExtractionSettings(mode="gliner")),
+    )
+    try:
+        report = await graph.consolidate()
+        print("questions asked:", report.questions_asked)
+
+        applied = await graph.consolidate(apply=True)
+        print("questions answered:", applied.questions_answered)
+        print("applied:", applied.applied, "failures:", len(applied.failures))
+        groups = await graph_store.execute_read(
+            "MATCH (r:ResolvedEntity)<-[:RESOLVED_AS]-(e) "
+            "RETURN r.name AS resolved, collect(e.name) AS members"
+        )
+        for row in groups:
+            print(row["resolved"], "<-", sorted(row["members"]))
+    finally:
+        await graph_store.close()
+
+
+asyncio.run(main())
+```
+
+The output has this shape when questions are still pending, for example after documents were added without LLM settings. The numbers depend on the model and on the LLM. This output is illustrative and was not captured from a run:
+
+```text
+questions asked: 2
+questions answered: 1
+applied: True failures: 0
+Charles Babbage <- ['Babbage Charles', 'C. Babbage', 'Charles Babbage']
+```
+
+Without an LLM, the answered count stays at 0, and the script prints no groups.
+
+## 3. Read the report
+
+- `questions_asked` is the number of entities that got a list of similar entities in this pass. Questions about equal names are not counted.
+- `questions_answered` is the number of questions that the server LLM answered. It includes questions about equal names, and it is 0 in a dry run.
+- `questions_pending` is `questions_asked` minus `questions_answered`. The two counts measure different questions, so do not read it as the number of open questions.
+- `failed_llm_requests` is the number of LLM requests that raised an error. The questions of those requests stay pending.
+- `would_match` is empty, and `refused_matches` is 0. Read the joined groups from the `RESOLVED_AS` edges.
+- `applied` is `True` when the server LLM answered at least one question. `failures` lists any question whose answer was not written, and any entity whose candidates were not read.
+
+If `failures` is not empty, or `failed_llm_requests` is not zero, the pass is partial. Run `consolidate` again after you fix the cause. Pairs answered as the same or as different are not asked again.
+
+## Related
+
+- Concept: [Entity resolution](../concepts/resolution.mdx) explains how extracted entities that name the same real-world thing are decided.
+- Concept: [Matching and resolved entities](../concepts/resolved-entities.mdx) explains how a match is recorded and how a resolved entity is derived.
+- Guide: [Extract and resolve entities](./extract-and-resolve.mdx) covers resolution during ingestion and the LLM settings.
+- Guide: [Run the MCP server](./run-the-mcp-server.mdx) explains how a client answers pending questions.
+- Reference: [Ingestion API](../api/ingestion/index.md) lists the signatures of the classes in `agrag.ingestion`, including `Graph`.

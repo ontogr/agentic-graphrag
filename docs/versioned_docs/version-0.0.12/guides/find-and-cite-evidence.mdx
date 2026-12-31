@@ -1,0 +1,118 @@
+---
+title: Find and cite evidence
+sidebar_position: 5
+description: Search document passages, fetch the exact text, and check citations from Python.
+---
+
+# Find and cite evidence
+
+Use the functions in `agrag.evidence` to search the passages of your documents, fetch the exact text behind a result, and check that a citation points to text you fetched. The built-in agent calls the same functions.
+
+## Before you start
+
+- A graph that already holds your documents. See [Ingest documents](./ingest-documents.mdx).
+- The `neo4j` extra, because the examples use Neo4j. The functions need no LLM.
+- The key of each document you want to read. A file document's key is its resolved absolute path.
+
+## Search, fetch, and check
+
+Evidence search and read functions take a `scope`, a `frozenset` of the document keys that the caller may read. Search returns current document text. Fetch can also return retained text from a superseded version while the source remains live.
+
+```python
+import asyncio
+from pathlib import Path
+
+from agrag.common.data_models.evidence import EvidenceSearchMode, FetchStatus
+from agrag.embedding import build_embedder
+from agrag.evidence import check_citations, fetch_evidence, search_evidence
+from agrag.graphdb import build_graph_store
+
+
+async def main() -> None:
+    store = build_graph_store("neo4j")
+    embedder = build_embedder("ibm-granite/granite-embedding-small-english-r2")
+    scope = frozenset({str(Path("your-document.md").resolve())})
+    try:
+        await store.connect()
+        found = await search_evidence(
+            store,
+            embedder,
+            "What does the document require?",
+            mode=EvidenceSearchMode.HYBRID,
+            limit=5,
+            scope=scope,
+        )
+        for hit in found.hits:
+            print(hit.evidence_id, hit.text)
+
+        ids = [hit.evidence_id for hit in found.hits[:2]]
+        fetched = await fetch_evidence(store, ids, scope=scope)
+        for outcome in fetched.outcomes:
+            print(outcome.status, outcome.version_status, outcome.text)
+
+        ok_ids = [o.evidence_id for o in fetched.outcomes if o.status is FetchStatus.OK]
+        checks = await check_citations(store, ids, ok_ids, scope=scope)
+        print([(c.evidence_id, c.verdict) for c in checks.checks])
+    finally:
+        await store.close()
+
+
+asyncio.run(main())
+```
+
+`search_evidence` returns an `EvidenceSearchResult`. Its `status` is `ok`, `partial`, `no_match`, `empty_scope`, `index_not_ready`, or `failed`. `partial` means that one search leg failed and the other returned hits, and `truncated` is `true` when a search reached its candidate ceiling before it found `limit` hits. `has_more` reports more visible passages after the returned hits, which you can [read with `next_cursor`](../tools/passage-search.mdx#read-the-next-page), and [`coverage`](../tools/passage-search.mdx#result) reports how far the search read its indexes. Each hit has an `evidence_id`, a `title`, a `location`, the whole passage in `text`, and a `score`.
+
+`search_evidence` takes three modes. `EvidenceSearchMode.LEXICAL` runs a lexical search, `EvidenceSearchMode.SEMANTIC` runs a semantic (vector) search, and `EvidenceSearchMode.HYBRID` runs both and combines them. Use the embedder that you used for ingestion.
+
+`fetch_evidence` returns a `FetchResult` whose `outcomes` list holds one `FetchOutcome` per id, in order. Its `text` is the exact stored text of the whole passage, and the call takes no size limit. The `status` is `ok`, `partial`, `unavailable`, `malformed`, or `failed`, and `version_status` is `latest_ingest` or `earlier_ingest`. `partial` means that part of the requested range is covered by no chunk, so only the covered text is returned. Do not cite a `partial` outcome as fetched. An id from an earlier version of an updated document still returns its text with the `earlier_ingest` label.
+
+`check_citations` returns a `CitationResult` whose `checks` list holds one verdict for each cited id. A verdict is `valid` when you fetched the id in scope. The other verdicts are `not_fetched`, `unavailable`, `malformed`, and `failed`. `failed` means the document scope could not be read, so every id in that call gets `failed`.
+
+## Read neighbors and links
+
+`EvidenceReader` answers graph search, neighbor, and path questions for one document scope. It returns text replies with ids, so the ids in a reply work in the next call.
+
+```python notest
+from agrag.evidence import EvidenceReader
+
+reader = EvidenceReader(store, embedder, document_scope=scope)
+found = await reader.search("Charles Babbage", target="entities")
+print(found.text)
+
+if ids:
+    following = await reader.open_ids([ids[0]], scope="next")
+    print(following.text)
+```
+
+`reader.search` returns a `SearchReply` with the groups of each kind. `open_ids` with `scope` set to `previous` or `next` returns the passage beside an evidence id, in the same document version. The reader keeps its own view of the ids it has shown, so call it on the same reader for every step.
+
+`reader.list_neighbors` lists the stored links of records that a reply showed, one step away. `reader.find_path` lists the shortest chains of stored relationships between two entities. Each chain is a stored arrow, and it does not establish cause. [Retrieval](../concepts/retrieval.mdx#how-graph-search-runs) describes the statuses and limits of these calls.
+
+## Render numbered references
+
+`render_citations` replaces the valid ids in an answer with numbered references and adds a Sources list.
+
+```python notest
+from agrag.common.data_models.evidence import CitationVerdict
+from agrag.evidence import render_citations
+
+valid_ids = [check.evidence_id for check in checks.checks if check.verdict is CitationVerdict.VALID]
+if valid_ids:
+    answer = f"The document sets a deadline. [{valid_ids[0]}]"
+    rendered, sources = render_citations(answer, valid_ids, fetched.outcomes)
+    print(rendered)
+else:
+    print("No fetched citation passed validation.")
+```
+
+Pass only ids that `check_citations` marked valid, together with the fetch outcomes of the same run.
+
+## Related
+
+- [Retrieval](../concepts/retrieval.mdx) compares the strategies and shows which tool fits a question.
+- [Passage search](../tools/passage-search.mdx), [Fetch evidence](../tools/fetch-evidence.mdx), and [Check citations](../tools/check-citations.mdx) list the inputs, the result fields, and the statuses of each call.
+- [Evidence ids and citations](../concepts/evidence-and-citations.mdx) describes id formats, fetch statuses, and citation verdicts.
+- Explanation: [Agent loop](../concepts/agent-loop.mdx) describes how one task-scoped agent turns a question into a cited answer with these functions.
+- How-to: [Run the MCP server](./run-the-mcp-server.mdx) gives an MCP client read tools for search, reading records by id, and paths between entities.
+- Reference: [Tools](../reference/tools.mdx) for parameters and limits, [Evidence API](../api/evidence/index.md) for signatures.
+

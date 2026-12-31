@@ -1,3 +1,4 @@
+<!-- mcp-name: io.github.ontogr/agentic-graphrag -->
 <h1 align="center"><a href="https://github.com/ontogr/agentic-graphrag">Agentic GraphRAG</a></h1>
 
 <h3 align="center">Context graphs that connect enterprise knowledge, conversation history, and decision traces.</h3>
