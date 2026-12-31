@@ -8,20 +8,21 @@ The release after agentic-graphrag 0.0.12 moves chunking to [Chonkie](https://gi
 
 | Setting or behavior | 0.0.12 | Now |
 | --- | --- | --- |
-| `chonkie` dependency | `chonkie<2` | `chonkie>=2` |
+| `chonkie` dependency | `chonkie<2` | `chonkie>=2,<3` |
 | Default `Chunker` tokenizer | `o200k_base` | `tokiers/o200k` |
 | `Chunker` tokenizer values | A name that Chonkie 1 accepts, such as `o200k_base`, `cl100k_base`, `gpt2` or `character` | The id of a Hugging Face repository that holds a `tokenizer.json` or `.tokie` file |
 | Chunker fingerprint | Records `chonkie-1.x` | Records `chonkie-2.x`, so it differs for every document |
 
 ## Change your tokenizer setting
 
-You need this step only if you pass `tokenizer` to `Chunker`. An old name is not rejected when you create the `Chunker`. It fails at the first token count, with a `chonkie.ChonkieError` that reports a 404 from Hugging Face.
+You need this step only if you pass `tokenizer` to `Chunker`. A name that is not a Hugging Face repository is not rejected when you create the `Chunker`. It fails at the first token count, with a `chonkie.ChonkieError` that reports a 404 from Hugging Face.
 
 | Old value | New value |
 | --- | --- |
 | `o200k_base` | `tokiers/o200k` |
 | `cl100k_base` | `tokiers/cl100k` |
-| `gpt2` | `tokiers/gpt2` |
+| `gpt2` | `tokiers/gpt2`. The old value still loads, from the `gpt2` repository. |
+| `character` | No replacement. |
 
 The default tokenizer counts the same encoding as before, so you can keep your `size` and `min_size`.
 

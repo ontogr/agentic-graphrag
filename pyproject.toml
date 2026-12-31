@@ -27,7 +27,7 @@ dependencies = [
   "pydantic>=2.0",
   "pydantic-settings>=2.0",
   "python-dotenv>=1.0",
-  "chonkie>=2",              # recursive chunker and tokenizers
+  "chonkie>=2,<3",           # recursive chunker and tokenizers
   "opentelemetry-api>=1.20", # API only; the SDK stays optional
   "openinference-semantic-conventions",
   "charset-normalizer>=3.4",
