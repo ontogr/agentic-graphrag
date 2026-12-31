@@ -234,8 +234,7 @@ class TestTokenizerDownload:
     """The first use of a tokenizer downloads its file."""
 
     @pytest.fixture(autouse=True)
-    def _no_cache_or_wait(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        chunker_module._load_tokenizer.cache_clear()
+    def _no_wait(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(chunker_module.time, "sleep", lambda _: None)
 
     def _serve(self, monkeypatch: pytest.MonkeyPatch, download: _FakeDownload) -> None:
