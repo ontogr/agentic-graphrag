@@ -4,7 +4,7 @@ name: Published Package
 # a new release of a dependency that breaks the server shows up here.
 on:
   schedule:
-    - cron: "0 3 * * *"
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:

@@ -49,10 +49,13 @@ def main(command: list[str]) -> None:
             for line in stdout:
                 message = json.loads(line)
                 if message.get("id") == request_id:
-                    return message["result"]
+                    if "result" in message:
+                        return message["result"]
+                    print(message.get("error"), file=sys.stderr)
+                    break
             for log in Path(folder).rglob("owner.log"):
                 print(log.read_text(), file=sys.stderr)
-            raise SystemExit("the server closed stdout before it answered")
+            raise SystemExit(f"the server did not answer request {request_id}")
 
         send(
             {
