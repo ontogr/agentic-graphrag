@@ -1,14 +1,14 @@
 ---
 sidebar_position: 90
-title: Upgrade from 0.0.12
+title: Upgrade from 0.0.11
 description: Change your tokenizer setting and expect documents to be chunked again after agentic-graphrag moves to Chonkie 2.
 ---
 
-The release after agentic-graphrag 0.0.12 moves chunking to [Chonkie](https://github.com/chonkie-inc/chonkie) 2. This is a breaking change: tokenizer names change, and every stored document counts as changed the next time you add or update it.
+agentic-graphrag 0.0.12 moves chunking to [Chonkie](https://github.com/chonkie-inc/chonkie) 2. This is a breaking change: tokenizer names change, and every stored document counts as changed the next time you add or update it.
 
-| Setting or behavior | 0.0.12 | Now |
+| Setting or behavior | 0.0.11 | 0.0.12 |
 | --- | --- | --- |
-| `chonkie` dependency | `chonkie<2` | `chonkie>=2,<3` |
+| `chonkie` dependency | `chonkie>=1.7` | `chonkie>=2,<3` |
 | Default `Chunker` tokenizer | `o200k_base` | `tokiers/o200k` |
 | `Chunker` tokenizer values | A name that Chonkie 1 accepts, such as `o200k_base`, `cl100k_base`, `gpt2` or `character` | The id of a Hugging Face repository that holds a `tokenizer.json` or `.tokie` file |
 | Chunker fingerprint | Records `chonkie-1.x` | Records `chonkie-2.x`, so it differs for every document |
@@ -28,7 +28,7 @@ The default tokenizer counts the same encoding as before, so you can keep your `
 
 ## Download the tokenizer before you work offline
 
-The first token count downloads the tokenizer file from Hugging Face, about 16 MB for the default. The file differs from the one that 0.0.12 cached, so a machine without network access needs one online run after the upgrade. The cache is in `~/.cache/huggingface`.
+The first token count downloads the tokenizer file from Hugging Face, about 16 MB for the default. The file differs from the one that 0.0.11 cached, so a machine without network access needs one online run after the upgrade. The cache is in `~/.cache/huggingface`.
 
 ```bash
 python -c "from agrag.chunking import Chunker; Chunker().count_tokens('warm up')"
