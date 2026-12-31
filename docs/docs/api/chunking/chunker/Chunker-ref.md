@@ -36,7 +36,9 @@ document whose units carry no offsets gives page provenance.
 - [**size**](#agrag-chunking-chunker-Chunker-size) (<code>int</code>) – The most tokens in a chunk.
 - [**min_size**](#agrag-chunking-chunker-Chunker-min_size) (<code>int | None</code>) – A chunk with fewer tokens than this goes on into the next section.
   `None`, the default, means a quarter of `size`.
-- [**tokenizer**](#agrag-chunking-chunker-Chunker-tokenizer) (<code>str</code>) – The tokenizer that counts tokens. A name that chonkie accepts.
+- [**tokenizer**](#agrag-chunking-chunker-Chunker-tokenizer) (<code>str</code>) – The tokenizer that counts tokens: the id of a Hugging Face
+  repository that holds a `tokenizer.json` or `.tokie` file, such as
+  `tokiers/cl100k`. The first use downloads the file.
 
 **Functions:**
 

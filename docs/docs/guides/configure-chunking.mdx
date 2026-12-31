@@ -25,10 +25,10 @@ print(chunker.fingerprint)
 |---|---|---|
 | `size` | 600 | The most tokens in a chunk. |
 | `min_size` | a quarter of `size` | A chunk with fewer tokens carries on into the next section. |
-| `tokenizer` | `o200k_base` | The tokenizer that counts tokens. |
+| `tokenizer` | `tokiers/o200k` | The tokenizer that counts tokens: the id of a Hugging Face repository that holds a `tokenizer.json` or `.tokie` file. The first use downloads the file. |
 | `splitter` | `chonkie-<installed version>` | The version of the installed splitter package that cuts text. The value depends on your environment. |
 | `tables` | `1` | The version of the table rendering rules. |
-| `packing` | `3` | The version of the rules that pack text into chunks. |
+| `packing` | `4` | The version of the rules that pack text into chunks. |
 
 `size` and `min_size` count the tokens of each unit plus the blank lines that join them. The chunker adds those counts, so a chunk can hold a few tokens more than `size`. `min_size` must be smaller than `size`, and `min_size=0` turns merging off.
 

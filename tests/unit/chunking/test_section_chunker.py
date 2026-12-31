@@ -5,6 +5,7 @@ from functools import cache
 from types import SimpleNamespace
 
 import pytest
+from chonkie import ChonkieError
 
 from agrag.chunking import chunker as chunker_module
 from agrag.chunking.chunker import Chunker, ChunkingError
@@ -176,14 +177,25 @@ class TestSplit:
                 assert chunker.count_tokens(piece.text) <= budget
         assert "".join(piece.text for piece in pieces) == text
 
-    def test_a_word_that_fits_the_budget_is_not_cut_in_the_middle(self) -> None:
+    def test_words_fill_the_budget(self) -> None:
+        """Words that fit in one piece together stay together."""
+        chunker = _chunker(400, 10)
+
+        pieces = chunker.split(_words(400, "word"), token_budget=40)
+
+        assert [piece.token_count for piece in pieces] == [40] * 10
+
+    @pytest.mark.parametrize("separator", [" ", "\t"], ids=["space", "tab"])
+    def test_a_word_that_fits_the_budget_is_not_cut_in_the_middle(
+        self, separator: str
+    ) -> None:
         """Each boundary between pieces is at whitespace, so no word is split."""
         words = [
             "internationalization",
             "antidisestablishmentarianism",
             "electroencephalography",
         ]
-        text = " ".join(words * 20)
+        text = separator.join(words * 20)
         chunker = _chunker(400, 10)
 
         pieces = chunker.split(text, token_budget=8)
@@ -202,6 +214,84 @@ class TestSplit:
         pieces = _chunker(1, 0).split(text)
 
         assert [piece.text for piece in pieces] == ["\U0001f9ec", "\U0001f9ec"]
+
+
+class _FakeDownload:
+    """A tokenizer whose first loads fail with the given message."""
+
+    def __init__(self, failures: int, message: str) -> None:
+        self._failures = failures
+        self._message = message
+
+    def count(self, text: str) -> int:
+        if self._failures:
+            self._failures -= 1
+            raise ChonkieError(self._message)
+        return len(text)
+
+
+class TestTokenizerDownload:
+    """The first use of a tokenizer downloads its file."""
+
+    @pytest.fixture(autouse=True)
+    def _no_wait(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(chunker_module.time, "sleep", lambda _: None)
+
+    def _serve(self, monkeypatch: pytest.MonkeyPatch, download: _FakeDownload) -> None:
+        tokenizers = SimpleNamespace(pretrained=lambda _: download)
+        monkeypatch.setattr(chunker_module, "Tokenizer", tokenizers)
+
+    def test_waits_while_another_process_downloads(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A download that another process holds is tried again."""
+        self._serve(monkeypatch, _FakeDownload(3, "hub: Lock acquisition failed: /x"))
+
+        assert Chunker(tokenizer="org/held").count_tokens("abc") == 3
+
+    def test_a_name_with_no_tokenizer_fails_at_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Any other download error is raised, not tried again."""
+        self._serve(monkeypatch, _FakeDownload(1, "hub: status code 404"))
+
+        with pytest.raises(ChonkieError, match="404"):
+            Chunker(tokenizer="o200k_base").count_tokens("abc")
+
+
+class TestSplitterReuse:
+    """Each splitter holds a tokenizer of its own, so a document needs only a few."""
+
+    def test_headings_of_many_lengths_share_splitters(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Headings of any length that leads text need at most five splitters."""
+        built = []
+        splitter = chunker_module.RecursiveChunker
+
+        def build(**kwargs):
+            built.append(kwargs["chunk_size"])
+            return splitter(**kwargs)
+
+        monkeypatch.setattr(chunker_module, "RecursiveChunker", build)
+        headings = [_words(count, "head") for count in range(1, 200, 5)]
+        document = sectioned_document(
+            [
+                DocumentSection(
+                    heading=heading, depth=1, units=[paragraph(_words(500))]
+                )
+                for heading in headings
+            ]
+        )
+        # No other test uses this size, so none of its splitters is cached.
+        chunker = Chunker(size=416)
+
+        chunks = chunker.chunk(document).chunks
+
+        assert len(built) <= 5
+        assert all(chunker.count_tokens(chunk.text) <= 416 for chunk in chunks)
+        for heading in headings:
+            assert any(chunk.text.startswith(f"{heading}\n\n") for chunk in chunks)
 
 
 class TestPacking:

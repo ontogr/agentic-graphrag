@@ -31,6 +31,7 @@ from mcp.types import (
     TextContent,
 )
 
+from agrag import __version__
 from agrag.graphdb.location import ensure_graph_dir
 from agrag.mcp_server.confirm import supports_form_elicitation
 from agrag.mcp_server.owner.elicitation import ElicitationRelay
@@ -464,6 +465,7 @@ async def run_proxy(
         relay = ElicitationRelay()
         server = Server(
             _SERVER_NAME,
+            version=__version__,
             instructions=client.instructions,
             on_list_tools=_list_tools_handler(link, relay),
             on_call_tool=_call_tool_handler(link, relay),

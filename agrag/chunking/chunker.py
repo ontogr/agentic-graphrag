@@ -1,15 +1,14 @@
 """The section chunker: one packer that serves every source format."""
 
-from bisect import bisect_right
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from importlib.metadata import version
 from typing import Any, Literal
 from uuid import UUID
 
-from chonkie import RecursiveChunker, RecursiveRules
-from chonkie.tokenizer import AutoTokenizer
+from chonkie import ChonkieError, RecursiveChunker, RecursiveLevel, Tokenizer
 
 from agrag.chunking._edge_orders import EdgeOrders
 from agrag.chunking._tables import table_texts, would_exceed
@@ -40,7 +39,7 @@ from agrag.common.fingerprint import fingerprint_of
 
 
 DEFAULT_SIZE = 600
-DEFAULT_TOKENIZER = "o200k_base"
+DEFAULT_TOKENIZER = "tokiers/o200k"
 # The splitter is chonkie's, so its package version names its behavior.
 SPLITTER_VERSION = f"chonkie-{version('chonkie')}"
 # Bump this number by hand whenever _tables.py renders a table differently. A
@@ -48,10 +47,11 @@ SPLITTER_VERSION = f"chonkie-{version('chonkie')}"
 # for edits that leave the output alone.
 TABLE_RENDERING_VERSION = 1
 # Bump this number by hand whenever the packing rules change.
-PACKING_VERSION = 3
+PACKING_VERSION = 4
 CHUNKER_NAME = "section"
 _SEPARATOR = "\n\n"
-_MIN_CHARACTERS_PER_PIECE = 24
+# How long to wait for another process to finish downloading a tokenizer.
+_DOWNLOAD_WAIT_SECONDS = 300
 
 
 class ChunkingError(Exception):
@@ -60,38 +60,6 @@ class ChunkingError(Exception):
 
 def _by_page(spans: list[PageSpan]) -> list[PageSpan]:
     return sorted(spans, key=lambda span: span.page_no)
-
-
-def _cut_to_budget(text: str, size: int, count: Callable[[str], int]) -> Iterator[str]:
-    """Yield the pieces of a text that each fit ``size`` tokens.
-
-    Each piece is the longest prefix that fits. When that prefix holds whitespace,
-    the cut moves back to just before the last of it, if the shorter prefix still
-    fits. A single character that is over ``size`` is yielded alone.
-
-    Args:
-        text: The text to cut. The yielded pieces join back into it.
-        size: The most tokens in a piece.
-        count: Counts the tokens in a string.
-
-    Yields:
-        The pieces in reading order.
-    """
-    while text:
-        # Grow a window first so a long text is not counted whole for every piece.
-        window = size * 4
-        while window < len(text) and count(text[:window]) <= size:
-            window *= 2
-        ends = range(1, min(window, len(text)) + 1)
-        fit = bisect_right(ends, size, key=lambda end: count(text[:end]))
-        if fit < len(text):
-            # The cut goes before the whitespace, so the next piece starts with it.
-            space = max(text.rfind(mark, 1, fit + 1) for mark in " \n\t")
-            if space > 0 and count(text[:space]) <= size:
-                fit = space
-        fit = max(fit, 1)
-        yield text[:fit]
-        text = text[fit:]
 
 
 def _table_page_spans(unit: Unit, chunk_count: int) -> list[PageSpan]:
@@ -135,21 +103,44 @@ class _Piece:
     is_heading: bool = False
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=8)
+def _load_tokenizer(name: str) -> Tokenizer:
+    """Return the loaded tokenizer of one Hugging Face repository.
+
+    The first load on a machine downloads the file. While another process holds
+    the download, this one waits and tries again.
+    """
+    tokenizer = Tokenizer.pretrained(name)
+    deadline = time.monotonic() + _DOWNLOAD_WAIT_SECONDS
+    while True:
+        try:
+            # Loading is lazy, so count once to download and read the file here.
+            tokenizer.count("")
+            return tokenizer
+        except ChonkieError as error:
+            held = "Lock acquisition failed" in str(error)
+            if not held or time.monotonic() >= deadline:
+                raise
+        time.sleep(1)
+
+
+@lru_cache(maxsize=8)
 def _recursive_splitter(tokenizer: str, size: int) -> Callable[[str], list[Any]]:
-    """Return a cached splitter for one tokenizer and token budget."""
-    # The whitespace level can return a whole run of short words as one segment,
-    # and the token level cuts inside words and multi-byte characters, so
-    # _cut_to_budget cuts what the delimiter levels leave over.
+    """Return a cached splitter for one tokenizer and token budget.
+
+    Each splitter loads a tokenizer of its own, so the cache is small.
+    """
     return RecursiveChunker(
-        tokenizer=tokenizer,
+        tokenizer=_load_tokenizer(tokenizer),
         chunk_size=size,
-        rules=RecursiveRules(
-            levels=[
-                level for level in RecursiveRules().levels or [] if level.delimiters
-            ]
-        ),
-        min_characters_per_chunk=_MIN_CHARACTERS_PER_PIECE,
+        levels=[
+            RecursiveLevel(["\n\n", "\r\n", "\n", "\r"]),
+            RecursiveLevel([". ", "! ", "? "]),
+            RecursiveLevel(list("{}\"[]<>():;,—|~-`'") + ["..."]),
+            # The space starts the next part, which keeps the token sum of a run
+            # of words close to the count of the joined run.
+            RecursiveLevel([" ", "\t"], include="next"),
+        ],
     )
 
 
@@ -212,7 +203,9 @@ class Chunker:
         size: The most tokens in a chunk.
         min_size: A chunk with fewer tokens than this goes on into the next section.
             ``None``, the default, means a quarter of ``size``.
-        tokenizer: The tokenizer that counts tokens. A name that chonkie accepts.
+        tokenizer: The tokenizer that counts tokens: the id of a Hugging Face
+            repository that holds a ``tokenizer.json`` or ``.tokie`` file, such as
+            ``tokiers/cl100k``. The first use downloads the file.
     """
 
     size: int = DEFAULT_SIZE
@@ -230,7 +223,7 @@ class Chunker:
 
     @cached_property
     def _count(self) -> Callable[[str], int]:
-        return AutoTokenizer(self.tokenizer).count_tokens
+        return _load_tokenizer(self.tokenizer).count
 
     @property
     def effective_min_size(self) -> int:
@@ -280,7 +273,7 @@ class Chunker:
                 join back into the text.
         """
         budget = self.size if token_budget is None else token_budget
-        parts = [
+        pieces = [
             TextPiece(
                 text=part.text,
                 start_index=part.start_index,
@@ -289,29 +282,8 @@ class Chunker:
             )
             for part in _recursive_splitter(self.tokenizer, budget)(text)
         ]
-        if any(part.text != text[part.start_index : part.end_index] for part in parts):
+        if any(p.text != text[p.start_index : p.end_index] for p in pieces):
             raise ChunkingError("the splitter moved text away from its offsets")
-        pieces: list[TextPiece] = []
-        for part in parts:
-            tokens = self.count_tokens(part.text)
-            if tokens <= budget:
-                # chonkie's sum can run low, so keep the higher count. A lower one
-                # would let the packer rejoin pieces that chonkie kept apart.
-                count = max(part.token_count, tokens)
-                pieces.append(replace(part, token_count=count))
-                continue
-            offset = part.start_index
-            for piece_text in _cut_to_budget(part.text, budget, self.count_tokens):
-                end = offset + len(piece_text)
-                pieces.append(
-                    TextPiece(
-                        text=piece_text,
-                        start_index=offset,
-                        end_index=end,
-                        token_count=self.count_tokens(piece_text),
-                    )
-                )
-                offset = end
         if "".join(piece.text for piece in pieces) != text:
             raise ChunkingError("the splitter changed or dropped text")
         return pieces
@@ -545,11 +517,14 @@ class _Run:
                     line_end=unit.line_end,
                 )
             else:
+                # Headings differ in length. Rounding the room they take up to an
+                # eighth of the size keeps the number of splitters small.
+                step = max(1, (size + 7) // 8)
                 pieces = self._split_text(
                     unit.text,
                     section,
                     position,
-                    size=size - lead,
+                    size=size - (lead + step - 1) // step * step,
                     base=unit.char_start,
                     pages=unit.pages,
                     line_start=unit.line_start,

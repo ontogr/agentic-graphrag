@@ -1,0 +1,28 @@
+name: Published Package
+
+# Installs the latest release from PyPI without uv.lock, as a new user does, so
+# a new release of a dependency that breaks the server shows up here.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  start-server:
+    name: Start the published server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Start the server and list its tools
+        run: python3 .github/scripts/mcp_smoke.py uvx --no-config agentic-graphrag@latest
