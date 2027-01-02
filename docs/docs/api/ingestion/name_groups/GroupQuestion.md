@@ -16,7 +16,7 @@ Numbered units to sort into things.
 - [**item_id**](#agrag-ingestion-name_groups-GroupQuestion-item_id) (<code>str</code>) – The id a client answers under.
 - [**label**](#agrag-ingestion-name_groups-GroupQuestion-label) (<code>str</code>) – The entity type of all units.
 - [**units**](#agrag-ingestion-name_groups-GroupQuestion-units) (<code>list\[[Unit](Unit.md)\]</code>) – The numbered units, in order.
-- [**different**](#agrag-ingestion-name_groups-GroupQuestion-different) (<code>list\[list\[int\]\]</code>) – Pairs of unit numbers that a block already keeps apart.
+- [**different**](#agrag-ingestion-name_groups-GroupQuestion-different) (<code>list\[list\[int\]\]</code>) – Pairs of unit numbers that can never be joined.
 - [**pairs**](#agrag-ingestion-name_groups-GroupQuestion-pairs) (<code>list\[[OpenPair](OpenPair.md)\]</code>) – The open pairs that an answer closes. Empty for equal names.
 
 ## `different` \{#agrag-ingestion-name_groups-GroupQuestion-different}

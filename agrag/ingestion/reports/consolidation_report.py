@@ -21,7 +21,11 @@ class ConsolidationReport(BaseModel):
             appear when apply is False.
         questions_asked: Questions built, one per entity with similar entities.
         questions_answered: Questions the server LLM answered.
-        questions_pending: Questions with no answer yet.
+        questions_pending: Questions open in the graph after the call, counted as
+            the pending work list counts them, re-evaluations included. Questions
+            about similar names are not counted while a question about equal
+            names is open. A dry run stores nothing, so it reports the questions
+            that were open before the call.
         failed_llm_requests: Server LLM requests that raised. Their questions
             stay pending and nothing is merged for them.
         refused_matches: Confirmed matches the admission check refused.

@@ -20,7 +20,11 @@ Report from Graph.consolidate().
   appear when apply is False.
 - [**questions_asked**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-questions_asked) (<code>int</code>) – Questions built, one per entity with similar entities.
 - [**questions_answered**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-questions_answered) (<code>int</code>) – Questions the server LLM answered.
-- [**questions_pending**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-questions_pending) (<code>int</code>) – Questions with no answer yet.
+- [**questions_pending**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-questions_pending) (<code>int</code>) – Questions open in the graph after the call, counted as
+  the pending work list counts them, re-evaluations included. Questions
+  about similar names are not counted while a question about equal
+  names is open. A dry run stores nothing, so it reports the questions
+  that were open before the call.
 - [**failed_llm_requests**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-failed_llm_requests) (<code>int</code>) – Server LLM requests that raised. Their questions
   stay pending and nothing is merged for them.
 - [**refused_matches**](#agrag-ingestion-reports-consolidation_report-ConsolidationReport-refused_matches) (<code>int</code>) – Confirmed matches the admission check refused.

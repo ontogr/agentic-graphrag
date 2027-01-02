@@ -130,17 +130,18 @@ class WorkResultError(BaseModel):
 
 
 class PostCommitFailure(BaseModel):
-    """A failure after an accepted result was saved.
+    """A failure after a result was saved.
 
-    The result stays saved and counts as accepted. Its follow-up work, such as
-    match questions, may be missing.
+    The result stays saved. Its follow-up work, such as match questions or the
+    external vector copy of a community report, may be missing.
 
     Attributes:
-        item_id: The submitted item whose result was saved before the failure.
+        item_id: The submitted item whose result the failed step belongs to, or
+            ``None`` when the failed step follows the whole submission.
         failure: The failure the post-commit cleanup recorded.
     """
 
-    item_id: str
+    item_id: str | None
     failure: StageFailure
 
 
@@ -156,8 +157,9 @@ class SubmitOutcome(BaseModel):
             nothing was accepted or the graph applied the work directly.
         accepted: How many results passed validation and changed the graph.
         errors: One entry per refused result.
-        post_commit_failures: One entry per failure after an accepted result
-            was saved. Such a result is still counted in ``accepted``.
+        post_commit_failures: One entry per failure after a result was saved.
+            The saved result is not undone. For a community report, sending the
+            same report again repeats a failed vector copy.
         report: The counts of extracted items the applied results saved and
             removed, final because the write finished inside the job. ``None``
             for match and community work.

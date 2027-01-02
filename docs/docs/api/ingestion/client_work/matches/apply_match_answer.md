@@ -11,9 +11,10 @@ apply_match_answer(graph_store:GraphStore, *, item_id:str, content_version_seen:
 
 Apply one client answer to the question of one entity.
 
-A chosen candidate is matched, and a keep apart block still refuses it. A
-candidate that was not chosen is only marked as asked, and an active match
-with it is deactivated.
+A chosen candidate is matched, unless a keep apart block or conflicting
+numbers refuse the answer. A candidate that was not chosen is only marked as
+asked, and an active match with it is deactivated. The answer is saved in one
+transaction, or not at all.
 
 **Parameters:**
 

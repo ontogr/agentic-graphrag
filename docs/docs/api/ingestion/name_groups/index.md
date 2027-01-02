@@ -31,7 +31,7 @@ together is deleted.
 **Functions:**
 
 - [**apply_group_answer**](apply_group_answer.md) – Apply one answer to a question about equal or similar names.
-- [**close_settled_pairs**](close_settled_pairs.md) – Close the open pairs whose ends are one thing, or kept apart, by now.
+- [**close_settled_pairs**](close_settled_pairs.md) – Close the open pairs whose ends are one thing or can never be joined.
 - [**find_open_question**](find_open_question.md) – Return the open question with an id, or None once it is answered.
 - [**list_group_items**](list_group_items.md) – List questions for a client: equal names first, then similar names.
 - [**open_name_questions**](open_name_questions.md) – Return the names with a mention that nobody has placed yet.

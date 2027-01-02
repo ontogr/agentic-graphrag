@@ -18,21 +18,15 @@ from agrag.cypher.match_questions import (
     match_question_edges_query,
     pending_match_questions_query,
 )
-from agrag.cypher.resolution_read import fetch_active_matches_among_ids_query
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.graphdb.entities import load_entities
-from agrag.ingestion.match_blocks import acquire_match_write_lock
 from agrag.ingestion.match_questions import (
     content_version,
     question_rows,
     save_questions,
     view_questions,
 )
-from agrag.ingestion.resolved_entities import (
-    MatchDecision,
-    deactivate_match_and_rebuild,
-    write_matches_and_rebuild,
-)
+from agrag.ingestion.resolved_entities import MatchDecision, write_matches_and_rebuild
 
 
 class _QuestionChangedError(Exception):
@@ -113,9 +107,10 @@ async def apply_match_answer(  # noqa: PLR0911
 ) -> ItemOutcome:
     """Apply one client answer to the question of one entity.
 
-    A chosen candidate is matched, and a keep apart block still refuses it. A
-    candidate that was not chosen is only marked as asked, and an active match
-    with it is deactivated.
+    A chosen candidate is matched, unless a keep apart block or conflicting
+    numbers refuse the answer. A candidate that was not chosen is only marked as
+    asked, and an active match with it is deactivated. The answer is saved in one
+    transaction, or not at all.
 
     Args:
         graph_store: Store holding the question and its entities.
@@ -161,7 +156,7 @@ async def apply_match_answer(  # noqa: PLR0911
         )
     chosen = sorted(set(answer.same))
 
-    async def close(transaction: GraphStoreTransaction) -> None:
+    async def check(transaction: GraphStoreTransaction) -> None:
         current = _question(entity_id, await _edges(transaction, entity_id))
         now = (
             await view_questions(transaction, [current], schema=schema)
@@ -170,64 +165,48 @@ async def apply_match_answer(  # noqa: PLR0911
         )
         if not now or content_version(now[0][1]) != content_version_seen:
             raise _QuestionChangedError
+
+    async def close(transaction: GraphStoreTransaction) -> None:
         await save_questions(transaction, question_rows((question, shown), chosen))
 
+    members = await load_entities(
+        graph_store,
+        [entity_id, *(question.candidates[n - 1].entity_id for n in chosen)],
+    )
     rejected = [
         item.entity_id
         for number, item in enumerate(question.candidates, 1)
         if number not in chosen
     ]
-    active = await graph_store.execute_read(
-        fetch_active_matches_among_ids_query(),
-        {"ids": [str(entity_id), *map(str, rejected)]},
-    )
-    to_deactivate = [
-        UUID(str(row["match_id"]))
-        for row in active
-        if str(entity_id) in (str(row["entity_a_id"]), str(row["entity_b_id"]))
-    ]
-    refused = False
     try:
-        if chosen:
-            members = await load_entities(
-                graph_store,
-                [entity_id, *(question.candidates[n - 1].entity_id for n in chosen)],
-            )
-            rebuild = await write_matches_and_rebuild(
-                [
-                    MatchDecision(
-                        entity_a_id=entity_id,
-                        entity_b_id=question.candidates[n - 1].entity_id,
-                        comparator="client",
-                        similarity=question.candidates[n - 1].similarity,
-                        decided_at=datetime.now(UTC),
-                    )
-                    for n in chosen
-                ],
-                graph_store=graph_store,
-                schema=schema,
-                members=list(members.values()),
-                pending_check=close,
-            )
-            refused = bool(rebuild.refused_decisions)
-        else:
-
-            async def close_alone(transaction: GraphStoreTransaction) -> None:
-                await acquire_match_write_lock(transaction)
-                await close(transaction)
-
-            await graph_store.run_in_transaction(close_alone)
-    except _QuestionChangedError:
-        return _outcome(item_id, ItemStatus.STALE, "the question has changed")
-    for match_id in to_deactivate:
-        await deactivate_match_and_rebuild(
-            match_id,
+        rebuild = await write_matches_and_rebuild(
+            [
+                MatchDecision(
+                    entity_a_id=entity_id,
+                    entity_b_id=question.candidates[n - 1].entity_id,
+                    comparator="client",
+                    similarity=question.candidates[n - 1].similarity,
+                    decided_at=datetime.now(UTC),
+                )
+                for n in chosen
+            ],
             graph_store=graph_store,
             schema=schema,
+            members=list(members.values()),
+            remove_pairs=[(entity_id, candidate_id) for candidate_id in rejected],
+            pending_check=check,
+            all_or_nothing=True,
+            on_written=close,
         )
-    if refused:
+    except _QuestionChangedError:
+        return _outcome(item_id, ItemStatus.STALE, "the question has changed")
+    if refused := {decision.entity_b_id for decision in rebuild.refused_decisions}:
+        numbers = [n for n in chosen if question.candidates[n - 1].entity_id in refused]
         return _outcome(
-            item_id, ItemStatus.FAILED, "a match would join entities kept apart"
+            item_id,
+            ItemStatus.FAILED,
+            f"numbers {numbers} cannot join the others: they are kept apart, "
+            "or their names have different numbers; nothing was saved",
         )
     return _outcome(item_id, ItemStatus.APPLIED)
 

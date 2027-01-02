@@ -117,7 +117,8 @@ def register_client_work_tools(
             "The finished job's result carries report with the entities and "
             "relations saved and removed, removed counts by reason, and the most "
             "common removed labels. Failures after a result was saved are listed "
-            "in post_commit_failures; that result still counts as accepted."
+            "in post_commit_failures with the item_id of that result, or null when "
+            "the step follows the whole submission. The saved result is not undone."
         ),
     )
     async def submit_work_results(

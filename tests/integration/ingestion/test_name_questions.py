@@ -35,6 +35,7 @@ from tests.integration.ingestion._name_answers import (
     card_names,
     cards,
     raw_ids,
+    sorted_together,
     submit_groups,
 )
 from tests.integration.ingestion.test_schema_change_update import _document
@@ -1005,3 +1006,152 @@ class TestNameQuestions:
                 {"Mara Voss", "Mara Quill"} <= card_names(item)
                 for item in await _similar(graph)
             )
+
+    async def test_similar_names_with_different_numbers_are_known_different(
+        self,
+    ) -> None:
+        """Cards whose names carry different numbers are listed as known different."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph = await _open(store, label, ["Ember"])
+            await graph.add(
+                documents=[
+                    _document(
+                        "ember-book",
+                        "\n\n".join(
+                            [
+                                _passage(1, "Ember Fair of 1601 opened."),
+                                _passage(2, "Ember Fair of 1602 opened."),
+                                _passage(3, "Ember, the keeper."),
+                            ]
+                        ),
+                    )
+                ]
+            )
+            await _submit_replies(
+                graph,
+                {
+                    "Passage 1:": [_entity(label, "Ember Fair of 1601", _FAIR)],
+                    "Passage 2:": [_entity(label, "Ember Fair of 1602", _HARBOUR)],
+                    "Passage 3:": [_entity(label, "Ember", _MOTHER)],
+                },
+            )
+
+            (question,) = await _similar(graph)
+            known = cast(list[list[int]], question.input["known_different"])
+            assert [
+                {str(cards(question)[number - 1]["description"]) for number in pair}
+                for pair in known
+            ] == [{_FAIR, _HARBOUR}]
+
+            apart = await submit_groups(graph, question, _apart(question))
+            assert apart.accepted == 1
+            assert await _pending(graph) == []
+
+    async def test_pair_of_names_with_different_numbers_is_not_asked(self) -> None:
+        """A pair whose joined groups would carry two numbers is closed unasked."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph = await _open(store, label, ["Ember"])
+            await graph.add(
+                documents=[
+                    _document(
+                        "ember-first",
+                        "\n\n".join(
+                            [
+                                _passage(1, "Ember Fair of 1601 opened."),
+                                _passage(2, "Ember, the keeper."),
+                            ]
+                        ),
+                    )
+                ]
+            )
+            await _submit_replies(
+                graph,
+                {
+                    "Passage 1:": [_entity(label, "Ember Fair of 1601", _FAIR)],
+                    "Passage 2:": [_entity(label, "Ember", _MOTHER)],
+                },
+            )
+            (question,) = await _similar(graph)
+            joined = await submit_groups(
+                graph,
+                question,
+                sorted_together(question, ["Ember", "Ember Fair of 1601"]),
+            )
+            assert joined.accepted == 1
+
+            await graph.add(
+                documents=[
+                    _document("ember-second", _passage(3, "Ember Fair of 1602 opened."))
+                ]
+            )
+            await _submit_replies(
+                graph, {"Passage 3:": [_entity(label, "Ember Fair of 1602", _HARBOUR)]}
+            )
+
+            assert await _similar(graph) == []
+
+    async def test_equal_name_questions_sharing_an_entity_are_listed_one_at_a_time(
+        self,
+    ) -> None:
+        """Equal-name questions that share a group are listed one at a time."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph = await _open(store, label, ["Oriel"])
+            await graph.add(
+                documents=[
+                    _document(
+                        "oriel-first",
+                        "\n\n".join(
+                            [
+                                _passage(1, "Oriel Vance, the mother."),
+                                _passage(2, "Oriel, the fair."),
+                            ]
+                        ),
+                    )
+                ]
+            )
+            await _submit_replies(
+                graph,
+                {
+                    "Passage 1:": [_entity(label, "Oriel Vance", _MOTHER)],
+                    "Passage 2:": [_entity(label, "Oriel", _FAIR)],
+                },
+            )
+            (similar,) = await _similar(graph)
+            joined = await submit_groups(graph, similar, [_numbers(similar)])
+            assert joined.accepted == 1
+
+            await graph.add(
+                documents=[
+                    _document(
+                        "oriel-second",
+                        "\n\n".join(
+                            [
+                                _passage(3, "Oriel Vance, the daughter."),
+                                _passage(4, "Oriel, the aunt."),
+                            ]
+                        ),
+                    )
+                ]
+            )
+            await _submit_replies(
+                graph,
+                {
+                    "Passage 3:": [_entity(label, "Oriel Vance", _DAUGHTER)],
+                    "Passage 4:": [_entity(label, "Oriel", _HARBOUR)],
+                },
+            )
+
+            batch = await graph.list_pending_work(
+                PendingWorkKind.MATCH_VERIFICATION, limit=50
+            )
+            (first,) = batch.items
+            assert batch.remaining == 1
+            assert first.item_id.endswith(":oriel")
+            answered = await submit_groups(graph, first, _apart(first))
+            assert answered.accepted == 1
+
+            (second,) = await _pending(graph)
+            assert second.item_id.endswith(":oriel vance")

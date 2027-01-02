@@ -1,7 +1,9 @@
 """Models shared by the client match and report work kinds."""
 
 from enum import StrEnum
-from typing import TypedDict
+from typing import NotRequired, TypedDict
+
+from agrag.common.data_models.stage_failure import StageFailure
 
 
 class EnrichmentKind(StrEnum):
@@ -30,8 +32,13 @@ class ItemStatus(StrEnum):
 
 
 class ItemOutcome(TypedDict):
-    """The durable result of applying one client work result."""
+    """The durable result of applying one client work result.
+
+    The ``failures`` key is set for community reports. It lists the steps after
+    the saved result that failed, such as the external vector copy.
+    """
 
     item_id: str
     status: ItemStatus
     error: str
+    failures: NotRequired[list[StageFailure]]

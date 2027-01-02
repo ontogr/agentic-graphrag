@@ -1841,10 +1841,12 @@ class Graph:
         reason. Conflicting results for one item id refuse that item only. A
         result that becomes stale can be refused after earlier results are saved.
         An identical repeat changes nothing. Enrichment items are applied one at
-        a time; earlier results may be committed if a later item raises. An
-        extraction result stays accepted when a failure follows its commit, such
-        as a match question that could not be stored. That failure is listed in
-        ``post_commit_failures``. Check ``accepted``, ``errors`` and
+        a time; earlier results may be committed if a later item raises. A saved
+        result stays saved when a step after its commit fails, such as a match
+        question that could not be stored or the external vector copy of a
+        community report. That failure is listed in ``post_commit_failures`` with
+        the item id of its result, or with ``None`` when the step follows the
+        whole submission. Check ``accepted``, ``errors`` and
         ``post_commit_failures``, and resubmit refused items.
 
         Args:
@@ -1853,7 +1855,7 @@ class Graph:
 
         Returns:
             The number of applied results, one error per refused result, and one
-            entry per failure after an applied extraction result was saved.
+            entry per failure after a result was saved.
         """
         results, submission_errors = _collapse_submission(results)
         if kind is not PendingWorkKind.EXTRACTION:
@@ -2023,10 +2025,12 @@ class Graph:
                     vector_sync=self._vector_sync,
                 )
                 status = outcome["status"]
-                # A refused answer can still have written its other matches.
+                post_commit_failures.extend(
+                    PostCommitFailure(item_id=result.item_id, failure=failure)
+                    for failure in outcome.get("failures", [])
+                )
                 if (
-                    status
-                    in (ItemStatus.APPLIED, ItemStatus.UNCHANGED, ItemStatus.FAILED)
+                    status in (ItemStatus.APPLIED, ItemStatus.UNCHANGED)
                     and enrichment is EnrichmentKind.MATCH_VERIFICATION
                 ):
                     match_changed = True
@@ -2053,7 +2057,7 @@ class Graph:
                     llm_enabled=self._llm_enabled,
                 )
                 post_commit_failures.extend(
-                    PostCommitFailure(item_id=results[-1].item_id, failure=failure)
+                    PostCommitFailure(item_id=None, failure=failure)
                     for failure in failures
                 )
                 error = await refresh_relation_vectors(
@@ -2064,9 +2068,7 @@ class Graph:
                 )
                 if isinstance(error, PartialRelationWriteError):
                     post_commit_failures.append(
-                        PostCommitFailure(
-                            item_id=results[-1].item_id, failure=error.stage_failure()
-                        )
+                        PostCommitFailure(item_id=None, failure=error.stage_failure())
                     )
         return SubmitOutcome(
             accepted=accepted,

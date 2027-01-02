@@ -13,6 +13,7 @@ from agrag.common.data_models.client_enrichment import (
 )
 from agrag.common.data_models.community import Community
 from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.data_models.stage_failure import StageFailure
 from agrag.common.data_models.vector_record import VectorKind, VectorTarget
 from agrag.common.fingerprint import fingerprint_of
 from agrag.cypher.client_enrichment import (
@@ -138,13 +139,15 @@ async def list_pending_communities(
 
 async def _mirror_committed(
     vector_sync: VectorSync | None, target: VectorTarget
-) -> None:
-    """Re-embed one committed community in the external store when one is set."""
+) -> list[StageFailure]:
+    """Re-embed one committed community in the external store when one is set.
+
+    Returns:
+        The failures of the copy. Sending the same report again repeats the copy.
+    """
     if vector_sync is None:
-        return
-    failures = await vector_sync.sync_committed([target])
-    if failures:
-        raise RuntimeError(f"external vector sync failed: {failures[0].error_message}")
+        return []
+    return await vector_sync.sync_committed([target])
 
 
 async def apply_community_report(  # noqa: PLR0911
@@ -198,10 +201,11 @@ async def apply_community_report(  # noqa: PLR0911
         return _outcome(item_id, ItemStatus.STALE, "the community's inputs changed")
     if row["report_source"] == "client":
         if _stored_report_matches(row, result):
-            await _mirror_committed(
+            outcome = _outcome(item_id, ItemStatus.UNCHANGED)
+            outcome["failures"] = await _mirror_committed(
                 vector_sync, VectorTarget(kind=VectorKind.COMMUNITY, id=UUID(item_id))
             )
-            return _outcome(item_id, ItemStatus.UNCHANGED)
+            return outcome
         return _outcome(
             item_id,
             ItemStatus.FAILED,
@@ -259,7 +263,7 @@ async def apply_community_report(  # noqa: PLR0911
     outcome = await graph_store.run_in_transaction(write_report)
     if outcome["status"] != ItemStatus.APPLIED:
         return outcome
-    await _mirror_committed(
+    outcome["failures"] = await _mirror_committed(
         vector_sync, VectorTarget(kind=VectorKind.COMMUNITY, id=UUID(item_id))
     )
-    return _outcome(item_id, ItemStatus.APPLIED)
+    return outcome
