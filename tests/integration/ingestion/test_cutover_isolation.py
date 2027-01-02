@@ -115,7 +115,6 @@ async def _merge_mention(
         ],
         schema=schema,
         rules=PropertyRules(default=PropertyStrategy.KEEP_LAST),
-        job_id=job_id,
     )
     await apply_merge(
         plan,

@@ -4,6 +4,7 @@ Each statement names one label or one relationship type, so the pending-tag
 indexes serve it and the cost follows the size of the job, not the graph.
 """
 
+import logging
 from uuid import UUID
 
 from agrag.common.data_models.vector_record import VectorKind
@@ -22,6 +23,11 @@ from agrag.cypher.schema import list_relation_types_query
 from agrag.cypher.vector_cleanup import pending_vector_ids_query
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
 from agrag.ingestion.vector_sync import VectorSync
+from agrag.observability import record_swallowed_exception
+
+
+logger = logging.getLogger(__name__)
+_VECTOR_DELETE_BATCH_SIZE = 256
 
 
 async def _relation_types(txn: GraphStoreTransaction) -> list[str]:
@@ -84,44 +90,71 @@ async def rollback_job_rows(
     token: UUID,
     vector_sync: VectorSync | None = None,
 ) -> bool:
-    """Delete one job's tagged rows and its job node under a lease fence.
+    """Delete one job's external vectors, tagged rows and job node under a fence.
 
-    Everything runs in one transaction, which starts by checking that the job
-    is still ``rolling_back`` under ``token``. Relationships are handled before
-    nodes so that no relationship is left pointing at a deleted node. A
-    pre-existing relationship the job re-activated gets its previous ``active``
-    value back instead of being deleted.
+    With ``vector_sync``, the job's vectors go first, in batches of 256. Each
+    batch runs only while the job is still ``rolling_back`` under ``token``, so
+    a new add of the same document cannot write between a vector delete and
+    the graph delete. A vector delete that raises is logged and skipped, and
+    the graph rollback still runs.
+
+    The graph rollback runs in one transaction, which starts by checking that
+    the job is still ``rolling_back`` under ``token``. Relationships are handled
+    before nodes so that no relationship is left pointing at a deleted node. The
+    job node is deleted last. A pre-existing relationship the job re-activated
+    gets its previous ``active`` value back instead of being deleted.
 
     Args:
         graph_store: The store to run the rollback on.
         job_id: The job to roll back.
         token: The lease token the rollback holds.
-        vector_sync: Removes vectors for rows that the graph rollback deletes.
+        vector_sync: Removes the vectors of the rows that the rollback deletes.
 
     Returns:
         ``True`` when the rows were deleted, ``False`` when the fence did not
-        match and nothing changed.
+        match and the graph rows were not changed.
     """
     job_params = {"job_id": str(job_id)}
     fenced_params = {"job_id": str(job_id), "lease_token": str(token)}
-    vector_ids: dict[VectorKind, list[UUID]] = {}
+
+    async def holds_fence(txn: GraphStoreTransaction) -> bool:
+        locked = await txn.execute_write(lock_rolling_back_job_query(), fenced_params)
+        return bool(locked)
+
+    async def read_vector_ids(
+        txn: GraphStoreTransaction,
+    ) -> dict[VectorKind, list[UUID]] | None:
+        if not await holds_fence(txn):
+            return None
+        vector_ids: dict[VectorKind, list[UUID]] = {}
+        rows = await txn.execute_read(pending_vector_ids_query(), job_params)
+        for row in rows:
+            try:
+                kind = VectorKind(str(row["kind"]))
+                vector_id = UUID(str(row["id"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            vector_ids.setdefault(kind, []).append(vector_id)
+        return vector_ids
+
+    if vector_sync is not None:
+        vector_ids = await graph_store.run_in_transaction(read_vector_ids)
+        if vector_ids is None:
+            return False
+        for kind, ids in vector_ids.items():
+            for start in range(0, len(ids), _VECTOR_DELETE_BATCH_SIZE):
+                if not await graph_store.run_in_transaction(holds_fence):
+                    return False
+                batch = ids[start : start + _VECTOR_DELETE_BATCH_SIZE]
+                try:
+                    await vector_sync.store.delete(kind, batch)
+                except Exception as exc:  # noqa: BLE001
+                    record_swallowed_exception(exc)
+                    logger.warning("Vector delete for job %s failed: %r", job_id, exc)
 
     async def rollback(txn: GraphStoreTransaction) -> bool:
-        locked = await txn.execute_write(lock_rolling_back_job_query(), fenced_params)
-        if not locked:
+        if not await holds_fence(txn):
             return False
-        vector_ids.clear()
-        if vector_sync is not None:
-            rows = await txn.execute_read(
-                pending_vector_ids_query(), {"job_id": str(job_id)}
-            )
-            for row in rows:
-                try:
-                    kind = VectorKind(str(row["kind"]))
-                    vector_id = UUID(str(row["id"]))
-                except (KeyError, TypeError, ValueError):
-                    continue
-                vector_ids.setdefault(kind, []).append(vector_id)
         rel_types = await _relation_types(txn)
         for rel_type in rel_types:
             await txn.execute_write(
@@ -132,8 +165,4 @@ async def rollback_job_rows(
         await txn.execute_write(rollback_job_query(), fenced_params)
         return True
 
-    rolled_back = await graph_store.run_in_transaction(rollback)
-    if rolled_back and vector_sync is not None:
-        for kind, ids in vector_ids.items():
-            await vector_sync.delete_absent(kind, ids)
-    return rolled_back
+    return await graph_store.run_in_transaction(rollback)

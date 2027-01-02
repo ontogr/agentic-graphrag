@@ -6,7 +6,7 @@ sidebar_label: compute_merge
 # `agrag.ingestion.merge.compute_merge` \{#agrag-ingestion-merge-compute_merge}
 
 ```python
-compute_merge(*, existing_entities:list[Entity], mentions:list[ExtractedEntity], schema:GraphSchema, rules:PropertyRules | None = None, job_id:UUID | str | None = None) -> MergePlan
+compute_merge(*, existing_entities:list[Entity], mentions:list[ExtractedEntity], schema:GraphSchema, rules:PropertyRules | None = None) -> MergePlan
 ```
 
 Compute how existing_entities and mentions combine into one Entity.
@@ -25,10 +25,6 @@ property values and accepted merge-key aliases.
 - **rules** (<code>[PropertyRules](PropertyRules.md) | None</code>) – Per-property conflict resolution. Defaults to keep_first. The
   name is always a single string: under merge_all it takes the
   canonical entity's name, or the first mention's when none exists.
-- **job_id** (<code>UUID | str | None</code>) – The Cutover Job this merge runs under. A brand-new entity
-  derives its id from (job_id, merge_key) instead of uuid4, so
-  replaying the job after a crash reproduces the same id. None
-  keeps today's random-id behavior for callers outside a job.
 
 **Returns:**
 

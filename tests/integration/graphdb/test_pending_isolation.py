@@ -202,7 +202,6 @@ class TestJobsNeverChangeCommittedRows:
                     )
                 ],
                 schema=schema,
-                job_id=job,
             )
 
             await apply_merge(
@@ -309,7 +308,6 @@ class TestJobsNeverChangeCommittedRows:
                     )
                 ],
                 schema=schema,
-                job_id=job,
             )
             await apply_merge(
                 plan,

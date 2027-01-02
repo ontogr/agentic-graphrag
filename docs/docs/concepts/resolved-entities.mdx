@@ -33,7 +33,7 @@ Each name in each passage is its own entity, and entities with equal names are j
 
 ## How the group gets its name and properties
 
-The name is the member name with the most passages, counted over all members that carry it. Ties go to the longer name, then to the member with more passages, and then to the lower entity id, so the same members always give the same name. Other properties keep the first value that Agentic GraphRAG sees when the members are read in id order.
+The name is the member name with the most passages, counted over all members that carry it. Ties go to the longer name, then to the member with more passages, and then to the lower entity id, so the same members always give the same name. Other properties are read from the members in the order of the text: by the document key and passage position where each member is first mentioned, then by entity id. The first value wins, and different descriptions are joined in the same order.
 
 Search and exploration show the same name, and list the other member names in `other_names`.
 

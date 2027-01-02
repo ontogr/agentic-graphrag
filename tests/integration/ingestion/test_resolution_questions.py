@@ -6,13 +6,16 @@ from uuid import uuid4
 
 import pytest
 
+from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import (
     PendingWorkItem,
     PendingWorkKind,
     WorkResult,
 )
 from agrag.common.data_models.document_run import DocumentRunState
+from agrag.common.data_models.extraction import ExtractionResult
 from agrag.common.data_models.graph_schema import EntityType, GraphSchema, RelationType
+from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
@@ -24,6 +27,7 @@ from tests.integration._matching import configure_server_model, join_first_two
 from tests.integration.ingestion._name_answers import (
     SIMILAR_PREFIX,
     card_names,
+    cards,
     sorted_together,
     submit_groups,
 )
@@ -165,6 +169,28 @@ async def _keep_apart(store: GraphStore, label: str, first: str, second: str) ->
     return int(rows[0]["count"])
 
 
+class _DescribedExtractor(_KeywordExtractor):
+    """Keyword extractor that gives each mention the description of its name."""
+
+    def __init__(
+        self, mentions: dict[str, tuple[str, str]], descriptions: dict[str, str]
+    ) -> None:
+        """Map each keyword to (label, name) and each name to its description."""
+        super().__init__(mentions)
+        self._descriptions = descriptions
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Return the keyword mentions, each with its name's description."""
+        result = await super().extract(chunk, schema)
+        entities = [
+            entity.model_copy(
+                update={"properties": {"description": self._descriptions[entity.text]}}
+            )
+            for entity in result.entities
+        ]
+        return result.model_copy(update={"entities": entities})
+
+
 class TestResolutionQuestions:
     """Match questions are listed after commit and answered through client work."""
 
@@ -186,11 +212,28 @@ class TestResolutionQuestions:
             assert await graph.list_matches() == []
 
     async def test_prefixed_name_is_asked_with_the_plain_name_listed(self) -> None:
-        """The later name asks once, and its answer joins the two names."""
+        """The later name asks once, and its answer joins the two names.
+
+        A purge and a second add of the same documents ask the same question again
+        and give the same entity ids and group description.
+        """
         async with isolated_test_store() as (store, _):
-            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            label = validate_identifier("Person")
             names = ["Ada Lovelace", "Dr. Ada Lovelace"]
-            graph = await _open(store, label, names, client_work=True)
+            graph = await Graph.open(
+                schema=_schema(label),
+                graph_store=store,
+                embedder=_NameEmbedder(),
+                extractor=_DescribedExtractor(
+                    {"k0": (label, names[0]), "k1": (label, names[1])},
+                    {names[0]: "Mathematician.", names[1]: "Writer on engines."},
+                ),
+                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            )
+            entities_query = f"MATCH (n:{label}) RETURN n.id AS id ORDER BY id"
+            groups_query = (
+                f"MATCH (r:{RESOLVED_ENTITY_LABEL}) RETURN r.description AS description"
+            )
 
             await _ingest(graph, "doc-plain", "k0")
             await _ingest(graph, "doc-prefixed", "k1")
@@ -198,11 +241,34 @@ class TestResolutionQuestions:
             items = await _pending(graph)
             assert len(items) == 1
             assert card_names(items[0]) == set(names)
+            asked = [
+                (item.item_id, [card["name"] for card in cards(item)]) for item in items
+            ]
 
             await _answer(graph, items[0], names)
 
             assert await _active_matches(store, label, *names) == 1
             assert await _pending(graph) == []
+            first_entities = await store.execute_read(entities_query, {})
+            first_groups = await store.execute_read(groups_query, {})
+            assert first_groups == [
+                {"description": "Mathematician. | Writer on engines."}
+            ]
+
+            await graph.purge_document("doc-plain")
+            await graph.purge_document("doc-prefixed")
+            await _ingest(graph, "doc-plain", "k0")
+            await _ingest(graph, "doc-prefixed", "k1")
+
+            again = await _pending(graph)
+            assert [
+                (item.item_id, [card["name"] for card in cards(item)]) for item in again
+            ] == asked
+            await _answer(graph, again[0], names)
+
+            assert await store.execute_read(entities_query, {}) == first_entities
+            assert await store.execute_read(groups_query, {}) == first_groups
+            assert await _active_matches(store, label, *names) == 1
 
             match = (await graph.list_matches())[0]
             await graph.deactivate_match(match.match_id)

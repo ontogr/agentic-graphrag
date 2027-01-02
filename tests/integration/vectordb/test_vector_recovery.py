@@ -1,5 +1,6 @@
 """Vector cleanup and replay across Cutover Job recovery."""
 
+import contextlib
 import json
 from collections.abc import Sequence
 from uuid import UUID, uuid4
@@ -91,6 +92,47 @@ async def _create_chunk(
                 job_id=job_id,
             )
         },
+    )
+
+
+async def _add_chunk_document(
+    graph_store: GraphStore,
+    vector_sync: VectorSync,
+    document_key: str,
+    document_id: UUID,
+    chunk_id: UUID,
+) -> None:
+    """Run one cutover add that writes the chunk and syncs its vector."""
+
+    async def write_chunk(_job_id: UUID) -> None:
+        await _create_chunk(
+            graph_store,
+            chunk_id=chunk_id,
+            document_id=document_id,
+            text="re-added chunk",
+        )
+
+    async def sync_cleanup(
+        _affected: list[UUID],
+        _seeds: list[UUID],
+        _created: list[UUID],
+        vector_work: VectorWork,
+    ) -> None:
+        await vector_sync.sync_committed(vector_work.targets)
+
+    await run_cutover_job(
+        verb="add",
+        created_entity_ids=[],
+        document_key=document_key,
+        affected_entity_ids=[],
+        graph_store=graph_store,
+        settings=CutoverJobSettings(),
+        pending_write=write_chunk,
+        cleanup=sync_cleanup,
+        deferred=DeferredWrites(
+            vector_targets=[VectorTarget(kind=VectorKind.CHUNK, id=chunk_id)]
+        ),
+        vector_sync=vector_sync,
     )
 
 
@@ -228,10 +270,10 @@ class TestVectorRecovery:
             await graph_store.close()
             await vector_store.close()
 
-    async def test_resume_rollback_removes_job_tagged_external_vectors(
+    async def test_resume_rollback_removes_job_tagged_external_vectors(  # noqa: PLR0915
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Rollback removes vectors for graph nodes abandoned before commit."""
+        """Rollback removes abandoned vectors, and a later add restores the chunk."""
         document_key = f"vector-recovery://rollback-{uuid4().hex}"
         document_id, chunk_id = uuid4(), uuid4()
         vector_store = await _prepare_vector_store()
@@ -315,15 +357,43 @@ class TestVectorRecovery:
                 embedder=_FixedEmbedder(),
                 graph_store=reopened_store,
             )
+
+            original_delete = vector_store.delete
+            added_during_delete = False
+
+            async def add_during_vector_delete(
+                kind: VectorKind, ids: Sequence[UUID]
+            ) -> None:
+                nonlocal added_during_delete
+                with contextlib.suppress(Exception):
+                    await _add_chunk_document(
+                        graph_store, reopened_sync, document_key, document_id, chunk_id
+                    )
+                    added_during_delete = True
+                await original_delete(kind, ids)
+
+            monkeypatch.setattr(vector_store, "delete", add_during_vector_delete)
             assert await resume_incomplete_jobs(
                 reopened_store, vector_sync=reopened_sync
             ) == [job_id]
-            assert await vector_store.list_ids(VectorKind.CHUNK) == []
-            remaining = await reopened_store.execute_read(
-                "MATCH (node:_Node {id: $chunk_id}) RETURN count(node) AS count",
+            # A writer that was turned away retries once recovery is done.
+            if not added_during_delete:
+                assert await vector_store.list_ids(VectorKind.CHUNK) == []
+                remaining = await reopened_store.execute_read(
+                    "MATCH (node:_Node {id: $chunk_id}) RETURN count(node) AS count",
+                    {"chunk_id": str(chunk_id)},
+                )
+                assert remaining == [{"count": 0}]
+                await _add_chunk_document(
+                    reopened_store, reopened_sync, document_key, document_id, chunk_id
+                )
+            assert await vector_store.list_ids(VectorKind.CHUNK) == [chunk_id]
+            readded = await reopened_store.execute_read(
+                "MATCH (chunk:_Node:Chunk {id: $chunk_id}) "
+                "RETURN count(chunk) AS count",
                 {"chunk_id": str(chunk_id)},
             )
-            assert remaining == [{"count": 0}]
+            assert readded == [{"count": 1}]
         finally:
             if reopened_store is not None:
                 await reopened_store.close()
