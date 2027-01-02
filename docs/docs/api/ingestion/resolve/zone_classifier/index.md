@@ -10,6 +10,7 @@ The name gate and thresholds of entity resolution.
 **Functions:**
 
 - [**name_pair_gate**](name_pair_gate.md) – Return the reason non-exact names cannot merge, or None if allowed.
+- [**numbers_compatible**](numbers_compatible.md) – Return whether the names can name one thing given the numbers in them.
 
 **Attributes:**
 

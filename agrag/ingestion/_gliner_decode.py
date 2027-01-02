@@ -12,6 +12,7 @@ from agrag.common.data_models.extraction import (
     ExtractionResult,
 )
 from agrag.common.data_models.graph_schema import GraphSchema
+from agrag.common.text import normalize_text
 from agrag.ingestion.settings import ExtractionSettings
 
 
@@ -121,7 +122,7 @@ def _endpoint_index(
     span = _trim(chunk_text, endpoint["start"], endpoint["end"])
     if span is not None and span in by_span:
         return by_span[span]
-    matches = by_text.get(str(endpoint["text"]).strip().casefold(), [])
+    matches = by_text.get(normalize_text(str(endpoint["text"])), [])
     return matches[0] if len(matches) == 1 else None
 
 
@@ -159,7 +160,7 @@ def _relations(
     }
     by_text: dict[str, list[int]] = {}
     for index, item in enumerate(entities):
-        by_text.setdefault(item.text.casefold(), []).append(index)
+        by_text.setdefault(normalize_text(item.text), []).append(index)
     declared = {item.label for item in schema.relations}
 
     kept: dict[tuple[int, int, str], float] = {}

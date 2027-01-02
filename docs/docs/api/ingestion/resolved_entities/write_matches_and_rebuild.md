@@ -11,8 +11,8 @@ write_matches_and_rebuild(decisions:list[MatchDecision], *, graph_store:GraphSto
 
 Persist admitted matches and rebuild each component they change.
 
-Decisions that would join a keep apart pair, or groups with different
-number tokens, are refused before any edge is written. The refetch after
+Decisions that would join a keep apart pair, or groups whose names carry
+conflicting numbers, are refused before any edge is written. The refetch after
 the admitted writes can return parts that are no longer connected, and
 each part gets its own resolved entity.
 

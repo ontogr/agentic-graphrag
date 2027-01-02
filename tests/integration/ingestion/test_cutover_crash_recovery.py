@@ -722,8 +722,8 @@ class TestCrashAfterCommit:
 
         Ann, Mara and Ruth are one group only through Jonah, and Ann and Mara
         also match each other. Jonah's document stops naming Jonah, and the job
-        dies once Jonah is gone, before the group is rebuilt. Recovery leaves
-        Ann and Mara together and Ruth alone.
+        dies once Jonah is gone, before the group is rebuilt. Recovery joins
+        Ruth to the Ann and Mara group, so all three stay together.
         """
         stem = uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
         names = [f"{first} {stem}" for first in ("Ann", "Mara", "Ruth", "Jonah")]
@@ -778,9 +778,9 @@ class TestCrashAfterCommit:
                     {},
                 )
                 assert [sorted(map(str, row["members"])) for row in groups] == [
-                    sorted([str(ann), str(mara)])
+                    sorted([str(ann), str(mara), str(ruth)])
                 ]
-                assert await _resolved_member_counts(store, names) == [2]
+                assert await _resolved_member_counts(store, names) == [3]
         finally:
             for key, name in zip(keys, names, strict=True):
                 await _cleanup(store, key, name)

@@ -31,6 +31,8 @@ Each name in each passage is its own entity, and entities with equal names are j
 5. The `ResolvedEntity` node is written, with one `RESOLVED_AS` edge from each member to it.
 6. Graph search and the link tools read each group through its members. A group appears once, and the relations of every member are shown on it. The relations of a member do not move; they stay on the member.
 
+A delete or update can remove a member that was the only link between others. Agentic GraphRAG then links the remaining members, with the comparator and decision time of a removed link, so the group stays together. It does not link members that are kept apart, or a pair whose link was deactivated.
+
 ## How the group gets its name and properties
 
 The name is the member name with the most passages, counted over all members that carry it. Ties go to the longer name, then to the member with more passages, and then to the lower entity id, so the same members always give the same name. Other properties are read from the members in the order of the text: by the document key and passage position where each member is first mentioned, then by entity id. The first value wins, and different descriptions are joined in the same order.

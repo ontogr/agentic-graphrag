@@ -113,6 +113,28 @@ def fetch_active_matches_among_ids_query() -> str:
     )
 
 
+def fetch_matches_among_ids_query() -> str:
+    """Build Cypher returning every committed match edge inside an id set.
+
+    Returns:
+        Parameterized Cypher expecting $ids (list of string ids). Returns one row
+        per committed match edge whose two ends are both in the set, active or
+        inactive, with ``entity_a_id``, ``entity_b_id``, ``active``,
+        ``comparator`` and ``decided_at``.
+    """
+    return (
+        "UNWIND $ids AS entity_id "
+        f"MATCH (a:{NODE_IDENTITY_LABEL} {{id: entity_id}})"
+        f"-[match:{MATCHES}]->(b:{NODE_IDENTITY_LABEL}) "
+        "WHERE b.id IN $ids "
+        f"AND {pending_filter_clause('a')} "
+        f"AND {pending_filter_clause('b')} "
+        f"AND {pending_filter_clause('match')} "
+        "RETURN a.id AS entity_a_id, b.id AS entity_b_id, match.active AS active, "
+        "match.comparator AS comparator, match.decided_at AS decided_at"
+    )
+
+
 def fetch_entities_with_open_evidence_query() -> str:
     """Build Cypher returning candidate ids with committed open evidence."""
     return (

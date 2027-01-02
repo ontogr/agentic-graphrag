@@ -9,7 +9,7 @@ sidebar_label: normalize_text
 normalize_text(text:str) -> str
 ```
 
-Return text stripped and case-folded for identity comparison.
+Return text case-folded, with every whitespace run as one space.
 
 **Parameters:**
 
@@ -17,4 +17,4 @@ Return text stripped and case-folded for identity comparison.
 
 **Returns:**
 
-- <code>str</code> – The stripped, case-folded text.
+- <code>str</code> – The case-folded text, with words separated by single spaces.

@@ -393,6 +393,7 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
 
     if not isinstance(name, str):
         raise ValueError(f"Resolved name must be str, got {type(name)}")
+    name = " ".join(name.split())
 
     survivor_id = (
         survivor_base.id
