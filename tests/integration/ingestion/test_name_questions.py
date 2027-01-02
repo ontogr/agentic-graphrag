@@ -1091,3 +1091,67 @@ class TestNameQuestions:
             )
 
             assert await _similar(graph) == []
+
+    async def test_equal_name_questions_sharing_an_entity_are_listed_one_at_a_time(
+        self,
+    ) -> None:
+        """Equal-name questions that share a group are listed one at a time."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph = await _open(store, label, ["Oriel"])
+            await graph.add(
+                documents=[
+                    _document(
+                        "oriel-first",
+                        "\n\n".join(
+                            [
+                                _passage(1, "Oriel Vance, the mother."),
+                                _passage(2, "Oriel, the fair."),
+                            ]
+                        ),
+                    )
+                ]
+            )
+            await _submit_replies(
+                graph,
+                {
+                    "Passage 1:": [_entity(label, "Oriel Vance", _MOTHER)],
+                    "Passage 2:": [_entity(label, "Oriel", _FAIR)],
+                },
+            )
+            (similar,) = await _similar(graph)
+            joined = await submit_groups(graph, similar, [_numbers(similar)])
+            assert joined.accepted == 1
+
+            await graph.add(
+                documents=[
+                    _document(
+                        "oriel-second",
+                        "\n\n".join(
+                            [
+                                _passage(3, "Oriel Vance, the daughter."),
+                                _passage(4, "Oriel, the aunt."),
+                            ]
+                        ),
+                    )
+                ]
+            )
+            await _submit_replies(
+                graph,
+                {
+                    "Passage 3:": [_entity(label, "Oriel Vance", _DAUGHTER)],
+                    "Passage 4:": [_entity(label, "Oriel", _HARBOUR)],
+                },
+            )
+
+            batch = await graph.list_pending_work(
+                PendingWorkKind.MATCH_VERIFICATION, limit=50
+            )
+            (first,) = batch.items
+            assert batch.remaining == 1
+            assert first.item_id.endswith(":oriel")
+            answered = await submit_groups(graph, first, _apart(first))
+            assert answered.accepted == 1
+
+            (second,) = await _pending(graph)
+            assert second.item_id.endswith(":oriel vance")

@@ -451,6 +451,9 @@ async def list_group_items(
 ) -> tuple[list[PendingItem], int]:
     """List questions for a client: equal names first, then similar names.
 
+    A question that shares an entity with an earlier question of the page waits for
+    a later page, so an answer never changes what another card shows.
+
     Args:
         graph_store: Where the mentions live.
         limit: The most questions to return.
@@ -466,12 +469,11 @@ async def list_group_items(
     """
     waiting = await waiting_documents(graph_store)
     questions = await open_name_questions(graph_store, waiting=waiting)
-    page = [question for question in questions if question.item_id not in skip]
     if not questions:
         questions, _ = await open_similar_questions(graph_store, waiting=waiting)
-        page = _without_overlap(
-            [question for question in questions if question.item_id not in skip]
-        )
+    page = _without_overlap(
+        [question for question in questions if question.item_id not in skip]
+    )
     items: list[PendingItem] = []
     size = 0
     for question in page[:limit]:

@@ -11,6 +11,9 @@ list_group_items(graph_store:GraphStore, *, limit:int, max_chars:int, schema:Gra
 
 List questions for a client: equal names first, then similar names.
 
+A question that shares an entity with an earlier question of the page waits for
+a later page, so an answer never changes what another card shows.
+
 **Parameters:**
 
 - **graph_store** (<code>[GraphStore](../../graphdb/base/GraphStore.md)</code>) – Where the mentions live.
