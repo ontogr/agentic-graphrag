@@ -16,6 +16,7 @@ from agrag.cypher.match_blocks import (
     upsert_keep_apart_query,
 )
 from agrag.graphdb.base import GraphStore, GraphStoreTransaction
+from agrag.ingestion.resolve.zone_classifier import numbers_compatible
 
 
 if TYPE_CHECKING:
@@ -46,20 +47,22 @@ def admit_decisions(
     *,
     group_of: dict[UUID, set[UUID]],
     blocked_partners: dict[UUID, set[UUID]],
-    digit_tokens: dict[UUID, frozenset[str]],
+    names: dict[UUID, str],
 ) -> tuple[list[MatchDecision], list[MatchDecision]]:
     """Split decisions into admitted and refused, preserving input order.
 
     A decision is refused when its two current groups already contain a
-    blocked pair, or when the groups hold different number tokens. Groups are
-    shared set objects: an admitted decision merges its two groups in place so
-    later decisions in the same call see the updated membership.
+    blocked pair, or when the names in the two groups cannot name one thing
+    together (see ``numbers_compatible``). Groups are shared set objects: an
+    admitted decision merges its two groups in place so later decisions in the
+    same call see the updated membership.
 
     Args:
         decisions: Match decisions to check, in the order they were decided.
         group_of: Current committed component for each entity.
         blocked_partners: Keep apart partners for each entity.
-        digit_tokens: Number tokens from each entity's name.
+        names: Stored name of each entity. A member without a name is not
+            checked for numbers.
 
     Returns:
         The admitted decisions and the refused decisions, each in input order.
@@ -84,17 +87,9 @@ def admit_decisions(
         ):
             refused.append(decision)
             continue
-        left_tokens = {
-            tokens
-            for member in left_group
-            if (tokens := digit_tokens.get(member)) and tokens
-        }
-        right_tokens = {
-            tokens
-            for member in right_group
-            if (tokens := digit_tokens.get(member)) and tokens
-        }
-        if left_tokens and right_tokens and len(left_tokens | right_tokens) > 1:
+        if not numbers_compatible(
+            {names[member] for member in left_group | right_group if member in names}
+        ):
             refused.append(decision)
             continue
         admitted.append(decision)

@@ -167,19 +167,33 @@ async def _remove_names(store: GraphStore, ids: list[str]) -> None:
 class TestEntityResolutionEndToEnd:
     """What joins, and what stays apart, on a real database."""
 
+    @pytest.mark.parametrize(
+        ("left", "bridge", "right"),
+        [
+            ("Vostok 7", "Vostok", "Vostok 9"),
+            ("Class of 1837", "Class of '37", "Class of 1937"),
+        ],
+    )
     async def test_three_adds_do_not_join_names_with_different_numbers(
-        self, monkeypatch: pytest.MonkeyPatch
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        left: str,
+        bridge: str,
+        right: str,
     ) -> None:
-        """Names with different numbers stay apart even when the model joins them."""
+        """Names with different numbers stay apart even when the model joins them.
+
+        A shortened year such as '37 may join one full year, never both.
+        """
         store = build_test_store()
         await store.connect()
         # Long enough that the plain name is a near-identical spelling of each
         # numbered one.
         suffix = "".join(char for char in uuid4().hex if char.isalpha())[:8] * 5
         first, second, third = (
-            f"Vostok 7 {suffix}",
-            f"Vostok {suffix}",
-            f"Vostok 9 {suffix}",
+            f"{left} {suffix}",
+            f"{bridge} {suffix}",
+            f"{right} {suffix}",
         )
         configure_server_model(monkeypatch, join_marked(suffix))
         graph = await Graph.open(
@@ -204,7 +218,7 @@ class TestEntityResolutionEndToEnd:
                 {"names": [first, second, third]},
             )
             pairs = {frozenset((row["a"], row["b"])) for row in rows if row["active"]}
-            assert pairs
+            assert len(pairs) == 1
             assert frozenset((first, third)) not in pairs
         finally:
             await store.execute_write(

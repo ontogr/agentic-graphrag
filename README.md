@@ -261,7 +261,7 @@ Resolution decides which extracted entities name the same real-world thing.
 - **Mentions:** Each name in each passage is stored as its own entity. Equal and near-identical names are not joined automatically.
 - **Name questions:** After a job commits, the mentions of one name and of similar names are asked about together. A server LLM answers, or a client answers through `agrag_list_pending_work` and `agrag_submit_work_results`. Uncertain and unanswered mentions stay separate.
 - **Without a model:** With no LLM and no client, the questions stay pending and nothing is joined.
-- **Name gate:** A pair whose names carry different numbers, or a name longer than 80 characters, never matches.
+- **Name gate:** A pair whose names carry different numbers, or a name longer than 80 characters, never matches. A shortened year such as '37 counts as the same number as 1837 when the rest of the name is equal.
 - **Group:** Linked entities are grouped under one resolved entity.
 - **Whole graph:** `consolidate` asks the same questions about every entity and previews its matches before you apply them. `reevaluate` asks them again for the entities you name.
 

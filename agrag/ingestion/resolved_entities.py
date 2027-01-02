@@ -53,7 +53,6 @@ from agrag.ingestion.match_blocks import (
     write_keep_apart_blocks,
 )
 from agrag.ingestion.merge import compute_merge
-from agrag.ingestion.resolve.zone_classifier import DIGIT_TOKEN_PATTERN
 
 
 class Component(BaseModel):
@@ -483,7 +482,7 @@ async def _relink_remaining_parts(
                 [decision],
                 group_of=group_of,
                 blocked_partners=blocked_partners,
-                digit_tokens={},
+                names={},
             )
             for admitted_decision in admitted:
                 await _upsert_match(transaction, admitted_decision)
@@ -512,8 +511,8 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
 ) -> RebuildResult:
     """Persist admitted matches and rebuild each component they change.
 
-    Decisions that would join a keep apart pair, or groups with different
-    number tokens, are refused before any edge is written. The refetch after
+    Decisions that would join a keep apart pair, or groups whose names carry
+    conflicting numbers, are refused before any edge is written. The refetch after
     the admitted writes can return parts that are no longer connected, and
     each part gets its own resolved entity.
 
@@ -596,15 +595,11 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         for first_id, second_id in model_blocks:
             blocked_partners.setdefault(first_id, set()).add(second_id)
             blocked_partners.setdefault(second_id, set()).add(first_id)
-        digit_tokens: dict[UUID, frozenset[str]] = {
-            member_id: frozenset(DIGIT_TOKEN_PATTERN.findall(entity.name))
-            for member_id, entity in entity_by_id.items()
-        }
         admitted, refused = admit_decisions(
             decisions,
             group_of=group_of,
             blocked_partners=blocked_partners,
-            digit_tokens=digit_tokens,
+            names={key: entity.name for key, entity in entity_by_id.items()},
         )
         if all_or_nothing:
             if refused:
