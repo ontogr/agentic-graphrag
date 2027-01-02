@@ -2,7 +2,7 @@
 
 import importlib.util
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -24,8 +24,8 @@ relate_missing = importlib.util.find_spec("relate") is None
 
 
 @pytest.mark.skipif(relate_missing, reason="relate package is not installed")
-async def test_deleting_bridge_rebuilds_only_still_connected_components() -> None:
-    """Deleting B separates A and C and removes the former combined entity."""
+async def test_deleting_bridge_keeps_the_rest_of_the_group() -> None:
+    """Deleting B keeps A and C together under a new combined entity."""
     if selected_backend() != "relate":
         pytest.skip("requires the Relate backend")
 
@@ -51,7 +51,7 @@ async def test_deleting_bridge_rebuilds_only_still_connected_components() -> Non
                 NodeRecord(
                     id=chunk_id,
                     labels=[NODE_IDENTITY_LABEL, "Chunk"],
-                    properties={},
+                    properties={"index": 0},
                 )
                 for chunk_id in chunks.values()
             ],
@@ -111,21 +111,19 @@ async def test_deleting_bridge_rebuilds_only_still_connected_components() -> Non
         )
 
         assert result.removed_entity_ids == [entities["B"].id]
-        assert not any(item.resolved_entities for item in rebuilt)
-        match_rows = await store.execute_read(
-            "MATCH (a)-[match:MATCHES {active: true}]->(b) "
-            "WHERE a.id IN $ids AND b.id IN $ids "
-            "RETURN a.id AS source_id, b.id AS target_id",
-            {"ids": [str(entities["A"].id), str(entities["C"].id)]},
-        )
-        assert match_rows == []
+        pair = [str(entities["A"].id), str(entities["C"].id)]
         resolved_rows = await store.execute_read(
             "MATCH (entity)-[:RESOLVED_AS]->(resolved:ResolvedEntity) "
             "WHERE entity.id IN $ids RETURN entity.id AS entity_id, "
             "resolved.id AS resolved_id",
-            {"ids": [str(entities["A"].id), str(entities["C"].id)]},
+            {"ids": pair},
         )
-        assert resolved_rows == []
+        assert sorted(row["entity_id"] for row in resolved_rows) == sorted(pair)
+        (resolved_id,) = {row["resolved_id"] for row in resolved_rows}
+        assert resolved_id != str(former_resolved_id)
+        assert [item.id for batch in rebuilt for item in batch.resolved_entities] == [
+            UUID(resolved_id)
+        ]
         stale_rows = await store.execute_read(
             "MATCH (resolved:ResolvedEntity {id: $id}) RETURN resolved.id AS id",
             {"id": str(former_resolved_id)},
