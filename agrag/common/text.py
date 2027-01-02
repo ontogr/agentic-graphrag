@@ -61,15 +61,15 @@ _WORD_BEFORE_END_PATTERN = re.compile(r"(\w+)[.!?][\"\u201d\u2019')\]_]*$")
 
 
 def normalize_text(text: str) -> str:
-    """Return text stripped and case-folded for identity comparison.
+    """Return text case-folded, with every whitespace run as one space.
 
     Args:
         text: The text to normalize.
 
     Returns:
-        The stripped, case-folded text.
+        The case-folded text, with words separated by single spaces.
     """
-    return text.strip().casefold()
+    return " ".join(text.casefold().split())
 
 
 def sentence_spans(text: str) -> list[tuple[int, int]]:

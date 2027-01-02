@@ -26,6 +26,7 @@ from tests.integration._backend import isolated_test_store
 from tests.integration.ingestion._name_answers import (
     REBUILD_MESSAGE,
     FamilyEmbedder,
+    card_names,
     cards,
     graph_counts,
     raw_ids,
@@ -180,11 +181,15 @@ async def _descriptions_of_ends(store: GraphStore, label: str) -> tuple[str, str
 
 
 async def test_two_people_with_one_name_in_one_passage() -> None:
-    """Two same-name people stay apart, and a second extraction asks the name again."""
+    """Two same-name people stay apart, and a second extraction asks the name again.
+
+    The reply spells the first name with two spaces. The name is still one
+    person's name, so it is shown on one line.
+    """
     async with isolated_test_store() as (store, _):
         label = validate_identifier(f"Person_{uuid4().hex[:8]}")
         entities = [
-            _entity(label, "Mara Voss", _MOTHER, ref="m1"),
+            _entity(label, "Mara  Voss", _MOTHER, ref="m1"),
             _entity(label, "Mara Voss", _DAUGHTER, ref="m2"),
             _entity(label, "Lee", "Taught both Maras."),
         ]
@@ -224,6 +229,7 @@ async def test_two_people_with_one_name_in_one_passage() -> None:
         assert question.item_id.startswith("name:")
         shown = cards(question)
         assert len(shown) == 2
+        assert card_names(question) == {"Mara Voss"}
         assert {str(card["description"]) for card in shown} == {_MOTHER, _DAUGHTER}
         assert any("PARENT_OF" in str(card["relations"]) for card in shown)
 
