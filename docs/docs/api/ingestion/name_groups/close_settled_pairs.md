@@ -9,4 +9,4 @@ sidebar_label: close_settled_pairs
 close_settled_pairs(graph_store:GraphStore) -> None
 ```
 
-Close the open pairs whose ends are one thing, or kept apart, by now.
+Close the open pairs whose ends are one thing or can never be joined.

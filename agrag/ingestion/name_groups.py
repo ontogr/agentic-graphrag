@@ -50,6 +50,7 @@ from agrag.ingestion.match_blocks import (
     write_keep_apart_blocks,
 )
 from agrag.ingestion.match_questions import build_cards, save_questions
+from agrag.ingestion.resolve.zone_classifier import numbers_compatible
 from agrag.ingestion.resolved_entities import MatchDecision, write_matches_and_rebuild
 
 
@@ -75,11 +76,13 @@ class Unit:
         anchor: The entity whose name and passage the card shows.
         mention_ids: The unit's mentions of the anchor's name.
         member_ids: Every entity of the unit, other names included.
+        names: The names of the unit's entities.
     """
 
     anchor: UUID
     mention_ids: list[UUID]
     member_ids: list[UUID]
+    names: set[str]
 
 
 @dataclass(frozen=True)
@@ -107,7 +110,7 @@ class GroupQuestion:
         item_id: The id a client answers under.
         label: The entity type of all units.
         units: The numbered units, in order.
-        different: Pairs of unit numbers that a block already keeps apart.
+        different: Pairs of unit numbers that can never be joined.
         pairs: The open pairs that an answer closes. Empty for equal names.
     """
 
@@ -168,7 +171,12 @@ def _units(
         members = groups[mention_id].member_ids
         unit = units.setdefault(
             frozenset(members),
-            Unit(anchor=mention_id, mention_ids=[], member_ids=members),
+            Unit(
+                anchor=mention_id,
+                mention_ids=[],
+                member_ids=members,
+                names={member.name for member in groups[mention_id].members},
+            ),
         )
         unit.mention_ids.append(mention_id)
     return list(units.values())
@@ -177,11 +185,16 @@ def _units(
 def _different(
     units: Sequence[Unit], partners: Mapping[UUID, set[UUID]]
 ) -> list[list[int]]:
-    """Return the pairs of unit numbers that a block keeps apart."""
+    """Return the pairs of unit numbers that can never be joined.
+
+    A block keeps a pair apart, or the names of the two units carry different
+    numbers.
+    """
     return [
         [a + 1, b + 1]
         for a, b in combinations(range(len(units)), 2)
-        if any(
+        if not numbers_compatible(units[a].names | units[b].names)
+        or any(
             partners.get(member, set()) & set(units[b].member_ids)
             for member in units[a].member_ids
         )
@@ -272,7 +285,8 @@ async def open_similar_questions(
 
     Returns:
         The questions, the one that covers the most pairs of names with several
-        units first, and the pairs whose ends are one thing or kept apart by now.
+        units first, and the pairs whose ends are one thing, kept apart, or names
+        that can never be joined by now.
     """
     rows = await graph_store.execute_read(open_pairs_query(), {})
     pairs = [
@@ -304,6 +318,13 @@ async def open_similar_questions(
         pair
         for pair in pairs
         if group_of[pair.asker] == group_of[pair.candidate]
+        or not numbers_compatible(
+            {
+                m.name
+                for end in (pair.asker, pair.candidate)
+                for m in groups[end].members
+            }
+        )
         or any(
             partners.get(member, set()) & group_of[pair.candidate]
             for member in group_of[pair.asker]
@@ -715,7 +736,7 @@ async def apply_group_answer(  # noqa: PLR0911
 
 
 async def close_settled_pairs(graph_store: GraphStore) -> None:
-    """Close the open pairs whose ends are one thing, or kept apart, by now."""
+    """Close the open pairs whose ends are one thing or can never be joined."""
     _, settled = await open_similar_questions(
         graph_store, waiting=await waiting_documents(graph_store)
     )

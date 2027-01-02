@@ -24,4 +24,5 @@ always shown.
 **Returns:**
 
 - <code>list\[[GroupQuestion](GroupQuestion.md)\]</code> – The questions, the one that covers the most pairs of names with several
-- <code>list\[[OpenPair](OpenPair.md)\]</code> – units first, and the pairs whose ends are one thing or kept apart by now.
+- <code>list\[[OpenPair](OpenPair.md)\]</code> – units first, and the pairs whose ends are one thing, kept apart, or names
+- <code>tuple\[list\[[GroupQuestion](GroupQuestion.md)\], list\[[OpenPair](OpenPair.md)\]\]</code> – that can never be joined by now.
