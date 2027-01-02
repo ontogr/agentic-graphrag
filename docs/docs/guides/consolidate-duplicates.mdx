@@ -123,7 +123,7 @@ Without an LLM, the answered count stays at 0, and the script prints no groups.
 
 - `questions_asked` is the number of entities that got a list of similar entities in this pass. Questions about equal names are not counted.
 - `questions_answered` is the number of questions that the server LLM answered. It includes questions about equal names, and it is 0 in a dry run.
-- `questions_pending` is `questions_asked` minus `questions_answered`. The two counts measure different questions, so do not read it as the number of open questions.
+- `questions_pending` is the number of questions open in the graph after the call. It counts the questions about equal names and the re-evaluations, as the [pending work list](./run-the-mcp-server.mdx) counts them. Questions about similar names are not counted while a question about equal names is open. A dry run stores nothing, so it reports the questions that were open before the call.
 - `failed_llm_requests` is the number of LLM requests that raised an error. The questions of those requests stay pending.
 - `would_match` is empty, and `refused_matches` is 0. Read the joined groups from the `RESOLVED_AS` edges.
 - `applied` is `True` when the server LLM answered at least one question. `failures` lists any question whose answer was not written, and any entity whose candidates were not read.
