@@ -3,6 +3,7 @@
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
+from itertools import combinations
 from typing import Any
 from uuid import NAMESPACE_OID, UUID, uuid5
 
@@ -29,6 +30,7 @@ from agrag.cypher.resolution_read import (
     fetch_entities_with_open_evidence_query,
     fetch_entity_cluster_memberships_query,
     fetch_match_endpoints_query,
+    fetch_matches_among_ids_query,
     fetch_passage_positions_query,
     fetch_visible_nodes_query,
     list_matches_query,
@@ -346,6 +348,147 @@ async def _remove_memberships(
     )
 
 
+async def _upsert_match(
+    transaction: GraphStoreTransaction, decision: MatchDecision
+) -> None:
+    """Record one match edge inside an open transaction, active again if it existed.
+
+    Raises:
+        ValueError: One of the two entities does not exist.
+    """
+    first_id, second_id = sorted((decision.entity_a_id, decision.entity_b_id), key=str)
+    match_rows = await transaction.execute_write(
+        upsert_matches_query(),
+        {
+            "entity_a_id": str(first_id),
+            "entity_b_id": str(second_id),
+            "match_id": str(match_id_for(first_id, second_id)),
+            "comparator": decision.comparator,
+            "score": decision.score,
+            "reasoning": decision.reasoning,
+            "decided_at": decision.decided_at.isoformat(),
+            "similarity": decision.similarity,
+            "batch_id": str(decision.batch_id)
+            if decision.batch_id is not None
+            else None,
+        },
+    )
+    if not match_rows:
+        raise ValueError("Cannot rebuild a match whose entities do not exist")
+
+
+def _connected_sets(
+    nodes: set[UUID], adjacency: dict[UUID, set[UUID]]
+) -> list[set[UUID]]:
+    """Split nodes into connected sets, following only edges between those nodes.
+
+    The sets come back ordered by their smallest id.
+    """
+    remaining = set(nodes)
+    sets: list[set[UUID]] = []
+    while remaining:
+        start = min(remaining, key=str)
+        connected = {start}
+        stack = [start]
+        while stack:
+            for neighbor in adjacency[stack.pop()] & nodes:
+                if neighbor not in connected:
+                    connected.add(neighbor)
+                    stack.append(neighbor)
+        sets.append(connected)
+        remaining -= connected
+    return sets
+
+
+async def _relink_remaining_parts(
+    transaction: GraphStoreTransaction,
+    orphan_ids: set[UUID],
+    kept_ids: set[UUID],
+) -> None:
+    """Link the kept members that only the orphans connected, inside a transaction.
+
+    Two kept members are joined when they lie in one component of active matches
+    among the orphans and kept members, but not in one component of active matches
+    among the kept members alone. The new match copies the comparator and decided
+    time of the latest active match the orphans held in that component. A pair
+    with an inactive match is never linked again, and neither is a pair the
+    keep apart blocks separate. Matches are written only between parts of the
+    same component, so nothing is linked that was not already connected.
+    """
+    rows = await transaction.execute_read(
+        fetch_matches_among_ids_query(),
+        {"ids": sorted(str(entity_id) for entity_id in orphan_ids | kept_ids)},
+    )
+    adjacency: dict[UUID, set[UUID]] = defaultdict(set)
+    inactive_pairs: set[frozenset[UUID]] = set()
+    removed_links: list[MatchDecision] = []
+    for row in rows:
+        first_id = UUID(str(row["entity_a_id"]))
+        second_id = UUID(str(row["entity_b_id"]))
+        if not row["active"]:
+            inactive_pairs.add(frozenset((first_id, second_id)))
+            continue
+        adjacency[first_id].add(second_id)
+        adjacency[second_id].add(first_id)
+        if first_id in orphan_ids or second_id in orphan_ids:
+            removed_links.append(
+                MatchDecision(
+                    entity_a_id=first_id,
+                    entity_b_id=second_id,
+                    comparator=str(row["comparator"]),
+                    decided_at=datetime.fromisoformat(str(row["decided_at"])),
+                )
+            )
+    if not removed_links:
+        return
+    blocked_partners = await fetch_blocked_partners(
+        transaction, sorted(kept_ids, key=str)
+    )
+    for component in _connected_sets(orphan_ids | kept_ids, adjacency):
+        if not component & orphan_ids:
+            continue
+        parts = _connected_sets(component & kept_ids, adjacency)
+        if len(parts) < 2:
+            continue
+        latest = max(
+            (link for link in removed_links if link.entity_a_id in component),
+            key=lambda link: link.decided_at,
+        )
+        group_of: dict[UUID, set[UUID]] = {
+            member_id: part for part in parts for member_id in part
+        }
+        for first_part, second_part in combinations(parts, 2):
+            first_member = next(iter(first_part))
+            second_member = next(iter(second_part))
+            if group_of[first_member] is group_of[second_member]:
+                continue
+            pair = next(
+                (
+                    (first_id, second_id)
+                    for first_id in sorted(first_part, key=str)
+                    for second_id in sorted(second_part, key=str)
+                    if frozenset((first_id, second_id)) not in inactive_pairs
+                ),
+                None,
+            )
+            if pair is None:
+                continue
+            decision = MatchDecision(
+                entity_a_id=pair[0],
+                entity_b_id=pair[1],
+                comparator=latest.comparator,
+                decided_at=latest.decided_at,
+            )
+            admitted, _ = admit_decisions(
+                [decision],
+                group_of=group_of,
+                blocked_partners=blocked_partners,
+                digit_tokens={},
+            )
+            for admitted_decision in admitted:
+                await _upsert_match(transaction, admitted_decision)
+
+
 def _raise_for_write_failure(result: UpsertResult | None) -> None:
     """Raise when a graph-store bulk write reports isolated failures."""
     if result is None or not result.failures:
@@ -471,27 +614,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                     transaction, model_blocks, block_source=BlockSource.MODEL
                 )
         for decision in admitted:
-            first_id, second_id = sorted(
-                (decision.entity_a_id, decision.entity_b_id), key=str
-            )
-            match_rows = await transaction.execute_write(
-                upsert_matches_query(),
-                {
-                    "entity_a_id": str(first_id),
-                    "entity_b_id": str(second_id),
-                    "match_id": str(match_id_for(first_id, second_id)),
-                    "comparator": decision.comparator,
-                    "score": decision.score,
-                    "reasoning": decision.reasoning,
-                    "decided_at": decision.decided_at.isoformat(),
-                    "similarity": decision.similarity,
-                    "batch_id": str(decision.batch_id)
-                    if decision.batch_id is not None
-                    else None,
-                },
-            )
-            if not match_rows:
-                raise ValueError("Cannot rebuild a match whose entities do not exist")
+            await _upsert_match(transaction, decision)
         admitted_seeds = list(
             dict.fromkeys(
                 str(entity_id)
@@ -822,6 +945,12 @@ async def prune_orphaned_entities(
     aliases are deleted too, so re-ingesting a pruned name starts clean instead
     of colliding with an alias that points at a missing node.
 
+    Before the delete, remaining members that only the deleted entities
+    connected are matched to each other, so a group stays together when the
+    entity that linked it is removed. The relink and the delete run in one
+    transaction under the match write lock. Pairs kept apart, and pairs with an
+    inactive match, are never matched.
+
     A group that loses every member is deleted. The remaining members of the
     other groups are returned as ``seed_ids``, and the caller rebuilds those
     groups. They are first recorded on the job that prunes, so a run that stops
@@ -863,10 +992,20 @@ async def prune_orphaned_entities(
         await graph_store.execute_write(
             delete_resolved_entities_query(), {"ids": emptied}
         )
-    deleted_rows = await graph_store.execute_write(
-        delete_entities_query(), {"ids": sorted(orphans)}
-    )
-    removed = _uuid_list(deleted_rows, "entity_id")
+
+    async def relink_and_delete(transaction: GraphStoreTransaction) -> list[UUID]:
+        await acquire_match_write_lock(transaction)
+        await _relink_remaining_parts(
+            transaction,
+            {UUID(item) for item in orphans},
+            {UUID(item) for item in seed_ids},
+        )
+        deleted_rows = await transaction.execute_write(
+            delete_entities_query(), {"ids": sorted(orphans)}
+        )
+        return _uuid_list(deleted_rows, "entity_id")
+
+    removed = await graph_store.run_in_transaction(relink_and_delete)
     await graph_store.execute_write(
         delete_merge_aliases_for_entities_query(),
         {"ids": [str(entity_id) for entity_id in removed]},

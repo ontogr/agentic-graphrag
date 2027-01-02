@@ -37,8 +37,9 @@ from agrag.ingestion.resolved_entities import (
 )
 from agrag.ingestion.settings import ExtractionSettings
 from tests.conftest import FAKE_EMBEDDING_DIMENSIONS
-from tests.integration._backend import build_test_store
+from tests.integration._backend import build_test_store, isolated_test_store
 from tests.integration._matching import configure_server_model, join_first_two
+from tests.integration.ingestion.test_schema_change_update import _KeywordExtractor
 
 
 neo4j_missing = importlib.util.find_spec("neo4j") is None
@@ -494,3 +495,58 @@ class TestDeletionPruningIntegration:
                 },
             )
             await store.close()
+
+    async def test_removing_the_linking_mention_keeps_the_group_together(
+        self,
+    ) -> None:
+        """Two members matched only through a removed mention stay one group."""
+        async with isolated_test_store() as (store, _):
+            graph = await Graph.open(
+                schema=DEFAULT_SCHEMA,
+                graph_store=store,
+                embedder=_KeywordEmbedder(),
+                extractor=_KeywordExtractor(
+                    {
+                        "k0": ("Person", "Quasar Vale"),
+                        "k1": ("Person", "Nebula Ross"),
+                        "k2": ("Person", "Pulsar Ito"),
+                    }
+                ),
+                extraction_settings=ExtractionSettings(mode="gliner", client_work=True),
+            )
+            await graph.add(
+                documents=[
+                    _document("doc-a", "k0 walked in."),
+                    _document("doc-b", "k1 sailed out."),
+                    _document("doc-center", "k2 joined both."),
+                ]
+            )
+            ids = await _entity_ids_by_name(
+                store, ["Quasar Vale", "Nebula Ross", "Pulsar Ito"]
+            )
+            now = datetime.now(UTC)
+            await write_matches_and_rebuild(
+                [
+                    MatchDecision(
+                        entity_a_id=ids[kept],
+                        entity_b_id=ids["Pulsar Ito"],
+                        comparator="fuzzy_fast_path",
+                        decided_at=now,
+                    )
+                    for kept in ("Quasar Vale", "Nebula Ross")
+                ],
+                graph_store=store,
+                schema=DEFAULT_SCHEMA,
+                members=[
+                    Entity(id=ids[name], label="Person", name=name) for name in ids
+                ],
+            )
+
+            await graph.delete_document("doc-center")
+
+            groups = await store.execute_read(
+                "MATCH (r:ResolvedEntity) RETURN r.member_ids AS members", {}
+            )
+            assert [sorted(map(str, row["members"])) for row in groups] == [
+                sorted(str(ids[name]) for name in ("Quasar Vale", "Nebula Ross"))
+            ]
