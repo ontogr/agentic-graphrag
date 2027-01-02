@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from itertools import combinations
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -10,6 +11,7 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import (
     PendingWorkItem,
     PendingWorkKind,
+    SubmitOutcome,
     WorkResult,
 )
 from agrag.common.data_models.document_run import DocumentRunState
@@ -19,6 +21,7 @@ from agrag.common.data_models.resolved_entity import RESOLVED_ENTITY_LABEL
 from agrag.cypher.entities import validate_identifier
 from agrag.embedding.base import Embedder
 from agrag.graphdb.base import GraphStore
+from agrag.graphdb.entity_groups import read_entity_groups
 from agrag.ingestion import name_groups
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
@@ -28,6 +31,7 @@ from tests.integration.ingestion._name_answers import (
     SIMILAR_PREFIX,
     card_names,
     cards,
+    raw_ids,
     sorted_together,
     submit_groups,
 )
@@ -119,6 +123,51 @@ async def _answer(graph: Graph, item: PendingWorkItem, same: Sequence[str]) -> N
     """Submit one answer that joins the named cards and keeps the others apart."""
     outcome = await submit_groups(graph, item, sorted_together(item, same))
     assert outcome.accepted == 1
+
+
+async def _same(
+    graph: Graph, item: PendingWorkItem, same: Sequence[str]
+) -> SubmitOutcome:
+    """Submit a re-evaluation answer that names the candidates that are the same."""
+    candidates = cast(list[dict[str, object]], item.input["candidates"])
+    numbers = {str(card["name"]): int(str(card["number"])) for card in candidates}
+    return await graph.submit_work_results(
+        PendingWorkKind.MATCH_VERIFICATION,
+        [
+            WorkResult(
+                item_id=item.item_id,
+                content_version=item.content_version,
+                output={"same": [numbers[name] for name in same]},
+            )
+        ],
+    )
+
+
+async def _reevaluated_fair(
+    store: GraphStore, label: str
+) -> tuple[Graph, PendingWorkItem]:
+    """Join "Fair" with "Fair of 1837", then re-evaluate it beside two later forms.
+
+    The later forms are answered as not joined, so no keep apart block holds back
+    a join in the test.
+    """
+    names = ["Fair", "Fair of 1837", "Fair of 1838", "Fair of 1839"]
+    graph = await _open(store, label, names, client_work=True)
+    await _ingest(graph, "doc-fair", "k0")
+    await _ingest(graph, "doc-1837", "k1")
+    await _answer(graph, (await _pending(graph))[0], names[:2])
+    await _ingest(graph, "doc-1838", "k2")
+    await _ingest(graph, "doc-1839", "k3")
+    for item in await _pending(graph):
+        uncertain = [int(str(card["number"])) for card in cards(item)]
+        outcome = await submit_groups(graph, item, [], uncertain=uncertain)
+        assert outcome.accepted == 1
+    entities = [
+        entity for name in names for entity in await raw_ids(store, label, name)
+    ]
+    await graph.reevaluate(entities)
+    (item,) = await _pending(graph)
+    return graph, item
 
 
 def _asked_pairs(items: list[PendingWorkItem]) -> set[frozenset[str]]:
@@ -546,3 +595,43 @@ class TestResolutionQuestions:
 
             assert await _active_matches(store, label, *names[2:]) == 1
             assert await _pending(graph) == []
+
+    async def test_reevaluation_answer_moves_a_join_to_another_candidate(
+        self,
+    ) -> None:
+        """A re-evaluation answer that names another candidate replaces the join."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph, item = await _reevaluated_fair(store, label)
+
+            outcome = await _same(graph, item, ["Fair of 1838"])
+            assert outcome.accepted == 1
+
+            assert await _pending(graph) == []
+            (fair,) = await raw_ids(store, label, "Fair")
+            (old,) = await raw_ids(store, label, "Fair of 1837")
+            (new,) = await raw_ids(store, label, "Fair of 1838")
+            groups = await read_entity_groups(store, [fair, old, new])
+            assert set(groups[fair].member_ids) == {fair, new}
+            assert groups[old].member_ids == [old]
+
+    async def test_reevaluation_answer_that_cannot_join_saves_nothing(self) -> None:
+        """A re-evaluation answer joining forms with different numbers is refused."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph, item = await _reevaluated_fair(store, label)
+            ids = [
+                *await raw_ids(store, label, "Fair"),
+                *await raw_ids(store, label, "Fair of 1837"),
+                *await raw_ids(store, label, "Fair of 1838"),
+                *await raw_ids(store, label, "Fair of 1839"),
+            ]
+            before = await read_entity_groups(store, ids)
+
+            outcome = await _same(graph, item, ["Fair of 1838", "Fair of 1839"])
+            assert outcome.accepted == 0
+            assert [error.path for error in outcome.errors] == ["output"]
+
+            listed = await _pending(graph)
+            assert [question.item_id for question in listed] == [item.item_id]
+            assert await read_entity_groups(store, ids) == before

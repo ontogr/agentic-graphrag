@@ -26,6 +26,7 @@ from agrag.cypher.match_blocks import list_keep_apart_query
 from agrag.cypher.relations import mark_relation_texts_query
 from agrag.cypher.resolution_read import (
     fetch_active_match_neighbors_query,
+    fetch_active_matches_among_ids_query,
     fetch_committed_component_decided_at_query,
     fetch_entities_with_open_evidence_query,
     fetch_entity_cluster_memberships_query,
@@ -505,46 +506,55 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
     schema: GraphSchema,
     members: list[Entity],
     model_blocks: Sequence[tuple[UUID, UUID]] = (),
+    remove_pairs: Sequence[tuple[UUID, UUID]] = (),
     pending_check: Callable[[GraphStoreTransaction], Awaitable[None]] | None = None,
     all_or_nothing: bool = False,
     on_written: Callable[[GraphStoreTransaction], Awaitable[None]] | None = None,
 ) -> RebuildResult:
-    """Persist admitted matches and rebuild each component they change.
+    """Persist admitted matches, remove others, and rebuild the groups they change.
 
-    Decisions that would join a keep apart pair, or groups whose names carry
-    conflicting numbers, are refused before any edge is written. The refetch after
-    the admitted writes can return parts that are no longer connected, and
-    each part gets its own resolved entity.
+    Each decision is checked against the group it would join. A decision that
+    would join a keep apart pair, or a group whose names carry conflicting
+    numbers, is refused before any edge is written. Matches between the two ends
+    of a ``remove_pairs`` entry are deactivated. The check then uses the groups
+    as they are without those matches, so two ends that stay connected through
+    another entity remain one group.
 
-    The checks, matches and resolved entities are written in one transaction.
+    The checks, matches, removals and resolved entities are written in one
+    transaction. Each group that still has two or more entities gets a resolved
+    entity. An entity left alone has none.
 
     With ``all_or_nothing``, the admission check runs before any write, and
     a refused decision leaves the store unchanged.
 
     Args:
-        decisions: The confirmed matches to persist.
+        decisions: The confirmed matches to persist. May be empty when
+            ``remove_pairs`` is given.
         graph_store: Where matches and resolved entities are written.
         schema: The schema the members belong to.
         members: The component members the resolved node is computed from.
         model_blocks: Fresh no-match pairs to record as model blocks before
             the admission check runs.
+        remove_pairs: Pairs of entities whose active match this call
+            deactivates, in either direction.
         pending_check: Runs in that transaction under the match write lock,
             before the first write. It raises to abort the write.
         all_or_nothing: When True and a decision is refused, nothing is
             written. The result then holds only ``refused_decisions``.
-        on_written: Runs in the same transaction after the resolved entities
-            are written. It is skipped when nothing was written.
+        on_written: Runs last in the same transaction, after the resolved
+            entities are written. It is skipped when a decision was refused and
+            no resolved entity was rebuilt.
 
     Returns:
         The rebuilt resolved entities and the decisions the admission check
         refused.
 
     Raises:
-        ValueError: No decisions are supplied, or a decision references a
-            member outside the supplied component.
+        ValueError: No decisions and no removed pairs are supplied, or a
+            decision references a member outside the supplied component.
     """
-    if not decisions:
-        raise ValueError("At least one match decision is required")
+    if not decisions and not remove_pairs:
+        raise ValueError("At least one match decision or removed pair is required")
     members = sorted(members, key=lambda member: str(member.id))
     member_ids = {member.id for member in members}
     if any(
@@ -556,9 +566,10 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         )
 
     await graph_store.register_relation_types([RESOLVED_AS])
-    decided_at = max(decision.decided_at for decision in decisions)
+    decided_at = max((decision.decided_at for decision in decisions), default=None)
+    removed = {frozenset(pair) for pair in remove_pairs}
 
-    async def prepare(  # noqa: PLR0912
+    async def prepare(  # noqa: PLR0912, PLR0915
         transaction: GraphStoreTransaction,
     ) -> tuple[list[list[Entity]], list[MatchDecision]]:
         await acquire_match_write_lock(transaction)
@@ -568,14 +579,15 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             await write_keep_apart_blocks(
                 transaction, model_blocks, block_source=BlockSource.MODEL
             )
-        seed_ids = list(
-            dict.fromkeys(
-                str(entity_id)
-                for decision in decisions
-                for entity_id in (decision.entity_a_id, decision.entity_b_id)
-            )
+        decision_ids = [
+            str(entity_id)
+            for decision in decisions
+            for entity_id in (decision.entity_a_id, decision.entity_b_id)
+        ]
+        removed_ids = [str(entity_id) for pair in remove_pairs for entity_id in pair]
+        components = await fetch_active_component_members(
+            transaction, [*decision_ids, *removed_ids]
         )
-        components = await fetch_active_component_members(transaction, seed_ids)
         entity_by_id = {member.id: member for member in members}
         groups: list[set[UUID]] = []
         for component in components:
@@ -587,6 +599,23 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                 entity_by_id[entity.id] = entity
                 group.add(entity.id)
             groups.append(group)
+        component_ids = {member_id for group in groups for member_id in group}
+        removed_matches: list[UUID] = []
+        if removed:
+            active = await transaction.execute_read(
+                fetch_active_matches_among_ids_query(),
+                {"ids": sorted(str(member_id) for member_id in component_ids)},
+            )
+            adjacency: dict[UUID, set[UUID]] = defaultdict(set)
+            for row in active:
+                first_id = UUID(str(row["entity_a_id"]))
+                second_id = UUID(str(row["entity_b_id"]))
+                if frozenset((first_id, second_id)) in removed:
+                    removed_matches.append(UUID(str(row["match_id"])))
+                    continue
+                adjacency[first_id].add(second_id)
+                adjacency[second_id].add(first_id)
+            groups = _connected_sets(component_ids, adjacency)
         group_of: dict[UUID, set[UUID]] = {}
         for group in groups:
             for member_id in group:
@@ -608,16 +637,27 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
                 await write_keep_apart_blocks(
                     transaction, model_blocks, block_source=BlockSource.MODEL
                 )
+        for match_id in removed_matches:
+            await transaction.execute_write(
+                deactivate_match_query(), {"match_id": str(match_id)}
+            )
         for decision in admitted:
             await _upsert_match(transaction, decision)
-        admitted_seeds = list(
-            dict.fromkeys(
-                str(entity_id)
-                for decision in admitted
-                for entity_id in (decision.entity_a_id, decision.entity_b_id)
+        # Not only when a match was removed: an earlier write that stopped partway
+        # can have removed the match and left the memberships.
+        if remove_pairs:
+            await _remove_memberships(
+                transaction,
+                [str(member_id) for member_id in sorted(component_ids, key=str)],
             )
+        admitted_seeds = [
+            str(entity_id)
+            for decision in admitted
+            for entity_id in (decision.entity_a_id, decision.entity_b_id)
+        ]
+        components = await fetch_active_component_members(
+            transaction, [*admitted_seeds, *removed_ids]
         )
-        components = await fetch_active_component_members(transaction, admitted_seeds)
         parts: dict[frozenset[UUID], list[Entity]] = {}
         for component in components:
             part_ids: set[UUID] = set()
@@ -667,7 +707,7 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
             if len(part) >= 2
         ]
         result = await persist(transaction, computed, refused)
-        if on_written is not None and computed:
+        if on_written is not None and (computed or not refused):
             await on_written(transaction)
         return result
 
