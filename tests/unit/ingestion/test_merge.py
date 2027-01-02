@@ -7,7 +7,7 @@ rules, description joining, property merging, and full merge-plan computation.
 from collections.abc import Callable
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
-from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -218,41 +218,29 @@ class TestComputeMerge:
         assert plan.survivor.name == "Ada"
         assert mention.chunk_id in plan.survivor.source_chunk_ids
 
-    async def test_job_id_replays_same_survivor_id(self) -> None:
-        """Same job id replays the same new-entity id."""
-        job_id = uuid4()
+    async def test_same_mention_gives_the_same_new_id(self) -> None:
+        """The same mention in the same passage gives the same new-entity id."""
         chunk_id = uuid4()
         plan_a = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Ada", chunk_id=chunk_id)],
             schema=_schema(),
-            job_id=job_id,
         )
         plan_b = await compute_merge(
             existing_entities=[],
             mentions=[_mention(text="Ada", chunk_id=chunk_id)],
             schema=_schema(),
-            job_id=job_id,
         )
-        expected = uuid5(
-            NAMESPACE_OID, f"CutoverJob:{job_id}:{plan_a.survivor.merge_key}"
-        )
-        assert plan_a.survivor.id == plan_b.survivor.id == expected
+        assert plan_a.survivor.id == plan_b.survivor.id
 
-    @pytest.mark.parametrize(
-        "job_id",
-        [None, UUID("00000000-0000-0000-0000-00000000000a")],
-        ids=["no-job", "job"],
-    )
-    async def test_keeps_id_when_one_existing(self, job_id: UUID | None) -> None:
-        """One existing keeps its id, with or without a job id."""
+    async def test_keeps_id_when_one_existing(self) -> None:
+        """One existing entity keeps its id."""
         existing = _entity(name="Ada")
         mention = _mention(text="Ada")
         plan = await compute_merge(
             existing_entities=[existing],
             mentions=[mention],
             schema=_schema(),
-            job_id=job_id,
         )
         assert plan.survivor.id == existing.id
         # created_at preserved

@@ -286,23 +286,19 @@ def _stored_labels(schema: GraphSchema, label: str) -> list[str]:
     return [label]
 
 
-def _new_survivor_id(merge_key: str, job_id: UUID | str | None) -> UUID:
+def _new_survivor_id(merge_key: str) -> UUID:
     """Return the id for a brand-new merge survivor.
 
-    Inside a Cutover Job the id derives from (job_id, merge_key), so
-    replaying the job after a crash reproduces the same id instead of
-    minting a duplicate. Outside a job it stays random.
+    The id derives from the merge key alone, so adding the same passage again
+    gives the same id.
 
     Args:
         merge_key: The raw entity key of the survivor, from ``raw_entity_key``.
-        job_id: The Cutover Job id, or None outside a job.
 
     Returns:
         The survivor id.
     """
-    if job_id is None:
-        return uuid4()
-    return uuid5(NAMESPACE_OID, f"CutoverJob:{job_id}:{merge_key}")
+    return uuid5(NAMESPACE_OID, f"Entity:{merge_key}")
 
 
 async def compute_merge(  # noqa: PLR0912, PLR0915
@@ -311,7 +307,6 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
     mentions: list[ExtractedEntity],
     schema: GraphSchema,
     rules: PropertyRules | None = None,
-    job_id: UUID | str | None = None,
 ) -> MergePlan:
     """Compute how existing_entities and mentions combine into one Entity.
 
@@ -328,10 +323,6 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
         rules: Per-property conflict resolution. Defaults to keep_first. The
             name is always a single string: under merge_all it takes the
             canonical entity's name, or the first mention's when none exists.
-        job_id: The Cutover Job this merge runs under. A brand-new entity
-            derives its id from (job_id, merge_key) instead of uuid4, so
-            replaying the job after a crash reproduces the same id. None
-            keeps today's random-id behavior for callers outside a job.
 
     Returns:
         The computed MergePlan.
@@ -413,8 +404,7 @@ async def compute_merge(  # noqa: PLR0912, PLR0915
                 mentions[0].chunk_id,
                 occurrence,
                 extraction_id=extraction_id,
-            ),
-            job_id,
+            )
         )
     )
     base_merge_count = survivor_base.merge_count if survivor_base is not None else 0

@@ -196,7 +196,6 @@ async def _merge_mention_groups(
                     existing_entities=existing_for_group,
                     mentions=group_mentions,
                     schema=graph_schema,
-                    job_id=stage_context.job_id,
                 )
             except Exception as exc:  # noqa: BLE001
                 if stage_context.error_policy is ErrorPolicy.RAISE:
