@@ -1185,6 +1185,10 @@ class TestClientEnrichmentWork:
             assert report.matches_added == []
             assert report.questions_pending == 1
             assert model.asked == []
+            dry_run = await graph.consolidate(apply=False)
+            assert dry_run.questions_pending == 1
+            applied = await graph.consolidate(apply=True)
+            assert applied.questions_pending == 1
         finally:
             await store.execute_write("MATCH (n:Person) DETACH DELETE n")
             await store.close()

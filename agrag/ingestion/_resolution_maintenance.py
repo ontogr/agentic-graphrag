@@ -11,7 +11,11 @@ from uuid import UUID
 
 from opentelemetry.trace import Tracer
 
-from agrag.common.data_models.client_enrichment import ItemStatus, PendingItem
+from agrag.common.data_models.client_enrichment import (
+    EnrichmentKind,
+    ItemStatus,
+    PendingItem,
+)
 from agrag.common.data_models.entity import Entity
 from agrag.common.data_models.graph_schema import GraphSchema
 from agrag.common.data_models.resolved_entity import BlockSource, ResolvedEntity
@@ -34,6 +38,7 @@ from agrag.graphdb.serialize import parse_entity_node
 from agrag.ingestion.client_work.enrichment import (
     ENRICHMENT_PAGE_CHARS,
     GROUP_RULES,
+    count_enrichment_items,
 )
 from agrag.ingestion.extract import load_extraction_llm_settings
 from agrag.ingestion.match_questions import (
@@ -681,13 +686,19 @@ async def consolidate(
                 tracer=tracer,
                 skipped=set(),
             )
+        _, open_name_questions_count = await list_group_items(
+            graph_store, limit=0, max_chars=0, schema=schema
+        )
+        open_questions = open_name_questions_count + await count_enrichment_items(
+            EnrichmentKind.MATCH_VERIFICATION, graph_store
+        )
         return ConsolidationReport(
             would_match=run.matches,
             applied=run.applied or server.answered > 0,
             failures=[*run.failures, *server.failures],
             questions_asked=run.asked,
             questions_answered=server.answered,
-            questions_pending=run.asked - server.answered,
+            questions_pending=open_questions,
             failed_llm_requests=server.failed_calls,
             refused_matches=len(run.refused),
         )
