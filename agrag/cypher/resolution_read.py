@@ -37,6 +37,28 @@ def fetch_visible_nodes_query() -> str:
     )
 
 
+def fetch_passage_positions_query() -> str:
+    """Build Cypher returning where each entity is mentioned in current documents.
+
+    Returns:
+        Parameterized Cypher expecting $ids (list of string ids). Returns one row
+        per committed mention with the ``entity_id``, the ``document_key`` and
+        the passage's ``chunk_index``.
+    """
+    return (
+        "UNWIND $ids AS id "
+        f"MATCH (n:{NODE_IDENTITY_LABEL} {{id: id}})"
+        f"<-[mention:MENTIONED_IN]-(chunk:{NODE_IDENTITY_LABEL}:Chunk) "
+        f"MATCH (document:{NODE_IDENTITY_LABEL}:Document)-[part:{HAS_PART}]->(chunk) "
+        f"WHERE part.invalid_at IS NULL AND {pending_filter_clause('part')} "
+        f"AND {pending_filter_clause('document')} "
+        f"AND {pending_filter_clause('mention')} "
+        f"AND {pending_filter_clause('chunk')} AND {pending_filter_clause('n')} "
+        "RETURN n.id AS entity_id, document.document_key AS document_key, "
+        "chunk.index AS chunk_index"
+    )
+
+
 def fetch_active_match_neighbors_query() -> str:
     """Build Cypher returning the committed entities one active match away.
 

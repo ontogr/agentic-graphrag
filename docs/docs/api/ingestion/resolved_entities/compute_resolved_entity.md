@@ -10,3 +10,6 @@ compute_resolved_entity(members:list[Entity], schema:GraphSchema) -> ResolvedEnt
 ```
 
 Compute a resolved entity from its current member data only.
+
+The description joins the members in the order given, so callers pass the
+members in text order. The stored member ids are sorted by id.

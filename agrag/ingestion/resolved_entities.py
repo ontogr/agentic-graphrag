@@ -29,6 +29,7 @@ from agrag.cypher.resolution_read import (
     fetch_entities_with_open_evidence_query,
     fetch_entity_cluster_memberships_query,
     fetch_match_endpoints_query,
+    fetch_passage_positions_query,
     fetch_visible_nodes_query,
     list_matches_query,
 )
@@ -248,14 +249,47 @@ def match_id_for(entity_a_id: UUID, entity_b_id: UUID) -> UUID:
     return uuid5(NAMESPACE_OID, f"MATCHES:{first}:{second}")
 
 
+async def _in_text_order(
+    transaction: GraphStoreTransaction, members: list[Entity]
+) -> list[Entity]:
+    """Return the members in the order their first passages appear in the text.
+
+    A member's place is its earliest committed passage, by document key and
+    chunk index. A member with no committed passage goes last. Ties are broken
+    by id.
+    """
+    rows = await transaction.execute_read(
+        fetch_passage_positions_query(),
+        {"ids": [str(member.id) for member in members]},
+    )
+    first_passage: dict[UUID, tuple[str, int]] = {}
+    for row in rows:
+        entity_id = UUID(str(row["entity_id"]))
+        position = (str(row["document_key"]), int(row["chunk_index"]))
+        current = first_passage.get(entity_id)
+        if current is None or position < current:
+            first_passage[entity_id] = position
+    return sorted(
+        members,
+        key=lambda member: (
+            member.id not in first_passage,
+            first_passage.get(member.id, ("", 0)),
+            str(member.id),
+        ),
+    )
+
+
 async def compute_resolved_entity(
     members: list[Entity],
     schema: GraphSchema,
 ) -> ResolvedEntity:
-    """Compute a resolved entity from its current member data only."""
+    """Compute a resolved entity from its current member data only.
+
+    The description joins the members in the order given, so callers pass the
+    members in text order. The stored member ids are sorted by id.
+    """
     if len(members) < 2:
         raise ValueError("A resolved entity requires at least two members")
-    members = sorted(members, key=lambda member: str(member.id))
     labels = {member.label for member in members}
     if len(labels) != 1:
         raise ValueError("Resolved entity members must share a label")
@@ -271,7 +305,7 @@ async def compute_resolved_entity(
                 name=member.name,
                 passage_count=len(member.source_chunk_ids),
             )
-            for member in members
+            for member in sorted(members, key=lambda member: str(member.id))
         ]
     )
     return ResolvedEntity(
@@ -506,7 +540,9 @@ async def write_matches_and_rebuild(  # noqa: PLR0915
         parts, refused = await prepare(transaction)
         computed = [
             (
-                await compute_resolved_entity(part, schema),
+                await compute_resolved_entity(
+                    await _in_text_order(transaction, part), schema
+                ),
                 part,
             )
             for part in parts
@@ -583,7 +619,9 @@ async def rebuild_resolved_entities(
                 for row in decided_at_rows
                 if row.get("decided_at") is not None
             ]
-            resolved = await compute_resolved_entity(members, schema)
+            resolved = await compute_resolved_entity(
+                await _in_text_order(transaction, members), schema
+            )
             await _write_resolved_entity(
                 transaction,
                 resolved,
@@ -714,7 +752,9 @@ async def deactivate_match_and_rebuild(  # noqa: PLR0915
         ):
             if len(members) < 2:
                 continue
-            resolved = await compute_resolved_entity(members, schema)
+            resolved = await compute_resolved_entity(
+                await _in_text_order(transaction, members), schema
+            )
             _raise_for_write_failure(
                 await transaction.upsert_nodes(
                     RESOLVED_ENTITY_LABEL, [resolved.to_node_record()]
