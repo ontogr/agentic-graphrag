@@ -688,10 +688,12 @@ separately, and each invalid result is returned in `errors` with its
 reason. Conflicting results for one item id refuse that item only. A
 result that becomes stale can be refused after earlier results are saved.
 An identical repeat changes nothing. Enrichment items are applied one at
-a time; earlier results may be committed if a later item raises. An
-extraction result stays accepted when a failure follows its commit, such
-as a match question that could not be stored. That failure is listed in
-`post_commit_failures`. Check `accepted`, `errors` and
+a time; earlier results may be committed if a later item raises. A saved
+result stays saved when a step after its commit fails, such as a match
+question that could not be stored or the external vector copy of a
+community report. That failure is listed in `post_commit_failures` with
+the item id of its result, or with `None` when the step follows the
+whole submission. Check `accepted`, `errors` and
 `post_commit_failures`, and resubmit refused items.
 
 **Parameters:**
@@ -702,7 +704,7 @@ as a match question that could not be stored. That failure is listed in
 **Returns:**
 
 - <code>[SubmitOutcome](../../common/data_models/client_work/SubmitOutcome.md)</code> – The number of applied results, one error per refused result, and one
-- <code>[SubmitOutcome](../../common/data_models/client_work/SubmitOutcome.md)</code> – entry per failure after an applied extraction result was saved.
+- <code>[SubmitOutcome](../../common/data_models/client_work/SubmitOutcome.md)</code> – entry per failure after a result was saved.
 
 ## `update` \{#agrag-ingestion-graph-Graph-update}
 

@@ -973,12 +973,16 @@ class TestClientEnrichmentWork:
                 "vector_sync": sync,
             }
             vector_store.fail_next_upsert = True
-            with pytest.raises(RuntimeError, match="external vector sync failed"):
-                await apply_community_report(store, **apply_kwargs)
+            first = await apply_community_report(store, **apply_kwargs)
 
+            assert first["status"] == "applied"
+            assert [failure.error_type for failure in first["failures"]] == [
+                "VectorStoreError"
+            ]
             retry = await apply_community_report(store, **apply_kwargs)
 
             assert retry["status"] == "unchanged"
+            assert retry["failures"] == []
             hits = await vector_store.search(
                 VectorKind.COMMUNITY, [0.25] * FAKE_EMBEDDING_DIMENSIONS, limit=10
             )
@@ -989,6 +993,129 @@ class TestClientEnrichmentWork:
             await store.execute_write(f"MATCH (n:{COMMUNITY_LABEL}) DETACH DELETE n")
             await store.execute_write(f"MATCH (n:{label}) DETACH DELETE n")
             await store.close()
+
+    async def test_failed_vector_copy_is_named_under_its_report(self) -> None:
+        """A failed vector copy is named under its report, and both reports save."""
+        vector_store = FakeVectorStore(collection_prefix=uuid4().hex[:8])
+        await vector_store.initialize()
+        await vector_store.ensure_collection(
+            VectorKind.COMMUNITY,
+            dimensions=FAKE_EMBEDDING_DIMENSIONS,
+            distance=Distance.COSINE,
+        )
+        report = {
+            "title": "A report",
+            "summary": "Ada and Grace work here",
+            "rating": 5.0,
+            "rating_explanation": "small group",
+            "findings": [],
+        }
+        try:
+            async with isolated_test_store() as (store, _):
+                label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+                graph = await Graph.open(
+                    schema=_schema(label),
+                    graph_store=store,
+                    embedder=_FixedEmbedder(),
+                    vector_store=vector_store,
+                    extractor=_KeywordExtractor({}),
+                    extraction_settings=ExtractionSettings(
+                        mode="gliner", client_work=True
+                    ),
+                )
+                members = [
+                    Entity(id=uuid4(), label=label, name=name)
+                    for name in ("Ada", "Grace")
+                ]
+                communities = [
+                    Community(
+                        id=uuid4(),
+                        title="",
+                        summary="",
+                        rating=0.0,
+                        rating_explanation="",
+                        member_ids=[member.id],
+                        internal_weight=7.0,
+                        report_source="pending",
+                    )
+                    for member in members
+                ]
+                await store.upsert_nodes(
+                    label, [member.to_node_record() for member in members]
+                )
+                await store.upsert_nodes(
+                    COMMUNITY_LABEL,
+                    [community.to_node_record() for community in communities],
+                )
+                items = (
+                    await graph.list_pending_work(
+                        PendingWorkKind.COMMUNITY_REPORT, limit=8
+                    )
+                ).items
+
+                vector_store.fail_next_upsert = True
+                outcome = await graph.submit_work_results(
+                    PendingWorkKind.COMMUNITY_REPORT,
+                    [
+                        WorkResult(
+                            item_id=item.item_id,
+                            content_version=item.content_version,
+                            output=report,
+                        )
+                        for item in items
+                    ],
+                )
+
+                assert outcome.accepted == 2
+                assert outcome.errors == []
+                assert [
+                    failure.item_id for failure in outcome.post_commit_failures
+                ] == [items[0].item_id]
+                remaining = await graph.list_pending_work(
+                    PendingWorkKind.COMMUNITY_REPORT, limit=8
+                )
+                assert remaining.items == []
+        finally:
+            await vector_store.delete_collection(VectorKind.COMMUNITY)
+            await vector_store.close()
+
+    async def test_failed_step_after_a_submission_has_no_item_id(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failure after the whole submission is reported without an item id."""
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph = await _open_band_graph(store, label)
+            await graph.add(documents=[_document("band", "lovelace byron")])
+            item = (
+                await graph.list_pending_work(
+                    PendingWorkKind.MATCH_VERIFICATION, limit=5
+                )
+            ).items[0]
+
+            async def _fail_settling(*args: object, **kwargs: object) -> None:
+                raise RuntimeError("settling unavailable")
+
+            monkeypatch.setattr(
+                "agrag.ingestion._resolution_maintenance.close_settled_pairs",
+                _fail_settling,
+            )
+            outcome = await graph.submit_work_results(
+                PendingWorkKind.MATCH_VERIFICATION,
+                [
+                    WorkResult(
+                        item_id=item.item_id,
+                        content_version=item.content_version,
+                        output={"groups": [[1, 2]], "uncertain": []},
+                    )
+                ],
+            )
+
+            assert outcome.accepted == 1
+            assert [
+                (failure.item_id, failure.failure.error_message)
+                for failure in outcome.post_commit_failures
+            ] == [(None, "settling unavailable")]
 
     async def test_client_mode_consolidate_skips_the_server_model(
         self, monkeypatch: pytest.MonkeyPatch
