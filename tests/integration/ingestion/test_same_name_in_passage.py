@@ -6,7 +6,10 @@ import pytest
 
 from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.client_work import PendingWorkItem, PendingWorkKind
-from agrag.common.data_models.extraction import ExtractionResult
+from agrag.common.data_models.extraction import (
+    ExtractedEntity,
+    ExtractionResult,
+)
 from agrag.common.data_models.extraction_reply import ExtractionReply
 from agrag.common.data_models.graph_schema import (
     EntityType,
@@ -19,7 +22,7 @@ from agrag.graphdb.base import GraphStore
 from agrag.graphdb.entities import load_entities
 from agrag.graphdb.entity_groups import read_entity_groups
 from agrag.ingestion.errors import GraphNeedsRebuildError
-from agrag.ingestion.extract import LLMExtractor, convert_reply
+from agrag.ingestion.extract import Extractor, LLMExtractor, convert_reply
 from agrag.ingestion.graph import Graph
 from agrag.ingestion.settings import ExtractionSettings
 from tests.integration._backend import isolated_test_store
@@ -90,6 +93,33 @@ class _ReplyExtractor(LLMExtractor):
     ) -> ExtractionResult:
         """Return the held reply converted for this passage."""
         return convert_reply(self.reply, chunk, schema, source_name=source_name)
+
+
+class _OccurrenceExtractor(Extractor):
+    """First extractor that tells the two Maras apart by occurrence number."""
+
+    def __init__(self, label: str) -> None:
+        """Bind the person label that the mentions are extracted as."""
+        self._label = label
+
+    async def extract(self, chunk: Chunk, schema: GraphSchema) -> ExtractionResult:
+        """Return each Mara with its own occurrence number."""
+        mother = chunk.text.index("Mara Voss")
+        daughter = chunk.text.index("Mara Voss", mother + 1)
+        entities = [
+            ExtractedEntity(
+                chunk_id=chunk.id,
+                label=self._label,
+                text="Mara Voss",
+                char_start=start,
+                char_end=start + len("Mara Voss"),
+                occurrence=number,
+            )
+            for number, start in enumerate((mother, daughter), start=1)
+        ]
+        return ExtractionResult(
+            entities=entities, relations=[], extractor_name="occurrence"
+        )
 
 
 async def _open(store: GraphStore, label: str, extractor: _ReplyExtractor) -> Graph:
@@ -270,6 +300,23 @@ async def test_two_people_with_one_name_in_one_passage() -> None:
 
         await graph.delete_document(key)
         assert await raw_ids(store, label, "Mara Voss") == []
+
+
+async def test_escalation_returning_one_same_name_mention_keeps_both() -> None:
+    """The second extraction returns one of two same-name mentions, and both stay."""
+    async with isolated_test_store() as (store, _):
+        label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+        escalation = _reply([_entity(label, "Mara Voss", _MOTHER)], [])
+        graph = await Graph.open(
+            schema=_schema(label, "A person."),
+            graph_store=store,
+            embedder=FamilyEmbedder(["Mara", "Lee"]),
+            extractor=_OccurrenceExtractor(label),
+            extraction_settings=ExtractionSettings(mode="hybrid"),
+            llm_extractor=_ReplyExtractor(escalation),
+        )
+        await graph.add(documents=[_document("escalated-maras", _PASSAGE)])
+        assert len(await raw_ids(store, label, "Mara Voss")) == 2
 
 
 async def test_mention_without_extraction_id_needs_a_rebuild() -> None:

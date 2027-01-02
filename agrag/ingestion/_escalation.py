@@ -18,7 +18,6 @@ from agrag.common.data_models.chunk import Chunk
 from agrag.common.data_models.dropped import DroppedCount
 from agrag.common.data_models.extraction import ExtractedEntity, ExtractionResult
 from agrag.common.data_models.graph_schema import GraphSchema
-from agrag.common.text import normalize_text
 from agrag.ingestion._mentions import endpoint_key
 from agrag.ingestion.reports.escalation_report import EscalationReport
 from agrag.ingestion.settings import ExtractionSettings
@@ -259,35 +258,6 @@ def keep_primary(
     return primary.model_copy(update={"dropped": dropped})
 
 
-def _renumber_occurrences(
-    entities: list[ExtractedEntity], llm_count: int
-) -> list[ExtractedEntity]:
-    """Return the entities with each name's occurrence taken from its first entry.
-
-    The LLM entities keep the occurrence the reply gave them, because their refs
-    told same-name entities apart. A first-result entity that no LLM entity
-    matched takes the occurrence of the first entity with its label and name,
-    so one name without refs stays one entity.
-
-    Args:
-        entities: The combined entities, LLM entities first.
-        llm_count: How many leading entries came from the LLM.
-
-    Returns:
-        The same entities, with occurrences that follow the rule above.
-    """
-    first: dict[tuple[str, str], int] = {}
-    renumbered: list[ExtractedEntity] = []
-    for position, entity in enumerate(entities):
-        key = (entity.label, normalize_text(entity.text))
-        occurrence = first.setdefault(key, entity.occurrence)
-        if position < llm_count:
-            renumbered.append(entity)
-        else:
-            renumbered.append(entity.model_copy(update={"occurrence": occurrence}))
-    return renumbered
-
-
 def combine_results(
     primary: ExtractionResult, escalated: ExtractionResult
 ) -> ExtractionResult:
@@ -309,8 +279,8 @@ def combine_results(
     results. Other first-result relations are added. The claims are the LLM
     claims followed by the re-pointed first-result claims. An empty LLM answer
     keeps the first result's entities, relations and claims, and both results'
-    drops. Occurrence numbers are counted again over the combined list, so
-    same-name entities keep distinct raw keys.
+    drops. Each entity keeps its occurrence number, so same-name mentions that
+    the first extractor or the LLM reply told apart stay distinct.
 
     Args:
         primary: The first extractor's result for the chunk.
@@ -350,7 +320,6 @@ def combine_results(
         if index not in combined_index:
             combined_index[index] = len(entities)
             entities.append(entity)
-    entities = _renumber_occurrences(entities, llm_count=len(escalated.entities))
     relations = list(escalated.relations)
     relation_index = {
         (r.source_index, r.label, r.target_index): index
