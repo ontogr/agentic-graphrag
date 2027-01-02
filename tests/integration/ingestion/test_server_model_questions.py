@@ -54,13 +54,18 @@ def _schema(label: str) -> GraphSchema:
 
 
 async def _open(store: GraphStore, label: str) -> Graph:
-    """Open a server-mode graph, where keyword ``k<i>`` yields a Mara Voss mention."""
+    """Open a server-mode graph where keywords ``k0`` to ``k3`` yield names."""
     return await Graph.open(
         schema=_schema(label),
         graph_store=store,
         embedder=_SameVectorEmbedder(),
         extractor=_KeywordExtractor(
-            {"k0": (label, "Mara Voss"), "k1": (label, "Mara Voss")}
+            {
+                "k0": (label, "Mara Voss"),
+                "k1": (label, "Mara Voss"),
+                "k2": (label, "Mara Hill"),
+                "k3": (label, "Mara Quill"),
+            }
         ),
         extraction_settings=ExtractionSettings(mode="gliner", client_work=False),
     )
@@ -131,3 +136,31 @@ class TestServerModelQuestions:
             assert [pending.item_id for pending in await _pending(graph)] == [
                 item.item_id
             ]
+
+    async def test_question_refused_twice_is_asked_again_only_in_the_next_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A question refused twice is not asked again in the same add, only later."""
+        model = configure_server_model(monkeypatch, lambda cards: [[99]])
+        async with isolated_test_store() as (store, _):
+            label = validate_identifier(f"Person_{uuid4().hex[:8]}")
+            graph = await _open(store, label)
+            await graph.add(
+                documents=[
+                    _document(
+                        "doc-family",
+                        f"k0 owns the mill in Harrow. {_FILLER}\n\n"
+                        f"k2 studies in Lisbon. {_FILLER}",
+                    )
+                ]
+            )
+            (item,) = await _pending(graph)
+            assert model.asked == [item.item_id, item.item_id]
+            model.asked.clear()
+
+            await graph.add(documents=[_document("doc-quill", f"k3 sails. {_FILLER}")])
+            assert model.asked.count(item.item_id) == 2
+
+            model.asked.clear()
+            await graph.consolidate(apply=True)
+            assert model.asked.count(item.item_id) == 2

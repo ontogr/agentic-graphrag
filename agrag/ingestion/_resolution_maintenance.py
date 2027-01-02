@@ -453,18 +453,21 @@ async def answer_open_questions(
     schema: GraphSchema,
     graph_store: GraphStore,
     tracer: Tracer,
+    skipped: set[str],
 ) -> ServerAnswers:
     """Let the server's LLM answer the open questions, names first.
 
     Each page is answered through the check and the writer that a client answer
     uses. A refused answer is asked again once, with the reason. A question that
-    is refused twice, or whose call fails, stays open and is not asked again in
-    this run, so the loop ends even when the model keeps failing.
+    is refused twice, or whose call fails, stays open and its id is added to
+    ``skipped``. Calls that share one set do not ask those questions again.
 
     Args:
         schema: The graph schema.
         graph_store: The store the questions live in.
         tracer: A tracer to record spans.
+        skipped: Ids of questions that were not answered by an earlier call. Updated
+            in place.
 
     Returns:
         The answered questions, the failed calls and the failures.
@@ -472,7 +475,6 @@ async def answer_open_questions(
     result = ServerAnswers()
     if load_extraction_llm_settings() is None:
         return result
-    skipped: set[str] = set()
     while True:
         page, _ = await list_group_items(
             graph_store,
@@ -563,11 +565,13 @@ async def advance_matching(
                     return []
             await close_settled_pairs(graph_store)
             failures: list[StageFailure] = []
+            skipped: set[str] = set()
             if llm_enabled:
                 server = await answer_open_questions(
                     schema=schema,
                     graph_store=graph_store,
                     tracer=tracer,
+                    skipped=skipped,
                 )
                 failures.extend(server.failures)
             if await open_name_questions(graph_store, waiting=waiting):
@@ -618,6 +622,7 @@ async def advance_matching(
                     schema=schema,
                     graph_store=graph_store,
                     tracer=tracer,
+                    skipped=skipped,
                 )
                 failures.extend(server.failures)
             return failures
@@ -674,6 +679,7 @@ async def consolidate(
                 schema=schema,
                 graph_store=graph_store,
                 tracer=tracer,
+                skipped=set(),
             )
         return ConsolidationReport(
             would_match=run.matches,
